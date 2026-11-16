@@ -31,7 +31,10 @@
 | `b9codec/` | the harness (section 3), copied unchanged into every arm |
 | `build.sh` | the builds of every arm and platform (section 3) |
 | `b9.py` | input verification, the M5 Max runner (sections 6.C, 6.D) and the analysis (section 7) |
-| `b9pi.py`, `pi_steps.sh` | the Raspberry Pi runner with its 1-second sampler (section 6.B), its hashes and tests |
+| `b9pi.py`, `pi_steps.sh`, `pi_all.sh` | the Raspberry Pi runner with its 1-second sampler (section 6.B), its hashes and tests, and its restartable step driver |
+| `b9blocks.py` | block scheduling shared by both runners: section 6.E's void, redo, set-aside and budget rules, and restarts |
+| `build_record.py` | gate 8: `results/build.json` and the build record in PROTOCOL.md section 10 |
+| `run_all.sh` | the driver: every step from gate 6 to the report, in protocol order, restartable |
 | `hashes.sh` | H3(a) hashes per platform and arm |
 | `dev_inputs.py` | the synthetic development inputs, generated as #394's development generated them (gate 6) |
 | `x86_host.sh` | the owner's native x86_64 hash step |
