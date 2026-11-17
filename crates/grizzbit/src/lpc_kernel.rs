@@ -40,7 +40,10 @@
 //!
 //! **Decoder.** In [`restore`] each prediction needs the values just restored. The SIMD kernels take the
 //! newest four lanes (`x[i - 4..i]`) from registers and load only the older ones, so a vector load never
-//! reads a value still in flight from the previous iteration's store.
+//! reads a value still in flight from the previous iteration's store. On aarch64 the window of 8 (orders
+//! 1..=8) is restored by a scalar loop that carries all eight values in registers instead
+//! (`restore_window8`): with one vector group of history there, the NEON loop's vector setup, horizontal
+//! sum and i32 copy cost more than they save (B9.2 diagnosis, development measurements).
 use crate::zigzag;
 
 /// Which kernel computes the dot product.
@@ -212,6 +215,8 @@ pub(crate) fn restore<const P: usize>(
                 x[i] = x[i].wrapping_add(pred);
             }
         }
+        #[cfg(all(target_arch = "aarch64", not(kani)))]
+        Isa::Neon if P == 8 => restore_window8(x, c.as_slice().try_into().unwrap(), shift, from),
         // SAFETY: as in `residuals`, the kernel's target feature is present.
         #[cfg(all(target_arch = "aarch64", not(kani)))]
         Isa::Neon => unsafe { neon::restore(x, c, shift, from) },
@@ -333,6 +338,32 @@ fn restore_with<const P: usize>(
         let v = x[i].wrapping_add(s >> shift);
         x[i] = v;
         (h4, h3, h2, h1) = (h3, h2, h1, v);
+    }
+}
+
+/// The decoder loop for the window of 8 (orders 1..=8) on aarch64 (#394, B9.2 diagnosis): the whole window
+/// is carried in registers, so no value is loaded back from `x` and no i32 copy is made, and the seven
+/// older products are summed apart from the newest one, so only `c[7] · x[i - 1]`, one addition, the shift
+/// and the residual's addition lie on the chain from one restored value to the next. The products and sums
+/// are wrapping i64 operations, so the result is the definition's integer in any grouping.
+#[cfg(all(target_arch = "aarch64", not(kani)))]
+#[inline(never)]
+fn restore_window8(x: &mut [i64], c: &[i64; 8], shift: u32, from: usize) {
+    let n = x.len();
+    if from >= n {
+        return;
+    }
+    // h[7] is x[i - 1], h[0] is x[i - 8]
+    let mut h: [i64; 8] = x[from - 8..from].try_into().unwrap();
+    let m = |j: usize, h: &[i64; 8]| c[j].wrapping_mul(h[j]);
+    for xi in &mut x[from..] {
+        let older = m(0, &h)
+            .wrapping_add(m(1, &h))
+            .wrapping_add(m(2, &h).wrapping_add(m(3, &h)))
+            .wrapping_add(m(4, &h).wrapping_add(m(5, &h)).wrapping_add(m(6, &h)));
+        let v = xi.wrapping_add(older.wrapping_add(m(7, &h)) >> shift);
+        *xi = v;
+        h = [h[1], h[2], h[3], h[4], h[5], h[6], h[7], v];
     }
 }
 
@@ -1187,6 +1218,41 @@ mod tests {
         narrow_streams::<16>(&mut seed, 3000);
         narrow_streams::<24>(&mut seed, 3000);
         narrow_streams::<32>(&mut seed, 3000);
+    }
+
+    /// The decoder loop of the window of 8 (on aarch64 the register loop, elsewhere the detected kernel's)
+    /// against the scalar kernel on long streams: orders 1..=8, every shift, the format's 15-bit
+    /// coefficients and extreme ones, values in i32 and values that make the sum wrap.
+    #[test]
+    fn window8_restore_matches_the_scalar_kernel() {
+        let mut seed = 0xb92;
+        for case in 0..4000 {
+            let order = 1 + case % 8;
+            let coefs: Vec<i64> = (0..order)
+                .map(|_| {
+                    if case % 5 == 0 {
+                        edge_or_random(&mut seed)
+                    } else {
+                        crate::g21::sign_extend(lcg(&mut seed) >> 7, 15)
+                    }
+                })
+                .collect();
+            let c = padded::<8>(&coefs);
+            let shift = (case / 8 % 32) as u32;
+            let n = 8 + (lcg(&mut seed) % 5000) as usize;
+            let x: Vec<i64> = (0..n)
+                .map(|_| match case % 3 {
+                    0 => narrow_value(&mut seed),
+                    1 => ((lcg(&mut seed) >> 40) as i64) - (1 << 23),
+                    _ => edge_or_random(&mut seed),
+                })
+                .collect();
+            let mut want = x.clone();
+            restore::<8>(Isa::Scalar, &mut want, &c, shift, 8);
+            let mut got = x.clone();
+            restore::<8>(Isa::detect(), &mut got, &c, shift, 8);
+            assert_eq!(got, want, "case {case} order {order} shift {shift}");
+        }
     }
 
     #[test]
