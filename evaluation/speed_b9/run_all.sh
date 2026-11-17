@@ -132,7 +132,7 @@ if need c7113c9; then
 fi
 
 # ---- step 5 on the Pi, detached there; step 4 here meanwhile
-pi_running() { ssh $PI 'pgrep -f "sh pi_all.sh|b9pi.py speed" > /dev/null'; }
+pi_running() { ssh $PI 'pgrep -f "[s]h pi_all.sh|[b]9pi.py speed" > /dev/null'; }
 pi_launch() { ssh $PI 'cd ~/b9 && nohup sh pi_all.sh > /dev/null 2>&1 &' && log "pi_all.sh launched on the Pi"; }
 if need pilaunch; then
   pi_running || pi_launch || stop "could not start the Pi steps"
