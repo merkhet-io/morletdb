@@ -26,6 +26,9 @@ import b9blocks  # noqa: E402
 
 IMAGE = "sha256:06001cf262e0684d505218be89ef045e23cc3270af43a127d4ab94a4a78e1344"
 WAIT_MAX_S = int(os.environ.get("B9_WAIT_MAX_S", "1800"))
+# B9.1 (PROTOCOL.md section 11): the start condition's temperature bound. Unset: below 60 C (B9). Set: at most
+# this many C. The 60.0 C bound that invalidates a pass does not change.
+START_TEMP_MAX = os.environ.get("B9_START_TEMP_MAX")
 
 
 def sh(cmd):
@@ -81,7 +84,9 @@ def condition():
     containers = [c for c in sh("docker ps -q").split() if c]
     b = busy()
     c = {"load1": load, "temp": t, "throttled": hex(th), "containers": containers, "busy": b}
-    c["ok"] = load < 0.5 and t < 60.0 and th & 0xF == 0 and not containers and not b
+    t_ok = t < 60.0 if START_TEMP_MAX is None else t <= float(START_TEMP_MAX)
+    c["start_temp_bound"] = "< 60.0" if START_TEMP_MAX is None else "<= %s" % START_TEMP_MAX
+    c["ok"] = load < 0.5 and t_ok and th & 0xF == 0 and not containers and not b
     return c
 
 

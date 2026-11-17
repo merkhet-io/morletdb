@@ -584,3 +584,24 @@ are equal between the arms on macOS/arm64 and Linux/arm64 (`results/dev/gate7_ha
   glibc, release) with the repository-root `rust-toolchain.toml` left out (its rustfmt/clippy components cannot be
   installed offline; the compiler is the same 1.99.0).
 - `results/*.jsonl` start with a header line naming the candidate and the baseline.
+
+## 11. Amendment B9.1 (2026-11-17, after B9's results were known): the three void Pi inputs, cooler starts
+
+**Written after B9's results were known** (section 8). It cannot change any B9 verdict: B9's H1 stays
+"not demonstrated" and its H2 stays "fails". B9.1 is reported separately, under its own label.
+
+- **Why:** on the Pi, `b3-vibration_1`, `b3-phase_current_1` and `b3-phase_current_2` (6,579 chunks each) were void
+  in all three attempts: their 2-minute passes warm the SoC by about 8 °C, every void pass started at 52–54 °C and
+  peaked at 60.1–60.7 °C. The one pass of these inputs that started at 50.5 °C peaked at 58.0 °C.
+- **The only change:** the start condition's temperature bound (6.B) is **at most 50.0 °C** instead of below 60 °C
+  (`B9_START_TEMP_MAX=50.0` in `b9pi.py`; each pass records the bound it used). Everything else is B9's: the same two
+  binaries (SHA-256 `4aa06ac8…` baseline, `6e6d9c88…` candidate, the build record's), the pinned image, the three
+  inputs with their SHA-256 from `inputs.sha256`, A-B-B-A-A-B-B-A with 3 passes per run, the load, throttling and
+  process conditions, the 30-minute wait, the sampler, the 60.0 °C bound that makes a pass invalid, the redo rule
+  (three attempts) and section 7's statistics.
+- **Not held out:** these inputs were measured on the Mac in B9 and their Pi passes were seen up to the void, so for
+  this code they are no longer held out.
+- **What is reported:** for each of the three inputs, the Pi's G21+6 decode ratio against H1's bound of 1.30, and
+  its 8 comparisons (4 configurations × encode and decode) against H2's 0.97; blocks that are void three times again
+  are "not measured". Under the label `b91`, in `results/pi_speed_b91.jsonl`, `results/pi_sampler_b91/` and
+  `RESULTS.md` (a separate section). The Pi budget is 10 hours from the first start.
