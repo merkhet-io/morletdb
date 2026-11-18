@@ -605,3 +605,27 @@ are equal between the arms on macOS/arm64 and Linux/arm64 (`results/dev/gate7_ha
   its 8 comparisons (4 configurations × encode and decode) against H2's 0.97; blocks that are void three times again
   are "not measured". Under the label `b91`, in `results/pi_speed_b91.jsonl`, `results/pi_sampler_b91/` and
   `RESULTS.md` (a separate section). The Pi budget is 10 hours from the first start.
+
+## 12. Amendment B9.3 (DRAFT, not frozen; 2026-11-18, after B9.1's results were known): shorter passes for the two phase-current inputs
+
+**Draft for the owner's decision; nothing of it has run.** It cannot change any B9 or B9.1 verdict.
+
+- **Why:** in B9.1, `b3-phase_current_1` and `b3-phase_current_2` were void again in all attempts although every
+  pass started at or below 50.0 °C: a 2-minute pass warms the Pi 3B+ by about 10 °C. The 60.0 °C bound is not
+  arbitrary: in every void pass the Pi's own soft temperature limit engaged (`get_throttled` bit 3, `0x8`) and the
+  ARM clock fell from 1.4 GHz to 600–800 MHz (`results/pi_sampler_b91/`), so a pass above it times a throttled CPU.
+  The owner chose a different rule rather than cooling the Pi (2026-11-18).
+- **The change:** the temperature rule stays (start at most 50.0 °C, void at 60.0 °C, throttling bits clear); the
+  **pass** becomes shorter. Each of the two inputs is split by `split_input.py` into **3 parts of consecutive whole
+  chunks** (2,193 chunks each; the parts concatenated are the input byte for byte, and their SHA-256 are recorded
+  before any timed run). Each part is scheduled as its own block, with B9's order (A-B-B-A-A-B-B-A), 3 passes per
+  run, the same two binaries, conditions, sampler, void and redo rules (three attempts per part). A part's pass is
+  about 40 s, warming the Pi by about 3–4 °C.
+- **The input's figure:** an input is measured only if all 3 of its parts are; its speed per arm and configuration
+  is the parts' samples divided by the sum of their times at each part's best run (`aggregate` in `b9.py`), and
+  the ratio candidate / baseline is compared with H1's 1.30 (G21+6 decode) and H2's bounds, as B9.1 reports.
+- **What changes in what is measured:** each process decodes a third of the chunks, so the per-process fixed cost
+  (start, reading the file) weighs three times as much; it is reported (part times next to B9's whole-input times
+  on the Mac, which are unchanged). Not held out: these inputs are known since B9.
+- **Budget, results:** Pi 10 hours from the first start; label `b93`, `results/pi_speed_b93.jsonl`,
+  `results/pi_sampler_b93/`, a separate section in `RESULTS.md`.
