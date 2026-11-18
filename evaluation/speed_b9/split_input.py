@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Amendment B9.3 (draft): split a B9 input into K parts of consecutive whole chunks, without changing a byte.
+"""Amendment B9.3: split a B9 input into K parts of consecutive whole chunks, without changing a byte.
 
   python3 -I split_input.py INPUT.bin K OUT_DIR
 
