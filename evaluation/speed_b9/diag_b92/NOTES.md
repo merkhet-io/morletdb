@@ -217,3 +217,19 @@ Against B9's candidate on `sleep` (`r4_sleep_cand_fixfinal`, 2 blocks): G21 deco
 > Before freezing, the owner decides whether B9.2 also reports `pad-p-b6` (the smallest G21 decode gain after
 > `sleep` in B9) apart from H2, and whether the x86_64 window-8 loops should get the same change first (that
 > would be another codec change and needs its own development measurement on a native x86_64 host).
+
+## Development fuzzing of the fix (2026-11-18, pre-freeze, not gate 3)
+
+On the M5 Max (aarch64, the NEON path active), commit `97778be` (code identical to `b73f1b8`), toolchain
+`nightly-2026-10-11`, `cargo fuzz run -O -a` with CI's flags (`-timeout=20 -rss_limit_mb=2048`, malloc and length
+limits per target), corpora seeded from `testdata/rawcodec/*.chunk` as CI does, 7,200 s each, one job per target:
+
+| Target | Runs | Crashes |
+|---|---|---|
+| `decode_sealed` | 306,162,752 | 0 |
+| `decode_v5` | 703,468,829 | 0 |
+| `decode_v6` | 219,289,446 | 0 |
+| `roundtrip` | 4,130,420 | 0 |
+
+Whether the fuzzers reached the new window-8 loop was not measured (no coverage report). This is a development
+check; B9.2's gate 3 still runs on the frozen commit after the owner's OK.
