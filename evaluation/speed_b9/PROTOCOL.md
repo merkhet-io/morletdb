@@ -606,9 +606,9 @@ are equal between the arms on macOS/arm64 and Linux/arm64 (`results/dev/gate7_ha
   are "not measured". Under the label `b91`, in `results/pi_speed_b91.jsonl`, `results/pi_sampler_b91/` and
   `RESULTS.md` (a separate section). The Pi budget is 10 hours from the first start.
 
-## 12. Amendment B9.3 (DRAFT, not frozen; 2026-11-18, after B9.1's results were known): shorter passes for the two phase-current inputs
+## 12. Amendment B9.3 (frozen 2026-11-18, after B9.1's results were known): shorter passes for the two phase-current inputs
 
-**Draft for the owner's decision; nothing of it has run.** It cannot change any B9 or B9.1 verdict.
+**Frozen on the owner's decision on 2026-11-18, before any of it ran.** It cannot change any B9 or B9.1 verdict.
 
 - **Why:** in B9.1, `b3-phase_current_1` and `b3-phase_current_2` were void again in all attempts although every
   pass started at or below 50.0 °C: a 2-minute pass warms the Pi 3B+ by about 10 °C. The 60.0 °C bound is not
