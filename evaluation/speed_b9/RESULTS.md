@@ -741,3 +741,37 @@ A = `c7113c9`, B = the candidate, two runs per arm per block. Chunks differing p
 | mac | c7113c9 | POI-lat | attempt 1: complete |
 | mac | c7113c9 | Stocks-USA | attempt 1: complete |
 | mac | c7113c9 | electric_vehicle_charging | attempt 1: complete |
+
+## Amendment B9.3 (Pi, label `b93`): the two phase-current inputs in three parts
+
+Run 2026-11-18 20:16 to 2026-11-19 06:18 UTC on the Pi 3B+ under amendment B9.3 (section 12, frozen before it
+ran), with the same two binaries as B9. Raw records: `results/pi_speed_b93.jsonl`, `results/pi_sampler_b93/`,
+`results/pi_b93.log`. Both inputs matched their recorded SHA-256 before they were split. Nothing here changes a B9 or B9.1
+verdict.
+
+**Outcome: `b3-phase_current_1` is measured and holds; `b3-phase_current_2` is not measured** (the 10-hour
+budget ran out during its second part).
+
+- **The temperature problem is solved by the shorter pass.** All 109 timed passes are valid: none reached
+  60.0 °C and no throttling bit was set. Waiting for each pass to start at or below 50.0 °C dominated the time:
+  each part took 1.8–2.4 hours of wall time for about 16–21 minutes of timed passes. Six parts did not fit
+  in 10 hours.
+- **`b3-phase_current_1`** (all three parts complete, aggregated with `aggregate` as section 12 prescribes;
+  M samples/s, baseline → candidate):
+
+| config | encode | ratio | decode | ratio |
+|---|---|---:|---|---:|
+| G1 | 1.796 → 1.799 | 1.0015 | 9.706 → 16.232 | 1.6723 |
+| G1+6 | 1.814 → 1.818 | 1.0022 | 9.714 → 16.270 | 1.6749 |
+| G21 | 1.021 → 1.110 | 1.0870 | 4.599 → 8.309 | 1.8069 |
+| G21+6 | 1.012 → 1.099 | 1.0865 | 4.601 → 8.309 | **1.8061** |
+
+  H1's bound (G21+6 decode ≥ 1.30) holds, and so do all eight H2 comparisons (decode ≥ 0.97, encode ≥ 0.95).
+  The per-part G21+6 decode block ratios are 1.8061, 1.8050 and 1.8071; every pair ratio is 1.804–1.808. Every
+  part writes identical bytes in both arms.
+- **`b3-phase_current_2`:** part 1 complete (G21+6 decode block ratio 1.8019). Part 2 is void: "the step overran
+  its budget mid-block" after 13 valid passes. Part 3 was never started. Under section 12 the input is measured
+  only if all three parts are, so it is **not measured**. Part 1's figure is reported and decides nothing.
+- **Where #394's H1 stands with B9, B9.1 and B9.3 together:** 11 of the 12 inputs are measured on the Pi and
+  hold; `b3-phase_current_2` remains not measured. Measuring it needs a further amendment (budget) decided by
+  the owner. H2's failing M5 Max row from B9 is unchanged.
