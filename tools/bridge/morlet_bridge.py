@@ -4,18 +4,24 @@
 MorletDB keeps the raw samples and a ledger of every published metric. Sinks are copies of the ledger:
 - a PostgreSQL table in the same database (an ordinary table or a TimescaleDB hypertable), delivered in the
   ledger's transaction, so exactly once;
-- InfluxDB line protocol, for Telegraf (`execd` input) or any InfluxDB-compatible writer, delivered at least once.
-  A point is identified by its measurement, tags and timestamp, so a repeated delivery overwrites itself.
+- InfluxDB 1.x, 2.x or 3 directly over HTTP: a batch is recorded as delivered only after InfluxDB acknowledged it
+  (at least once; a repeated point overwrites itself, since InfluxDB identifies it by measurement, tags and time);
+- line protocol for Telegraf (`execd` input), handed over at least once, best effort beyond Telegraf.
 
 All writes use the caller's privileges. A database is one trust domain: sources with row security are refused,
 because the ledger and its sinks do not inherit recording policies. The publication core is adapted from the
 TimescaleDB prototype in #638.
 """
 from contextlib import contextmanager
+import base64
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import psycopg
 from psycopg import sql
@@ -265,9 +271,18 @@ class Bridge:
             if not rel:
                 raise ValueError("sink target table unavailable")
             target = rel["q"]
-        elif kind != "line" or target is not None:
-            raise ValueError("kind must be 'postgres' (with a target table) or 'line'")
+        elif kind not in ("line", "influx") or target is not None:
+            raise ValueError("kind must be 'postgres' (with a target table), 'line' or 'influx'")
         else:
+            if kind == "influx":
+                o = options or {}
+                u = urllib.parse.urlsplit(o.get("url", ""))
+                if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password or u.query:
+                    raise ValueError("an influx sink needs url http(s)://host:port, without credentials or query "
+                                     "(credentials come from INFLUX_TOKEN or INFLUX_USERNAME/INFLUX_PASSWORD)")
+                if not (o.get("db") or (o.get("org") and o.get("bucket"))):
+                    raise ValueError("an influx sink needs db (InfluxDB 1.x and 3) or org and bucket (2.x)")
+                self._allow_influx_kind()
             tags = (options or {}).get("tags", {})
             if not isinstance(tags, dict) or any(
                     not isinstance(k, str) or not isinstance(v, str) or not k or not v or "\n" in k + v or "\r" in k + v
@@ -282,6 +297,14 @@ class Bridge:
             raise ValueError("conflicting sink definition")
         return row["sink_id"]
 
+    def _allow_influx_kind(self):
+        """Schemas installed from main before the influx sink existed allow only postgres and line sinks."""
+        check = self.one("""SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint
+            WHERE conrelid = 'morlet_bridge.sinks'::regclass AND conname = 'sinks_kind_check'""")
+        if check and "influx" not in check["d"]:
+            self.conn.execute("ALTER TABLE morlet_bridge.sinks DROP CONSTRAINT sinks_kind_check, ADD CONSTRAINT "
+                              "sinks_kind_check CHECK (kind IN ('postgres', 'line', 'influx'))")
+
     def _sink(self, name):
         row = self.one("SELECT * FROM morlet_bridge.sinks WHERE name = %s", (name,))
         if not row:
@@ -295,10 +318,13 @@ class Bridge:
 
     def deliver(self, name, limit=1000):
         """PostgreSQL sink: copy undelivered ledger rows into the target table and record their delivery in the
-        same transaction. An existing target row must equal the ledger, so a changed copy is reported, not hidden."""
+        same transaction. An existing target row must equal the ledger, so a changed copy is reported, not hidden.
+        InfluxDB sink: write them over HTTP and record them after InfluxDB acknowledged the write."""
         sink = self._sink(name)
+        if sink["kind"] == "influx":
+            return self._deliver_influx(sink, limit)
         if sink["kind"] != "postgres":
-            raise ValueError("deliver is for postgres sinks; use lines() for line protocol")
+            raise ValueError("deliver is for postgres and influx sinks; use lines() for a line sink")
         resolved = self.one("SELECT format('%%I.%%I', n.nspname, c.relname) AS q FROM pg_class c JOIN pg_namespace n "
                             "ON n.oid = c.relnamespace WHERE c.oid = to_regclass(%s)", (sink["target"],))
         if not resolved or resolved["q"] != sink["target"]:
@@ -355,6 +381,32 @@ class Bridge:
                               "WHERE sink_id = %s", (sink["sink_id"],))
         return len(rows)
 
+    def _deliver_influx(self, sink, limit):
+        o = sink["options"]
+        measurement = o.get("measurement", "morlet_metric")
+        rows = self.all(self.PENDING, (sink["sink_id"], limit))
+        if not rows:
+            return 0
+        body = "".join(line(measurement, r, o.get("tags", {})) + "\n" for r in rows).encode()
+        try:
+            influx_write(o, body)
+        except InfluxError as exc:
+            self._error(sink["sink_id"], exc)
+            raise
+        with self.conn.transaction():                  # only after InfluxDB acknowledged the batch
+            for r in rows:
+                self.conn.execute("""INSERT INTO morlet_bridge.deliveries (sink_id, ledger_id) VALUES (%s, %s)
+                    ON CONFLICT DO NOTHING""", (sink["sink_id"], r["ledger_id"]))
+            self.conn.execute("UPDATE morlet_bridge.sinks SET last_delivery_at = clock_timestamp(), last_error = NULL "
+                              "WHERE sink_id = %s", (sink["sink_id"],))
+        return len(rows)
+
+    def delivered_rows(self, name, limit):
+        """The newest `limit` rows delivered to a sink, with what a point carries, for verification."""
+        sink = self._sink(name)
+        return sink, self.all(self.PENDING.replace("WHERE NOT EXISTS", "WHERE EXISTS").replace(
+            "ORDER BY l.ledger_id LIMIT %s", "ORDER BY l.ledger_id DESC LIMIT %s"), (sink["sink_id"], limit))
+
     def sink_status(self, name):
         sink = self._sink(name)
         r = self.one("""SELECT (SELECT count(*) FROM morlet_bridge.ledger) AS published,
@@ -362,6 +414,64 @@ class Bridge:
         return {"sink": name, "kind": sink["kind"], "published": r["published"], "delivered": r["delivered"],
                 "pending": r["published"] - r["delivered"], "last_delivery_at": sink["last_delivery_at"],
                 "last_error": sink["last_error"], "last_error_at": sink["last_error_at"]}
+
+
+# ---- InfluxDB over HTTP (credentials from the environment only)
+class InfluxError(RuntimeError):
+    pass
+
+
+def _http(url, data=None, headers=None, timeout=30):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as exc:
+        raise InfluxError(f"InfluxDB answered {exc.code}: {exc.read()[:300].decode('utf-8', 'replace')}") from None
+    except urllib.error.URLError as exc:
+        raise InfluxError(f"cannot reach InfluxDB at {url.split('?')[0]}: {exc.reason}") from None
+
+
+def influx_auth():
+    token = os.environ.get("INFLUX_TOKEN")
+    if token:
+        return {"Authorization": f"Token {token}"}
+    user = os.environ.get("INFLUX_USERNAME")
+    if user:
+        cred = base64.b64encode(f"{user}:{os.environ.get('INFLUX_PASSWORD', '')}".encode()).decode()
+        return {"Authorization": f"Basic {cred}"}
+    return {}
+
+
+def influx_version(url):
+    _, headers, _ = _http(url.rstrip("/") + "/ping", headers=influx_auth())
+    v = headers.get("x-influxdb-version", "").lstrip("v")
+    if not v:
+        raise InfluxError("no X-Influxdb-Version header from /ping: is this InfluxDB?")
+    return v
+
+
+def influx_write(options, body):
+    """Write a line-protocol batch with nanosecond timestamps to the endpoint of the server's version: 1.x /write,
+    2.x /api/v2/write, 3 /api/v3/write_lp. Raises InfluxError unless InfluxDB acknowledged the whole batch."""
+    url = options["url"].rstrip("/")
+    major = influx_version(url).split(".")[0]
+    if major == "1":
+        target = "/write?" + urllib.parse.urlencode({"db": options["db"], "precision": "n"})
+    elif major == "2":
+        target = "/api/v2/write?" + urllib.parse.urlencode(
+            {"org": options["org"], "bucket": options["bucket"], "precision": "ns"})
+    elif major == "3":
+        target = "/api/v3/write_lp?" + urllib.parse.urlencode({"db": options["db"], "precision": "nanosecond"})
+    else:
+        raise InfluxError(f"InfluxDB {major} is not supported (1.x, 2.x and 3 are)")
+    for k in ("db",) if major in ("1", "3") else ("org", "bucket"):
+        if not options.get(k):
+            raise InfluxError(f"InfluxDB {major}: the sink needs {k}")
+    status, _, _ = _http(url + target, data=body, headers={**influx_auth(), "Content-Type": "text/plain; charset=utf-8"})
+    if status // 100 != 2:
+        raise InfluxError(f"InfluxDB answered {status}")
+    return major
 
 
 # ---- InfluxDB line protocol (https://docs.influxdata.com/influxdb/v2/reference/syntax/line-protocol/)

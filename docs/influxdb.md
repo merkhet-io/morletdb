@@ -27,7 +27,7 @@ data and other InfluxDB versions were not measured. The results page states ever
 
 ## 1. Try it on your own data first
 
-**Easiest: straight from your running InfluxDB 1.x or 2.x**, with one command on a laptop in your network and a
+**Easiest: straight from your running InfluxDB 1.x, 2.x or 3**, with one command on a laptop in your network and a
 read-only user or token; no export and nothing installed on the InfluxDB host. See the
 [trial kit](../examples/trial/README.md):
 
@@ -41,7 +41,14 @@ docker compose run --rm trial --influx-url http://192.168.0.10:8086 --influx-db 
 export INFLUX_TOKEN='...'
 docker compose run --rm trial --influx-url http://192.168.0.10:8086 --influx-org plant --influx-bucket machines \
   --measurement vibration --start 2026-11-28T10:00:00Z --end 2026-11-28T10:10:00Z
+# InfluxDB 3 (Core or Enterprise): a token with read access to the database
+export INFLUX_TOKEN='...'
+docker compose run --rm trial --influx-url http://192.168.0.10:8181 --influx-db plant \
+  --measurement vibration --start 2026-11-28T10:00:00Z --end 2026-11-28T10:10:00Z
 ```
+
+InfluxDB 3 is read over its SQL API with the time cast to integer nanoseconds. Its v1-compatible query API is not
+used, because it returns a negative zero as 0.
 
 Plain `http://` is only for a trusted local network; use `https://` otherwise.
 
@@ -103,8 +110,10 @@ of any sample with its uncertainty. Details: [import](import.md#influxdb-line-pr
 - **Grafana:** MorletDB is PostgreSQL, so Grafana's built-in PostgreSQL data source reads it; grant the dashboard
   role read access only.
 - **Trends back into InfluxDB:** the metric bridge (experimental, [#639](https://github.com/merkhet-io/morletdb/issues/639))
-  publishes RMS, peak and mean of exact waveform windows as line protocol through Telegraf's `execd` input, with the
-  recording and interval in each point, so a dashboard can open the original waveform.
+  publishes RMS, peak and mean of exact waveform windows to InfluxDB 1.x, 2.x or 3 directly over HTTP, or through
+  Telegraf's `execd` input, with the recording and interval in each point, so a dashboard can open the original
+  waveform. Written directly, a batch counts as delivered only after InfluxDB acknowledged it, and `cli.py verify`
+  reads delivered points back ([bridge](../tools/bridge/README.md#influxdb-directly-1x-2x-3)).
 
 ## 4. Collect new waveforms
 
@@ -116,8 +125,19 @@ SeedLink in `examples/collectors/`, WinCC OA in `integrations/winccoa/`), or app
 ## Status and limits
 
 - MorletDB is in **beta** (0.4.0-beta.7): single node, PostgreSQL 17 to 19, Linux and macOS.
-- The line-protocol import and the trial are new; the bridge is experimental. Its Telegraf path is tested end to end
-  with Telegraf 1.36.4 and InfluxDB 2.7.12 in the [example](../examples/influxdb/README.md).
+- The line-protocol import and the trial are new; the bridge is experimental.
+- Tested with:
+
+  | InfluxDB | Live trial (read) | Bridge, direct (write and `verify`) | Bridge through Telegraf 1.36.4 |
+  |---|---|---|---|
+  | 1.8.10 (InfluxQL) | yes | yes | not tested |
+  | 2.7.12 (Flux) | yes | yes | yes, end to end in the [example](../examples/influxdb/README.md) |
+  | 3 Core 3.12.3 (SQL) | yes | yes | not tested |
+
+  The first two columns run in CI against real servers
+  ([workflow](../.github/workflows/influxdb-compat.yml)); every value read back equals what was written, floats
+  bit for bit, negative zero and integer types included. InfluxDB 3 Enterprise and InfluxDB Cloud use the same
+  APIs but were not tested.
 - Not supported: InfluxQL or Flux queries, the InfluxDB write API, irregular series below `--min-rate` as
   recordings.
 

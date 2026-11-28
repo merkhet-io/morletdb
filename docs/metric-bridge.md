@@ -19,6 +19,7 @@ store is a copy.
 | Provenance | The recording's specification, time-axis version and interpretation revision are fixed at registration. If any changes, including a calibration correction that was later reverted (#620), publication of that source stops until someone reviews it |
 | Evidence | Each ledger row stores the SHA-256 of the raw interval bytes (signed zero included), so a copy can be checked against the samples it came from |
 | PostgreSQL sink | Exactly once: the copy and its delivery record commit in one transaction. A target row that differs from the ledger is reported as an error, not kept silently |
+| InfluxDB sink (1.x, 2.x, 3) | At least once: a batch is recorded as delivered only after InfluxDB acknowledged the write (HTTP 2xx); after a failure or crash it is written again, and the repeat overwrites itself with the same values. `verify` reads delivered points back and compares every field with the ledger |
 | Line-protocol sink | Handed over at least once: a batch is recorded as delivered only after it was written; after a crash it is written again. InfluxDB identifies a point by measurement, tags and timestamp, so the repeat overwrites itself with the same values. Beyond the handoff (Telegraf's buffer and outputs) delivery is best effort |
 | No overwrites downstream | Within one database: two recordings of the same asset, channel and calculation never publish at the same timestamp; the second is refused, because downstream one point would replace the other. **Not covered across databases:** several MorletDB databases writing to one InfluxDB bucket must be told apart by a fixed tag per line sink (`add-sink NAME line --tag site=plant-a`), or use separate buckets |
 | Access | Readers of metrics need explicit grants; nothing is granted to PUBLIC. A metric's interval reference grants no access to the waveform |
@@ -29,11 +30,14 @@ store is a copy.
   refuses a collection whose table or chunks have row security. Use one database per trust domain (#633).
 - **One calculation:** `interval-stats-v1` (minimum, maximum, mean, RMS) over fixed windows aligned to sample 0.
   Windows are bucketed by their start; they are not split at calendar boundaries.
-- **No read-back verification** of InfluxDB yet, and no retention or lifecycle coordination (#634).
-- **Tested end to end with Telegraf 1.36.4 and InfluxDB 2.7.12** in [examples/influxdb](../examples/influxdb/README.md)
-  (every point handed to Telegraf arrived with the same timestamp, tags and fields, values bit for bit). The bridge
-  itself has no read-back check of InfluxDB yet.
-- **Not a steward job yet.** Run `drain` and `deliver` from a timer, or `telegraf` under Telegraf.
+- **No retention or lifecycle coordination** with InfluxDB (#634). `verify` checks the newest points on request;
+  it does not run by itself.
+- **Tested against real servers:** the direct InfluxDB sink and `verify` with InfluxDB 1.8.10, 2.7.12 and 3 Core
+  3.12.3 (`tools/bridge/test_bridge_influx_live.py`, including a point changed in InfluxDB that `verify` must
+  report), and end to end with Telegraf 1.36.4 and InfluxDB 2.7.12 in
+  [examples/influxdb](../examples/influxdb/README.md).
+- **Not a steward job yet.** Run `cli.py run` as a service (or `drain` and `deliver` from a timer), or `telegraf`
+  under Telegraf.
 - **Telegraf into MorletDB** (context and events) is a later phase. Waveforms through Telegraf are out of scope:
   its points carry their own timestamps and decimal text, so uniform sampling and bit-exact values are not given.
 

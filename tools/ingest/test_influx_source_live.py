@@ -1,4 +1,4 @@
-"""influx_source against real InfluxDB 1.x and 2.x: write synthetic points with an admin, read them back read-only,
+"""influx_source against real InfluxDB 1.x, 2.x and 3: write synthetic points with an admin, read them back read-only,
 compare bit for bit. Runs only when the servers are given (it writes to them; use disposable containers):
 
   docker run -d -p 127.0.0.1:18086:8086 -e INFLUXDB_DB=plant -e INFLUXDB_HTTP_AUTH_ENABLED=true \\
@@ -8,7 +8,8 @@ compare bit for bit. Runs only when the servers are given (it writes to them; us
     -e DOCKER_INFLUXDB_INIT_PASSWORD=adminpw -e DOCKER_INFLUXDB_INIT_ORG=plant -e DOCKER_INFLUXDB_INIT_BUCKET=machines \\
     -e DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=admintoken influxdb:2.7
   MORLET_TEST_INFLUX1=http://admin:adminpw@127.0.0.1:18086/plant?reader=reader:readpw \\
-  MORLET_TEST_INFLUX2=http://127.0.0.1:18087/plant/machines?token=admintoken \\
+  MORLET_TEST_INFLUX2=http://127.0.0.1:18087/plant/machines?token=admintoken \
+  MORLET_TEST_INFLUX3=http://127.0.0.1:18181/plant?token=apiv3_... \\
     python -m unittest test_influx_source_live
 """
 import base64
@@ -29,7 +30,7 @@ import influx_source as src
 import morlet_import as mi
 
 T0 = 1767225600000000000
-V1, V2 = os.environ.get("MORLET_TEST_INFLUX1"), os.environ.get("MORLET_TEST_INFLUX2")
+V1, V2, V3 = (os.environ.get(f"MORLET_TEST_INFLUX{v}") for v in ("1", "2", "3"))
 
 
 def points(measurement):
@@ -93,6 +94,20 @@ class Live(unittest.TestCase):
             prov = src.fetch(base, out, m, T0 - 10 ** 9, T0 + 2 * 10 ** 9, org=org, bucket=bucket, slice_s=0.25,
                              pause_s=0.05, iso_ns=mi.iso_ns)
             self.assertTrue(prov["influxdb_version"].startswith("2."))
+            self.check(out, text)
+
+    @unittest.skipUnless(V3, "needs MORLET_TEST_INFLUX3")
+    def test_influxdb_3(self):
+        u = urllib.parse.urlsplit(V3)
+        base, db = f"{u.scheme}://{u.hostname}:{u.port}", u.path.strip("/")
+        token = urllib.parse.parse_qs(u.query)["token"][0]
+        m = "vib_" + secrets.token_hex(3)
+        text = points(m)
+        write(f"{base}/api/v3/write_lp?db={db}&precision=nanosecond", {"Authorization": f"Bearer {token}"}, text)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"INFLUX_TOKEN": token}):
+            out = Path(d) / "source.lp"
+            prov = src.fetch(base, out, m, T0 - 10 ** 9, T0 + 2 * 10 ** 9, db=db, slice_s=0.25, pause_s=0.05)
+            self.assertTrue(prov["influxdb_version"].startswith("3."))
             self.check(out, text)
 
 

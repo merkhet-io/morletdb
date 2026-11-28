@@ -37,7 +37,22 @@ class Fake(http.server.BaseHTTPRequestHandler):
         Fake.seen.append((self.path, self.headers.get("Authorization")))
         u = urllib.parse.urlsplit(self.path)
         if u.path == "/ping":
+            if self.version.startswith("3") and not self.headers.get("Authorization"):
+                return self.reply(401, '{"error":"unauthorized"}')   # InfluxDB 3 answers /ping only with a token
             return self.reply(204, "")
+        if u.path == "/api/v3/query_sql":
+            params = urllib.parse.parse_qs(u.query)
+            q = params["q"][0]
+            if params["db"][0] == "nosuch":
+                return self.reply(400, '{"error":"query error: database not found: nosuch"}')
+            if "information_schema" in q:
+                return self.reply(200, json.dumps([{"column_name": c, "data_type": t} for c, t in (
+                    ("machine", "Dictionary(Int32, Utf8)"), ("a", "Float64"), ("n", "Int64"), ("u", "UInt64"),
+                    ("ok", "Boolean"), ("s", "Utf8"), ("time", "Timestamp(ns)"))]))
+            a = int(q.split("to_timestamp_nanos(")[1].split(")")[0])
+            b = int(q.split("to_timestamp_nanos(")[2].split(")")[0])
+            rows = [r for r in V3_ROWS if a <= r["__morlet_t"] < b]
+            return self.reply(200, "[" + ",".join(json.dumps(r).replace('"a": -0.0', '"a":-0.0') for r in rows) + "]")
         params = urllib.parse.parse_qs(u.query)
         q = params["q"][0]
         if params["db"][0] == "nosuch":
@@ -72,6 +87,11 @@ class Fake(http.server.BaseHTTPRequestHandler):
 # 1.x JSON as InfluxDB writes it: -0 for a negative zero, "2" for an integer-valued float, a 2^60 integer
 V1_ROWS = [(T0, "-0", "1", '"x"', "true"), (T0 + 1_000_000, "2", "1152921504606846976", "null", "false"),
            (T0 + 2_000_000, "0.30000000000000004", "-3", '"y, z"', "null"), (T0 + 3_000_000, "1e-300", "null", "null", "true")]
+
+# InfluxDB 3 JSON: nulls are absent keys; -0.0 keeps its sign; a 2^63-1 integer
+V3_ROWS = [{"__morlet_t": T0, "machine": "line 3", "a": -0.0, "n": 2 ** 63 - 1, "ok": True},
+           {"__morlet_t": T0 + 1, "machine": "line 3", "a": 2.0, "u": 7, "s": "x, y"},
+           {"__morlet_t": T0 + 2, "a": 0.30000000000000004}]
 
 V2_CSV = """#datatype,string,long,dateTime:RFC3339,dateTime:RFC3339,dateTime:RFC3339,double,string,string,string,string
 ,result,table,_start,_stop,_time,_value,_field,_measurement,axis,machine
@@ -140,6 +160,21 @@ class Source(unittest.TestCase):
         self.assertEqual((u.kind, u.values, u.times), ("unsigned", [2 ** 64 - 1], [T0 + 1]))
         self.assertTrue(all(auth == "Token tok" for path, auth in Fake.seen if "/query" in path))
 
+    def test_v3_sql_reader_keeps_types_sign_and_absent_values(self):
+        Fake.version = "3.12.3"
+        with mock.patch.dict(os.environ, {"INFLUX_TOKEN": "tok"}):
+            prov = src.fetch(self.url, self.out, "vib", T0, T0 + 1_000_000, db="plant", slice_s=0.0005, pause_s=0)
+        self.assertEqual((prov["influxdb_version"], prov["lines"], prov["points"]), ("3.12.3", 3, 7))
+        s = self.series()
+        a1 = s[("vib", (("machine", "line 3"),), "a")]
+        self.assertEqual([struct.pack("<d", v) for v in a1.values], [struct.pack("<d", -0.0), struct.pack("<d", 2.0)])
+        self.assertEqual(s[("vib", (), "a")].values, [0.30000000000000004])           # a row without the tag
+        self.assertEqual(s[("vib", (("machine", "line 3"),), "n")].values, [2 ** 63 - 1])
+        self.assertEqual(s[("vib", (("machine", "line 3"),), "u")].kind, "unsigned")
+        self.assertTrue(all(auth == "Bearer tok" for p, auth in Fake.seen if "query_sql" in p))
+        with mock.patch.dict(os.environ, {"INFLUX_TOKEN": "tok"}), self.assertRaisesRegex(src.SourceError, "not found"):
+            src.fetch(self.url, self.out, "vib", T0, T0 + 10, db="nosuch", pause_s=0)
+
     def test_refusals_are_clear(self):
         Fake.version = "v2.7.12"
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(src.SourceError, "INFLUX_TOKEN"):
@@ -162,7 +197,7 @@ class Source(unittest.TestCase):
             src.fetch(self.url, self.out, "vib", T0, T0 + 10, db="nosuch", pause_s=0)
         with self.assertRaisesRegex(src.SourceError, "after --start"):
             src.fetch(self.url, self.out, "vib", T0, T0, db="plant")
-        Fake.version = "3.1.0"
+        Fake.version = "4.0.0"
         with self.assertRaisesRegex(src.SourceError, "not supported"):
             src.fetch(self.url, self.out, "vib", T0, T0 + 10, db="plant")
         with self.assertRaisesRegex(src.SourceError, "cannot reach"):

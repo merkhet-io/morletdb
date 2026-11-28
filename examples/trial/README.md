@@ -9,8 +9,8 @@ controller or the InfluxDB host, no export is needed, and nothing leaves your ne
 
 - A laptop with Docker (Docker Desktop on Windows or macOS, or Docker Engine on Linux) that can reach the InfluxDB.
 - Read access only: in **InfluxDB 1.x** a user with `READ` on the database; in **InfluxDB 2.x** a read token for the
-  bucket; for a **PostgreSQL table or TimescaleDB hypertable**, a role with `SELECT` on it and `USAGE` on its
-  schema (see below). InfluxDB 3 is not covered by this kit; export line protocol instead ([import](../../docs/import.md)).
+  bucket; in **InfluxDB 3** a token with read access to the database; for a **PostgreSQL table or TimescaleDB
+  hypertable**, a role with `SELECT` on it and `USAGE` on its schema (see below).
 - One measurement with signals sampled at 100 Hz or faster (vibration, current, acoustics), and its time window.
   Start with about 10 minutes.
 - About 15 minutes, most of it the first build of the trial container.
@@ -28,6 +28,11 @@ docker compose run --rm trial --influx-url http://192.168.0.10:8086 --influx-db 
 # InfluxDB 2.x: a read token
 export INFLUX_TOKEN='...'
 docker compose run --rm trial --influx-url http://192.168.0.10:8086 --influx-org plant --influx-bucket machines \
+  --measurement vibration --start 2026-11-28T10:00:00Z --end 2026-11-28T10:10:00Z
+
+# InfluxDB 3 (Core or Enterprise, port 8181 by default): a token with read access to the database
+export INFLUX_TOKEN='...'
+docker compose run --rm trial --influx-url http://192.168.0.10:8181 --influx-db plant \
   --measurement vibration --start 2026-11-28T10:00:00Z --end 2026-11-28T10:10:00Z
 ```
 

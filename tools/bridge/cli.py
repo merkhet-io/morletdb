@@ -7,6 +7,12 @@
   cli.py drain SOURCE_ID [--max-windows N]          publish complete windows (one transaction each)
   cli.py add-sink NAME postgres [TARGET_TABLE]      default target: morlet_bridge.metrics
   cli.py add-sink NAME line [--measurement M] [--tag KEY=VALUE ...]
+  cli.py add-sink NAME influx --url URL (--db DB | --org ORG --bucket B) [--measurement M] [--tag KEY=VALUE ...]
+                                                    InfluxDB 1.x/3: --db; 2.x: --org and --bucket; credentials from
+                                                    INFLUX_TOKEN or INFLUX_USERNAME/INFLUX_PASSWORD
+  cli.py verify NAME [--limit N]                    read the newest delivered points back from InfluxDB and compare
+  cli.py run [--interval S] [--once]                publish new windows of every source and deliver to every
+                                                    postgres and influx sink, in a loop
   cli.py deliver NAME [--limit N]                   PostgreSQL sink, exactly once
   cli.py lines NAME [--limit N]                     line protocol to stdout once, at least once
   cli.py telegraf NAME [--drain-all] [--signal stdin|none] [--interval S]
@@ -15,6 +21,8 @@
 """
 import argparse
 import json
+import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -61,6 +69,72 @@ def telegraf(b, name, drain, signal, interval, max_windows):
             time.sleep(interval)
 
 
+def run(b, interval, max_windows, once):
+    """Publish and deliver until stopped: the bridge as one service next to InfluxDB or TimescaleDB. A failing source or
+    sink is logged and retried on the next round; it does not stop the others."""
+    while True:
+        drain_all(b, max_windows)
+        for s in b.all("SELECT name FROM morlet_bridge.sinks WHERE kind IN ('postgres', 'influx') ORDER BY name"):
+            try:
+                while b.deliver(s["name"], 5000):
+                    pass
+            except Exception as exc:                  # noqa: BLE001 - logged, retried next round
+                print(f"morlet-bridge: sink {s['name']}: {exc}", file=sys.stderr, flush=True)
+        if once:
+            return 0
+        time.sleep(interval)
+
+
+def verify(b, name, limit):
+    """Read the newest `limit` delivered points of an influx sink back from InfluxDB (with the trial's exact readers)
+    and compare every field with the ledger: values bit for bit, integers and strings exactly."""
+    import tempfile
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
+    import influx_lp
+    import influx_source
+    from morlet_bridge import STATS
+    sink, rows = b.delivered_rows(name, limit)
+    if sink["kind"] != "influx":
+        raise SystemExit("verify is for influx sinks")
+    if not rows:
+        return {"sink": name, "checked": 0, "missing": 0, "differing": 0, "ok": True}
+    o = sink["options"]
+    measurement = o.get("measurement", "morlet_metric")
+    extra = tuple(sorted(o.get("tags", {}).items()))
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "readback.lp")
+        try:
+            influx_source.fetch(o["url"], path, measurement, min(r["time_ns"] for r in rows),
+                                max(r["time_ns"] for r in rows) + 1, db=o.get("db"), org=o.get("org"),
+                                bucket=o.get("bucket"), slice_s=86400.0, pause_s=0, max_points=50 * len(rows) + 1000)
+        except influx_source.SourceError as exc:
+            raise SystemExit(f"verify {name}: reading InfluxDB failed: {exc}") from None
+        with open(path) as f:
+            series = influx_lp.read_series(f)
+    got = {}
+    for (m, tags, field), s in series.items():
+        for t, v in zip(s.times, s.values):
+            got[(tags, t, field)] = v
+    missing, differing, examples = 0, 0, []
+    for r in rows:
+        tags = tuple(sorted(extra + (("asset", r["asset"]), ("calculation", r["calculation"]),
+                                     ("channel", r["channel"]))))
+        want = {**{k: r[k] for k in STATS if r[k] is not None and math.isfinite(r[k])},
+                "sample_count": r["sample_count"], "start_sample": r["start_sample"], "end_sample": r["end_sample"],
+                "ledger_id": r["ledger_id"], "end_time_ns": r["end_time_ns"], "recording_id": r["recording_id"],
+                "collection": r["collection"]}
+        if all((tags, r["time_ns"], k) not in got for k in want):
+            missing += 1
+            examples.append({"ledger_id": r["ledger_id"], "problem": "missing"})
+            continue
+        bad = [k for k, v in want.items() if repr(got.get((tags, r["time_ns"], k))) != repr(v)]
+        if bad:
+            differing += 1
+            examples.append({"ledger_id": r["ledger_id"], "problem": "differs", "fields": bad})
+    return {"sink": name, "checked": len(rows), "missing": missing, "differing": differing, "examples": examples[:10],
+            "ok": not missing and not differing}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dsn")
@@ -75,7 +149,11 @@ def main(argv=None):
     d.add_argument("--max-windows", type=int, default=100)
     a = sub.add_parser("add-sink")
     a.add_argument("name")
-    a.add_argument("kind", choices=("postgres", "line"))
+    a.add_argument("kind", choices=("postgres", "line", "influx"))
+    a.add_argument("--url")
+    a.add_argument("--db")
+    a.add_argument("--org")
+    a.add_argument("--bucket")
     a.add_argument("target", nargs="?")
     a.add_argument("--measurement")
     a.add_argument("--tag", action="append", default=[], metavar="KEY=VALUE",
@@ -84,6 +162,13 @@ def main(argv=None):
         x = sub.add_parser(c)
         x.add_argument("name")
         x.add_argument("--limit", type=int, default=1000)
+    v = sub.add_parser("verify")
+    v.add_argument("name")
+    v.add_argument("--limit", type=int, default=1000)
+    r2 = sub.add_parser("run")
+    r2.add_argument("--interval", type=float, default=10.0)
+    r2.add_argument("--max-windows", type=int, default=100)
+    r2.add_argument("--once", action="store_true")
     t = sub.add_parser("telegraf")
     t.add_argument("name")
     t.add_argument("--drain-all", action="store_true", help="publish new windows of every source first")
@@ -97,7 +182,11 @@ def main(argv=None):
     if args.cmd == "telegraf" and not args.interval > 0:
         p.error("--interval must be positive")
     if args.cmd == "add-sink" and args.kind == "postgres" and (args.measurement or args.tag):
-        p.error("--measurement and --tag apply to line sinks only")
+        p.error("--measurement and --tag apply to line and influx sinks only")
+    if args.cmd == "add-sink" and args.kind != "influx" and (args.url or args.db or args.org or args.bucket):
+        p.error("--url, --db, --org and --bucket apply to influx sinks only")
+    if args.cmd == "run" and not args.interval > 0:
+        p.error("--interval must be positive")
     if args.cmd == "status" and args.source_id is not None and args.sink:
         p.error("give a source ID or --sink, not both")
 
@@ -114,6 +203,8 @@ def main(argv=None):
             out = b.drain(args.source_id, args.max_windows)
         elif args.cmd == "add-sink":
             opts = {"measurement": args.measurement} if args.measurement else {}
+            if args.kind == "influx":
+                opts.update({k: getattr(args, k) for k in ("url", "db", "org", "bucket") if getattr(args, k)})
             if args.tag:
                 if any("=" not in t or t.startswith("=") for t in args.tag):
                     p.error("--tag takes KEY=VALUE with a nonempty key")
@@ -130,6 +221,12 @@ def main(argv=None):
             n = b.lines(args.name, sys.stdout.write, args.limit)
             print(f"morlet-bridge: {n} points", file=sys.stderr)
             return 0
+        elif args.cmd == "verify":
+            out = verify(b, args.name, args.limit)
+            print(json.dumps(out, indent=1, default=str))
+            return 0 if out["ok"] else 1
+        elif args.cmd == "run":
+            return run(b, args.interval, args.max_windows, args.once)
         elif args.cmd == "telegraf":
             return telegraf(b, args.name, args.drain_all, args.signal, args.interval, args.max_windows)
         else:

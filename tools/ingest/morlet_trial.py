@@ -4,9 +4,9 @@
   export DATABASE_URL='host=localhost port=54329 dbname=trial user=morlet' PGPASSWORD=...
   python tools/ingest/morlet_trial.py export.lp
 
-Or read straight from a running InfluxDB 1.x or 2.x (read-only, in gentle slices; no export, no shell on the device):
+Or read straight from a running InfluxDB 1.x, 2.x or 3 (read-only, in gentle slices; no export, no shell on the device):
 
-  export INFLUX_USERNAME=reader INFLUX_PASSWORD=...          # 1.x; for 2.x: export INFLUX_TOKEN=...
+  export INFLUX_USERNAME=reader INFLUX_PASSWORD=...          # 1.x; for 2.x and 3: export INFLUX_TOKEN=...
   python tools/ingest/morlet_trial.py --influx-url http://plc:8086 --influx-db plant --measurement vibration \
     --start 2026-11-28T10:00:00Z --end 2026-11-28T10:10:00Z
 
@@ -124,10 +124,10 @@ def create_collection(psycopg, dsn, coll):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("files", nargs="*", type=Path)
-    g = p.add_argument_group("read from a running InfluxDB 1.x or 2.x instead of files (credentials: INFLUX_USERNAME/"
-                             "INFLUX_PASSWORD for 1.x, INFLUX_TOKEN for 2.x, from the environment only)")
+    g = p.add_argument_group("read from a running InfluxDB 1.x, 2.x or 3 instead of files (credentials: INFLUX_USERNAME/"
+                             "INFLUX_PASSWORD for 1.x, INFLUX_TOKEN for 2.x and 3, from the environment only)")
     g.add_argument("--influx-url", help="e.g. http://192.168.0.10:8086")
-    g.add_argument("--influx-db", help="1.x: database")
+    g.add_argument("--influx-db", help="1.x and 3: database")
     g.add_argument("--influx-org", help="2.x: organization")
     g.add_argument("--influx-bucket", help="2.x: bucket")
     g.add_argument("--measurement")
