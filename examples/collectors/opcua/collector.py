@@ -12,7 +12,8 @@ Waveform:
 - block i holds samples i*BlockSize .. (i+1)*BlockSize-1 of one continuous signal; it is appended to the current
   recording at sample offset (i - first_block) * BlockSize with morlet_append_chunk, one transaction per block;
 - the recording id is <prefix>.<first_block>; its metadata records the endpoint, node ids, first block, block
-  size and the start time of its first block (the source timestamp of the samples);
+  size and the start time of its first block (the source timestamp of the samples), as ISO 8601 (`start`) and as
+  exact integer nanoseconds (`start_ns`, which the metric bridge places windows by);
 - after a restart or a lost connection, the collector resumes from the recording's stored progress;
 - a block delivered twice is an identical replay, which MorletDB accepts; a conflicting one is refused;
 - blocks the server no longer holds (below OldestBlock) are a gap: it is reported, and a new recording starts at
@@ -36,7 +37,7 @@ from datetime import datetime, timezone
 import psycopg
 from asyncua import Client, ua
 
-from context_rows import context_rows, first_sample
+from context_rows import context_rows, first_sample, unix_ns
 
 NAMESPACE = "urn:morletdb:example-machine"
 TAGS = {"Machine.Speed": "speed", "Machine.Load": "load", "Machine.State": "state"}
@@ -78,7 +79,7 @@ class Store:
         rid = f"{self.prefix}.{first}"
         meta = {"source": "opcua", "endpoint": endpoint, "prefix": self.prefix, "namespace": NAMESPACE,
                 "node": "Machine.Vibration", "first_block": first, "block_size": block_size,
-                "start": start.isoformat().replace("+00:00", "Z")}
+                "start": start.isoformat().replace("+00:00", "Z"), "start_ns": unix_ns(start)}
         self.conn.execute("SELECT morlet_ensure_recording(%s::regclass,%s,%s,%s,%s,%s,512,256,'zscore','morlet-energy-v1',%s)",
                           (self.c, rid, rate, "vibration", unit, json.dumps(meta), self.quantum))
         self.conn.commit()

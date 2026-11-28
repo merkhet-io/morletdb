@@ -9,6 +9,7 @@
   nor mixed into the state.
 """
 import math
+from datetime import datetime, timezone
 from fractions import Fraction
 
 
@@ -25,3 +26,9 @@ def context_rows(recording_id, key, value, status, sample, good="Good"):
     if status is not None and status != good:
         rows.append({"recording_id": recording_id, "key": key + ".status", "value": status, "start_sample": sample})
     return rows
+
+
+def unix_ns(t):
+    """Exact integer nanoseconds since 1970 of an aware datetime (integer arithmetic, no float rounding)."""
+    d = t - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (d.days * 86400 + d.seconds) * 10 ** 9 + d.microseconds * 1000
