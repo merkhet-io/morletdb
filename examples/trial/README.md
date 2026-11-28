@@ -61,7 +61,9 @@ docker compose run --rm trial --pg-table public.vibration --time-column time \
 - **Values:** `double precision`, `real` and integer columns, exactly (integers up to 2^53). `numeric`, text and
   booleans are left out, and a series with a NaN or infinity is left out whole; so is a series the importer cannot
   store exactly (values beyond ±1e9, fewer than two points, a span of more than about 104 days, slower than
-  `--min-rate`). The report lists each with its reason.
+  `--min-rate`). A series is left out whole too when any of its `--series-columns` values is NULL or empty: line
+  protocol cannot tell NULL from `''`, so the two would merge into one series. The report lists each with its
+  reason.
 - Reading works in slices (`--slice-s`, `--pause-s`). Beyond `--max-points` the run stops with an error and imports
   nothing; shorten the window or raise the limit.
 - Without `MORLET_SOURCE_DSN` the source connection uses the usual `PG*` environment variables.

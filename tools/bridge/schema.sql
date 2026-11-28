@@ -1,4 +1,4 @@
--- MorletDB metric bridge, schema version 1 (#639). Experimental.
+-- MorletDB metric bridge, schema version 2 (#639; version 2 adds morlet_bridge.points, #657). Experimental.
 -- Owned by the trusted bridge writer; one database per trust domain (sources with row security are refused).
 -- No SECURITY DEFINER functions and no PUBLIC grants: readers of metrics get explicit SELECT grants.
 CREATE SCHEMA morlet_bridge;
@@ -6,9 +6,9 @@ REVOKE ALL ON SCHEMA morlet_bridge FROM PUBLIC;
 
 CREATE TABLE morlet_bridge.config (
     id boolean PRIMARY KEY DEFAULT true CHECK (id),
-    schema_version integer NOT NULL CHECK (schema_version = 1)
+    schema_version integer NOT NULL CHECK (schema_version = 2)
 );
-INSERT INTO morlet_bridge.config(schema_version) VALUES (1);
+INSERT INTO morlet_bridge.config(schema_version) VALUES (2);
 
 -- A registered recording and the calculation published from it. The specification, time axis and
 -- interpretation revision are fixed at registration: if any of them changes, publication stops until the
@@ -44,6 +44,18 @@ CREATE TABLE morlet_bridge.ledger (
     provenance jsonb NOT NULL,
     published_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (source_id, start_sample, end_sample)
+);
+
+-- Downstream identity (#657): a line-protocol store keeps one point per measurement, tags and timestamp, so one
+-- (asset, channel, calculation, time) may carry one ledger row only, across recordings, intervals and concurrent
+-- transactions. The key is enforced by the database; an identical retry finds its own row.
+CREATE TABLE morlet_bridge.points (
+    asset text NOT NULL,
+    channel text NOT NULL,
+    calculation text NOT NULL,
+    time_ns bigint NOT NULL,
+    ledger_id bigint NOT NULL UNIQUE REFERENCES morlet_bridge.ledger,
+    PRIMARY KEY (asset, channel, calculation, time_ns)
 );
 
 -- Sinks and what each has been given. A delivery row is written in the same transaction as a PostgreSQL sink's

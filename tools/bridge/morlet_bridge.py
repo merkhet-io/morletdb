@@ -30,7 +30,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2          # 2: morlet_bridge.points (#657); older writers refuse to publish on it
 CALCULATION = "interval-stats-v1"
 STATS = ("minimum", "maximum", "mean", "rms")
 # The columns a PostgreSQL sink target holds, with their types (as morlet_bridge.metrics in schema.sql)
@@ -87,6 +87,7 @@ class Bridge:
         samples inside it, so the waveform and its metric commit or roll back together."""
         if self.conn.info.transaction_status != TransactionStatus.IDLE or not self.conn.autocommit:
             raise ValueError("bridge.transaction needs an idle autocommit connection")
+        self._upgrade()                       # its own short transaction, before the publication snapshot
         with self.conn.transaction():
             self.conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             self.conn.execute("SET LOCAL statement_timeout = 30000")
@@ -210,17 +211,6 @@ class Bridge:
         t0, t1 = a[0]["utc_ns"], b[0]["utc_ns"]
         if any(v != v.to_integral_value() or not -(2 ** 63) <= v < 2 ** 63 for v in (t0, t1)) or t1 <= t0:
             raise ValueError("interval endpoints must be increasing, exact bigint nanoseconds; nothing is rounded")
-        # Line-protocol sinks identify a point by measurement, tags (asset, calculation, channel) and timestamp:
-        # two recordings of one asset and channel must never publish at the same time, or one point would
-        # overwrite the other downstream. Serialised per asset and channel.
-        self.conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                          (json.dumps(["morlet-bridge-series", row["asset"], row["channel"], row["calculation"]]),))
-        clash = self.one("""SELECT s.recording_id FROM morlet_bridge.ledger l JOIN morlet_bridge.sources s USING (source_id)
-            WHERE s.asset = %s AND s.channel = %s AND s.calculation = %s AND l.time_ns = %s AND l.source_id <> %s
-            LIMIT 1""", (row["asset"], row["channel"], row["calculation"], int(t0), source_id))
-        if clash:
-            raise ValueError(f"recording {clash['recording_id']} already published asset {row['asset']!r}, channel "
-                             f"{row['channel']!r} at this time; points would overwrite each other downstream")
         args = (row["collection"], row["recording_id"], start, end)
         raw = bytes(self.one("SELECT public.morlet_read_interval_raw(%s::regclass, %s, %s, %s) AS raw", args)["raw"])
         st = self.one("SELECT * FROM public.morlet_interval_stats(%s::regclass, %s, %s, %s)", args)
@@ -233,19 +223,89 @@ class Bridge:
         provenance = json.loads(json.dumps(provenance, default=str))
         payload = digest({"source_sha256": source_sha, "values": {k: repr(v) for k, v in values.items()},
                           "provenance": provenance, "specification": row["specification"]})
-        self.conn.execute("""INSERT INTO morlet_bridge.ledger (source_id, start_sample, end_sample, time_ns,
-            end_time_ns, sample_count, minimum, maximum, mean, rms, source_sha256, payload_sha256, provenance)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-            (source_id, start, end, int(t0), int(t1), st["sample_count"], *(values[k] for k in STATS),
-             source_sha, payload, Jsonb(provenance)))
-        led = self.one("""SELECT * FROM morlet_bridge.ledger
-            WHERE source_id = %s AND start_sample = %s AND end_sample = %s FOR UPDATE""", (source_id, start, end))
-        expected = {"time_ns": int(t0), "end_time_ns": int(t1), "sample_count": st["sample_count"],
-                    "source_sha256": source_sha, "payload_sha256": payload, "provenance": provenance, **values}
-        # floats by repr, so -0.0 and 0.0 or NaN payloads count as different; provenance (jsonb) by value
-        if any((led[k] != v) if k == "provenance" else (repr(led[k]) != repr(v)) for k, v in expected.items()):
-            raise ValueError("conflicting metric retry: the source or the calculated payload changed")
+        # the ledger row and its downstream claim commit together or not at all, also when a caller catches the
+        # refusal and commits the rest of its transaction
+        with self.conn.transaction():
+            self.conn.execute("""INSERT INTO morlet_bridge.ledger (source_id, start_sample, end_sample, time_ns,
+                end_time_ns, sample_count, minimum, maximum, mean, rms, source_sha256, payload_sha256, provenance)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                (source_id, start, end, int(t0), int(t1), st["sample_count"], *(values[k] for k in STATS),
+                 source_sha, payload, Jsonb(provenance)))
+            led = self.one("""SELECT * FROM morlet_bridge.ledger
+                WHERE source_id = %s AND start_sample = %s AND end_sample = %s FOR UPDATE""", (source_id, start, end))
+            expected = {"time_ns": int(t0), "end_time_ns": int(t1), "sample_count": st["sample_count"],
+                        "source_sha256": source_sha, "payload_sha256": payload, "provenance": provenance, **values}
+            # floats by repr, so -0.0 and 0.0 or NaN payloads count as different; provenance (jsonb) by value
+            if any((led[k] != v) if k == "provenance" else (repr(led[k]) != repr(v)) for k, v in expected.items()):
+                raise ValueError("conflicting metric retry: the source or the calculated payload changed")
+            self._claim_point(row, int(t0), led["ledger_id"])
         return led["ledger_id"]
+
+    def _claim_point(self, row, time_ns, ledger_id):
+        """Downstream identity (#657): a line-protocol store keeps one point per measurement, tags (asset, channel,
+        calculation) and timestamp, so a second ledger row at the same identity would replace the first there. The
+        primary key of morlet_bridge.points refuses it, whether it comes from another recording, another interval of
+        the same recording (a clock reset) or a concurrent transaction whose snapshot cannot see the first. An
+        identical retry finds its own ledger row and is a no-op."""
+        key = (row["asset"], row["channel"], row["calculation"], time_ns)
+        own = self.one("""SELECT ledger_id FROM morlet_bridge.points
+            WHERE asset = %s AND channel = %s AND calculation = %s AND time_ns = %s""", key)
+        if own and own["ledger_id"] == ledger_id:
+            return
+        clash = None if own is None else self.one("""SELECT s.recording_id, l.start_sample FROM morlet_bridge.ledger l
+            JOIN morlet_bridge.sources s USING (source_id) WHERE l.ledger_id = %s""", (own["ledger_id"],))
+        if clash is None:
+            try:
+                with self.conn.transaction():                       # a savepoint, so the error stays catchable
+                    self.conn.execute("""INSERT INTO morlet_bridge.points (asset, channel, calculation, time_ns,
+                        ledger_id) VALUES (%s, %s, %s, %s, %s)""", (*key, ledger_id))
+                return
+            except (psycopg.errors.UniqueViolation, psycopg.errors.SerializationFailure):
+                clash = {"recording_id": "a concurrent publication", "start_sample": None}
+        where = (f"recording {clash['recording_id']} (sample {clash['start_sample']})" if clash["start_sample"]
+                 is not None else clash["recording_id"])
+        raise ValueError(f"{where} already holds asset {row['asset']!r}, channel {row['channel']!r}, calculation "
+                         f"{row['calculation']!r} at {time_ns} ns; a second point there would replace it downstream")
+
+    def _upgrade(self):
+        """Schema version 1 (before #657) to 2, in its own READ COMMITTED transaction before any publication snapshot,
+        so a concurrent first publication waits on the lock and then sees the new version. It creates
+        morlet_bridge.points, claims the identities of existing ledger rows and sets version 2, which older writers
+        refuse to publish on. If existing rows already collide, publication stops until they are reviewed:
+        downstream, one of them has replaced the other."""
+        if getattr(self, "_schema_current", False):
+            return
+        with self.conn.transaction():
+            self.conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('morlet-bridge-upgrade-657', 0))")
+            version = self.one("SELECT schema_version FROM morlet_bridge.config")["schema_version"]
+            if version == 1:
+                # every publication reads config in its transaction (_write_context), so this waits for version-1
+                # writers in flight, whose ledger rows the backfill must include, and holds new ones until version 2
+                self.conn.execute("LOCK TABLE morlet_bridge.config IN ACCESS EXCLUSIVE MODE")
+                version = self.one("SELECT schema_version FROM morlet_bridge.config")["schema_version"]
+            if version == 1:
+                clashes = self.all("""SELECT array_agg(l.ledger_id ORDER BY l.ledger_id) AS ledger_ids
+                    FROM morlet_bridge.ledger l JOIN morlet_bridge.sources s USING (source_id)
+                    GROUP BY s.asset, s.channel, s.calculation, l.time_ns HAVING count(*) > 1 ORDER BY 1 LIMIT 10""")
+                if clashes:
+                    raise ValueError("existing ledger rows share a downstream identity (asset, channel, calculation, "
+                                     "time), so one replaced the other downstream (#657): ledger_ids "
+                                     + "; ".join(",".join(map(str, c["ledger_ids"])) for c in clashes)
+                                     + ". Review them before publishing again")
+                ddl = Path(__file__).with_name("schema.sql").read_text()
+                at = ddl.index("CREATE TABLE morlet_bridge.points")
+                self.conn.execute(ddl[at:ddl.index(";", at) + 1])
+                self.conn.execute("""INSERT INTO morlet_bridge.points (asset, channel, calculation, time_ns, ledger_id)
+                    SELECT s.asset, s.channel, s.calculation, l.time_ns, l.ledger_id FROM morlet_bridge.ledger l
+                    JOIN morlet_bridge.sources s USING (source_id)""")
+                self.conn.execute("REVOKE ALL ON morlet_bridge.points FROM PUBLIC")
+                self.conn.execute("ALTER TABLE morlet_bridge.config DROP CONSTRAINT config_schema_version_check")
+                self.conn.execute("UPDATE morlet_bridge.config SET schema_version = 2")
+                self.conn.execute("""ALTER TABLE morlet_bridge.config
+                    ADD CONSTRAINT config_schema_version_check CHECK (schema_version = 2)""")
+            elif version != SCHEMA_VERSION:
+                return                        # newer or unknown: _write_context refuses to publish
+        self._schema_current = True
 
     def drain(self, source_id, max_windows=100):
         """Publish complete windows after the source's progress, one transaction each. Restart-safe and bounded."""

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Fixes from #657, #658 and #659 (bridge and trial):**
+  - **One point per downstream identity, enforced by the database (#657).** Two ledger rows could share an asset,
+    channel, calculation and timestamp in two cases: concurrent transactions whose snapshots could not see each
+    other, and two windows of one recording after a clock reset. Downstream, one point then replaced the other. A
+    unique key in the new `morlet_bridge.points` table now refuses the second row, and an identical retry stays a
+    no-op. The bridge schema becomes version 2. Earlier installations are upgraded before their next publication,
+    and older bridge code then refuses to publish. If existing rows already collide, the upgrade stops and names
+    them.
+  - **NULL and empty series identities are refused, not merged (#658).** The trial's PostgreSQL reader turned a NULL
+    series column into `''`, and line protocol drops empty tags, so the two became one series. Such a series is now
+    left out whole and reported.
+  - **`cli.py lines` flushes before recording a delivery (#659),** so a process that dies after writing no longer
+    loses the batch, and a failed flush leaves the rows pending.
+
 - **Example: two collectors on one machine (`examples/edge`).** On an edge PC, Telegraf reads the slow OPC UA tags into
   InfluxDB, and the MorletDB OPC UA collector reads the 5,120 Hz waveform from the same server. The bridge runs as
   one more Telegraf input. `check.py` checks the slow tags, the waveform bit for bit, every bridge metric in

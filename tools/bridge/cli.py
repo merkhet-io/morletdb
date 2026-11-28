@@ -19,7 +19,8 @@
   cli.py run [--interval S] [--once]                publish new windows of every source and deliver to every
                                                     postgres and influx sink, in a loop
   cli.py deliver NAME [--limit N]                   PostgreSQL sink, exactly once
-  cli.py lines NAME [--limit N]                     line protocol to stdout once, at least once
+  cli.py lines NAME [--limit N]                     line protocol to stdout once, at least once (flushed before
+                                                    the delivery is recorded)
   cli.py telegraf NAME [--drain-all] [--signal stdin|none] [--interval S]
                                                     long-running Telegraf execd input
   cli.py status [SOURCE_ID | --sink NAME]
@@ -34,7 +35,7 @@ import time
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from morlet_bridge import Bridge  # noqa: E402
+from morlet_bridge import SCHEMA_VERSION, Bridge  # noqa: E402
 
 
 def connect(dsn):
@@ -208,7 +209,7 @@ def main(argv=None):
         b = Bridge(conn)
         if args.cmd == "install":
             b.install()
-            out = "installed morlet_bridge schema 1"
+            out = f"installed morlet_bridge schema {SCHEMA_VERSION}"
         elif args.cmd == "register":
             with b.transaction():
                 out = {"source_id": b.register(args.collection, args.recording, args.asset, args.channel,
@@ -236,7 +237,11 @@ def main(argv=None):
         elif args.cmd == "deliver":
             out = {"delivered": b.deliver(args.name, args.limit)}
         elif args.cmd == "lines":
-            n = b.lines(args.name, sys.stdout.write, args.limit)
+            def write(text):
+                # flushed before Bridge.lines records the delivery: a write or flush error leaves the rows pending
+                sys.stdout.write(text)
+                sys.stdout.flush()
+            n = b.lines(args.name, write, args.limit)
             print(f"morlet-bridge: {n} points", file=sys.stderr)
             return 0
         elif args.cmd == "verify":
