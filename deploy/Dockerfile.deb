@@ -1,7 +1,9 @@
 # Debian package of pg_morlet for one PostgreSQL major version and the build machine's architecture.
 # Built against the PostgreSQL project's (PGDG) packages on Debian bookworm, the base of the official
 # postgres images; the release workflow installs every package into a clean postgres image and runs the
-# quickstart before publishing it.
+# quickstart before publishing it. The libc requirement is the newest glibc symbol version the library uses (not
+# the build system's glibc), so the package also installs on older PGDG systems such as Ubuntu 22.04, where
+# the release workflow trials it next to TimescaleDB (deploy/timescaledb_trial.sh).
 #   docker buildx build -f deploy/Dockerfile.deb --build-arg PG_MAJOR=17 --build-arg VERSION=$(cat VERSION) \
 #     --output type=local,dest=dist .
 ARG PG_MAJOR=17
@@ -37,12 +39,16 @@ RUN set -eu; \
     mkdir -p "$root/DEBIAN" "$root/usr/share/doc/$name" /out; \
     cp -a /src/target/release/pg_morlet-pg${PG_MAJOR}/usr "$root/"; \
     cp /src/LICENSE "$root/usr/share/doc/$name/copyright"; \
+    lib=$(find "$root/usr/lib" -name 'pg_morlet*.so' | head -n 1); \
+    glibc=$(objdump -T "$lib" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -V | tail -n 1); \
+    test -n "$glibc"; \
+    echo "needs glibc $glibc and $(objdump -p "$lib" | awk '/NEEDED/ {print $2}' | tr '\n' ' ')"; \
     printf '%s\n' \
       "Package: $name" \
       "Version: $deb_version" \
       "Architecture: $arch" \
       "Maintainer: MorletDB contributors <https://github.com/merkhet-io/morletdb/issues>" \
-      "Depends: postgresql-${PG_MAJOR}, libc6 (>= 2.36)" \
+      "Depends: postgresql-${PG_MAJOR}, libc6 (>= $glibc), libgcc-s1" \
       "Section: database" \
       "Priority: optional" \
       "Homepage: https://github.com/merkhet-io/morletdb" \
