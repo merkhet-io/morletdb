@@ -6,7 +6,8 @@ on:
   pull_request:
     paths: ['tools/bridge/**', 'tools/ingest/influx_*.py', 'tools/ingest/test_influx_*.py', 'tools/ingest/morlet_trial.py',
             'tools/ingest/morlet_import.py', 'tools/ingest/requirements.txt',
-            '.github/workflows/influxdb-compat.yml']
+            'examples/edge/**', 'examples/collectors/opcua/**', 'examples/influxdb/Dockerfile.telegraf',
+            'examples/influxdb/init.sql', '.github/workflows/influxdb-compat.yml']
   workflow_dispatch:
   schedule:
     - cron: '17 4 * * 1'
@@ -117,3 +118,41 @@ jobs:
       - name: Server logs on failure
         if: failure()
         run: for c in morlet timescale; do echo "== $c"; docker logs --tail 50 "$c" 2>&1; done
+
+  # examples/edge: two collectors on one OPC UA machine (Telegraf for the slow tags, the MorletDB collector for the
+  # waveform), the bridge as a Telegraf input, then an outage of the machine longer than its buffer.
+  edge-example:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the check's dependencies
+        run: pip install "psycopg[binary]==3.2.10" numpy==2.2.6
+      - name: Start the example
+        working-directory: examples/edge
+        run: docker compose up -d --build --wait --wait-timeout 300 morletdb influxdb && docker compose up -d --build
+      - name: Check the two collectors and the bridge
+        run: python examples/edge/check.py
+      - name: Stop the machine for longer than its 64-block buffer, then check again
+        working-directory: examples/edge
+        run: |
+          docker compose stop machine
+          sleep 25
+          docker compose start machine
+          for _ in $(seq 60); do
+            [ "$(docker compose logs follow | grep -c registered)" -ge 2 ] && break
+            sleep 3
+          done
+          docker compose logs collector | grep '"event": "gap"'
+          python ../../examples/edge/check.py
+      - name: Logs on failure
+        if: failure()
+        working-directory: examples/edge
+        run: docker compose logs --tail 80
+      - name: Remove the example
+        if: always()
+        working-directory: examples/edge
+        run: docker compose down -v

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A local OPC UA test server with the information model the reference collector reads. Not a real machine.
 
-  python examples/collectors/opcua/server.py [--port 4840] [--block-hz 5] [--start-block 0]
+  python examples/collectors/opcua/server.py [--host 127.0.0.1] [--port 4840] [--start-block 0]
 
 Namespace urn:morletdb:example-machine, under Objects:
 
@@ -35,10 +35,10 @@ import signal_model as sm
 RING = 64
 
 
-async def main(port, start_block):
+async def main(host, port, start_block):
     server = Server()
     await server.init()
-    server.set_endpoint(f"opc.tcp://127.0.0.1:{port}/morletdb/")
+    server.set_endpoint(f"opc.tcp://{host}:{port}/morletdb/")
     server.set_server_name("MorletDB example machine (test server)")
     server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
     ns = await server.register_namespace(sm.NAMESPACE)
@@ -69,7 +69,7 @@ async def main(port, start_block):
                          [ua.VariantType.UInt64], [ua.VariantType.Double, ua.VariantType.DateTime])
     rng = random.Random(7)
     async with server:
-        print(f"OPC UA test server on opc.tcp://127.0.0.1:{port}/morletdb/ (no security; local tests only)", flush=True)
+        print(f"OPC UA test server on opc.tcp://{host}:{port}/morletdb/ (no security; local tests only)", flush=True)
         next_tag = 0.0
         while True:
             now = datetime.now(timezone.utc)
@@ -93,7 +93,9 @@ async def main(port, start_block):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--host", default="127.0.0.1", help="host name in the endpoint URL, which the server binds to "
+                   "(a container's service name to serve other containers)")
     p.add_argument("--port", type=int, default=4840)
     p.add_argument("--start-block", type=int, default=0, help="do not publish blocks below this index")
     a = p.parse_args()
-    asyncio.run(main(a.port, a.start_block))
+    asyncio.run(main(a.host, a.port, a.start_block))

@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from context_rows import context_rows, first_sample
+from context_rows import context_rows, first_sample, unix_ns
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -42,3 +42,12 @@ class Rows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnixNs(unittest.TestCase):
+    def test_exact_nanoseconds_without_float_rounding(self):
+        self.assertEqual(unix_ns(T0), 1767225600 * 10 ** 9)
+        # block 123456789 of the test server starts 123456789 * 0.2 s after its epoch, exactly
+        self.assertEqual(unix_ns(T0 + timedelta(microseconds=123456789 * 200000)),
+                         1767225600 * 10 ** 9 + 123456789 * 200_000_000)
+        self.assertEqual(unix_ns(datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)), -1000)

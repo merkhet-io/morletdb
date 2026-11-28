@@ -1,0 +1,90 @@
+# Two collectors on one machine, as on an edge PC: the plant's Telegraf reads the slow OPC UA tags into InfluxDB as
+# before, and the MorletDB collector reads the kHz waveform from the same OPC UA server into MorletDB. The bridge,
+# as one more Telegraf input, adds a metric per waveform window to InfluxDB, with the same asset tag.
+# The "machine" is a local OPC UA test server with synthetic signals; local demo credentials. See README.md.
+#   docker compose up -d --build      # Grafana on http://127.0.0.1:3001 (admin / edge-demo-only)
+#   python examples/edge/check.py     # after a minute or two
+#   docker compose down -v            # removes everything
+name: morletdb-edge
+services:
+  machine:                                # stands in for the PLC or machine controller
+    build: {context: ../.., dockerfile: examples/edge/Dockerfile}
+    command: ["python", "/opt/morlet/opcua/server.py", "--host", "machine", "--port", "4840"]
+  morletdb:
+    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.7}
+    environment:
+      POSTGRES_USER: morlet
+      POSTGRES_PASSWORD: edge-demo-only
+      POSTGRES_DB: plant
+    ports:
+      - "127.0.0.1:54334:5432"            # for check.py and the viewer on this machine
+    volumes:
+      - ../influxdb/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U morlet -d plant && psql -U morlet -d plant -tAc \"SELECT 1 FROM pg_extension WHERE extname='pg_morlet'\" | grep -q 1"]
+      interval: 2s
+      retries: 60
+  influxdb:
+    image: influxdb:2.7.12
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: edge-demo-only
+      DOCKER_INFLUXDB_INIT_ORG: plant
+      DOCKER_INFLUXDB_INIT_BUCKET: machines
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: edge-demo-only-token
+    ports:
+      - "127.0.0.1:8087:8086"
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 2s
+      retries: 60
+  collector:                              # collector 1: the kHz waveform blocks, into MorletDB
+    build: {context: ../.., dockerfile: examples/edge/Dockerfile}
+    command: ["python", "/opt/morlet/opcua/collector.py", "opc.tcp://machine:4840/morletdb/", "--collection",
+              "public.machine", "--create", "--prefix", "pump-A.vibration", "--sample-quantum", "0.001"]
+    environment:
+      DATABASE_URL: host=morletdb dbname=plant user=morlet password=edge-demo-only
+    restart: unless-stopped
+    depends_on:
+      morletdb: {condition: service_healthy}
+      machine: {condition: service_started}
+  follow:                                 # registers each new recording with the bridge
+    build: {context: ../.., dockerfile: examples/edge/Dockerfile}
+    command: ["python", "/opt/morlet/follow.py"]
+    environment:
+      DATABASE_URL: host=morletdb dbname=plant user=morlet password=edge-demo-only
+    restart: unless-stopped
+    depends_on:
+      morletdb: {condition: service_healthy}
+  telegraf:                               # collector 2: the plant's Telegraf, slow tags; plus the bridge as an input
+    build: {context: ../.., dockerfile: examples/influxdb/Dockerfile.telegraf}
+    environment:
+      INFLUX_TOKEN: edge-demo-only-token
+      PGHOST: morletdb
+      PGDATABASE: plant
+      PGUSER: morlet
+      PGPASSWORD: edge-demo-only
+    volumes:
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+    restart: unless-stopped
+    depends_on:
+      influxdb: {condition: service_healthy}
+      follow: {condition: service_started}
+      machine: {condition: service_started}
+  grafana:
+    image: grafana/grafana-oss:11.2.2
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: edge-demo-only
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      influxdb: {condition: service_healthy}
