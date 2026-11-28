@@ -62,6 +62,17 @@ html{background:#090c0d}body{min-height:100vh}.post{max-width:680px}.post p,.pos
 <text x="606" y="220">exact waveform</text>
 <text x="340" y="352">Solid: data paths. Dashed: one-off history and the click from a trend point.</text>
 </g></svg><figcaption>Waveforms travel only into MorletDB; only small metrics per window come back into InfluxDB, each with the recording and sample interval it describes.</figcaption></figure>
+<h2>Why not just put the waveforms in object storage?</h2>
+<p>A fair question. For an archive, object storage is a good answer: cheap, durable and simple. MorletDB imports recordings from S3-compatible storage and exports them there today. The trouble starts when people want to work with the waveforms, not just keep them:</p>
+<ul>
+<li><strong>Finding an interval.</strong> "Pump B at 10:42:17, one second" means knowing which file holds it, where inside the file that sample is, and which clock it was recorded with. Without an index and the original timestamps, someone rebuilds that by hand every time.</li>
+<li><strong>Finding look-alikes.</strong> Searching the history for intervals that looked like this one needs features computed and indexed over all of it. A pile of files has neither, so every search reads everything.</li>
+<li><strong>Context.</strong> Which machine, which order, which alarm, which label: that lives in tables. With files it is joined outside the database, not in one SQL query next to the trends.</li>
+<li><strong>Writing a stream.</strong> Objects cannot be appended to. A collector that records continuously has to buffer and write many small objects, or rewrite larger ones, and resuming after an interruption, harmless retries and "nothing lost, nothing twice" across those objects have to be built on top. A database does this on every append.</li>
+<li><strong>Provenance and access.</strong> Which calibration a sample was read with, and who may see which machine, end up in file names and bucket permissions, which nobody enforces per row.</li>
+<li><strong>The edge.</strong> Next to the machine there is usually no object storage, and the link to the cloud is not always there. Waveforms have to be stored, searched and kept locally first.</li>
+</ul>
+<p>So the two belong together: recent and working data in MorletDB, where it is searchable and linked, and the cold archive in object storage. Object storage stops being enough at the moment an engineer, or an AI, wants to go from an alarm to the signal behind it and to the earlier cases that looked the same.</p>
 <h2>What it looks like</h2>
 <p>We built this as a runnable example: a synthetic collector writes two pumps at 4 kHz into MorletDB, the bridge publishes metrics per window through Telegraf into InfluxDB 2.7, and Grafana shows them. Pump B has one minute of short impacts.</p>
 <figure style="margin:28px 0"><img src="assets/influxdb-alongside/grafana-trend.jpg" width="1568" height="667" loading="lazy" alt="Grafana dashboard reading InfluxDB: vibration RMS and peak per 4,096-sample window for pump A and pump B. During one minute, pump B's peak jumps from about 0.4 to 0.8, while its RMS rises only from 0.289 to 0.293." style="width:100%;height:auto;border:1px solid var(--line)"><figcaption style="font-size:13px;color:var(--muted);margin-top:8px">The trends come from InfluxDB, as usual. Pump B's peak doubles during the impacts; its RMS barely moves.</figcaption></figure>
