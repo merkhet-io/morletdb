@@ -6,6 +6,7 @@ gets its own database.
 """
 import base64
 import hashlib
+import io
 import json
 import math
 import os
@@ -138,6 +139,7 @@ class Database(DatabaseBase):
                 with self.assertRaisesRegex(ValueError, "conflicting metric retry"):
                     with self.b.transaction():
                         self.b.publish(self.sid, 0, 1024)
+                self.c.execute("DELETE FROM morlet_bridge.points")      # its downstream identity goes with it
                 self.c.execute("DELETE FROM morlet_bridge.ledger")
                 with self.b.transaction():
                     self.b.publish(self.sid, 0, 1024)
@@ -244,13 +246,124 @@ class Database(DatabaseBase):
             other = self.b.register("public.signals", "twin", "pump-A", "vib-x", 1024)
         self.assertEqual(twin, other)
         self.b.drain(self.sid, 1)
-        with self.assertRaisesRegex(ValueError, "would overwrite each other"):
+        with self.assertRaisesRegex(ValueError, "would replace it downstream"):
             self.b.drain(twin, 1)
         self.start("later", ns=T0 + 7)                   # same series, another time: fine
         self.append("later", 0)
         with self.b.transaction():
             later = self.b.register("public.signals", "later", "pump-A", "vib-x", 1024)
         self.assertEqual(self.b.drain(later, 1)["published_windows"], 1)
+
+    # ---- one-shot line output (#659)
+    def test_lines_are_flushed_before_their_delivery_is_recorded(self):
+        self.b.add_sink("pipe", "line")
+        self.b.drain(self.sid, 1)
+        code = ("import os, sys; sys.path.insert(0, %r); import cli; cli.main(['--dsn', %r, 'lines', 'pipe']); "
+                "os._exit(0)") % (str(Path(__file__).resolve().parent), self.dsn)
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(len(out.stdout.splitlines()), 1)              # written out although the process skipped
+        self.assertEqual(self.b.sink_status("pipe")["delivered"], 1)   # Python's final flush
+
+    def test_a_failed_flush_leaves_the_lines_pending(self):
+        self.b.add_sink("pipe", "line")
+        self.b.drain(self.sid, 1)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import cli
+        from unittest import mock
+
+        class Broken(io.StringIO):
+            def flush(self):
+                raise BrokenPipeError("the reader went away")
+        with mock.patch.object(sys, "stdout", Broken()), self.assertRaises(BrokenPipeError):
+            cli.main(["--dsn", self.dsn, "lines", "pipe"])
+        self.assertEqual(self.b.sink_status("pipe")["pending"], 1)
+
+    # ---- downstream identity under concurrency and clock resets (#657)
+    def twin_sources(self):
+        self.start("twin")                               # same start time and rate as "a"
+        self.append("twin", 0)
+        with self.b.transaction():
+            twin = self.b.register("public.signals", "twin", "pump-A", "vib-x", 1024)
+        return twin
+
+    def test_overlapping_snapshots_cannot_both_publish_one_point(self):
+        twin = self.twin_sources()
+        other = Bridge(self.connect(self.db))
+        self.addCleanup(other.conn.close)
+        with self.assertRaisesRegex(ValueError, "would replace it downstream"):
+            with other.transaction():
+                other.one("SELECT count(*) AS n FROM morlet_bridge.ledger")  # B's snapshot, before A commits
+                with self.b.transaction():                                  # A publishes and commits
+                    self.b.publish(self.sid, 0, 1024)
+                other.publish(twin, 0, 1024)                                # B cannot see A's ledger row
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger"), 1)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 1)
+
+    def test_concurrent_publications_wait_and_the_second_is_refused(self):
+        twin = self.twin_sources()
+        other = Bridge(self.connect(self.db))
+        self.addCleanup(other.conn.close)
+        done = {}
+
+        def second():
+            try:
+                with other.transaction():
+                    other.publish(twin, 0, 1024)
+                done["ok"] = True
+            except ValueError as exc:
+                done["error"] = str(exc)
+        with self.b.transaction():
+            self.b.publish(self.sid, 0, 1024)                 # claimed, not yet committed
+            t = threading.Thread(target=second)
+            t.start()
+            t.join(1.0)
+            self.assertTrue(t.is_alive())                    # the second waits on the key
+        t.join(30)
+        self.assertIn("would replace it downstream", done.get("error", ""))
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger"), 1)
+
+    def test_a_clock_reset_cannot_publish_two_windows_at_one_time(self):
+        self.c.execute("SELECT morlet_enable_time_anchors('signals')")
+        self.start("reset")
+        self.append("reset", 0)
+        self.append("reset", 1024)
+        self.append("reset", 2048)
+        anchors = [{"recording_id": "reset", "sample_offset": n, "utc_ns": t, "uncertainty_ns": 1,
+                    "source": "synthetic", "break_before": brk}
+                   for n, t, brk in ((0, T0, False), (1024, T0 + 10 ** 9, False), (2048, T0, True),
+                                     (3072, T0 + 10 ** 9, False))]
+        self.c.execute("SELECT morlet_add_time_anchors('signals','reset',%s)", (self.Jsonb(anchors),))
+        with self.b.transaction():
+            sid = self.b.register("public.signals", "reset", "pump-B", "vib-x", 1024)
+        with self.b.transaction():
+            self.b.publish(sid, 0, 1024)
+        with self.assertRaisesRegex(ValueError, r"recording reset \(sample 0\) already holds"):
+            with self.b.transaction():
+                self.b.publish(sid, 2048, 3072)                # the same time after the reset
+        with self.b.transaction():                             # the identical retry is still a no-op
+            self.assertEqual(self.b.publish(sid, 0, 1024), 1)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger WHERE source_id = %s", (sid,)), 1)
+
+    def test_schemas_before_657_are_upgraded_and_existing_collisions_stop_publication(self):
+        self.c.execute("DROP TABLE morlet_bridge.points")         # a schema installed before #657
+        self.append("a", 1024)
+        self.b.drain(self.sid, 1)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 1)   # created and backfilled
+        self.assertEqual(self.b.drain(self.sid, 10)["published_windows"], 1)
+        # an old schema in which the bug already let two rows share an identity
+        twin = self.twin_sources()
+        self.c.execute("DROP TABLE morlet_bridge.points")
+        self.c.execute("""INSERT INTO morlet_bridge.ledger (source_id, start_sample, end_sample, time_ns, end_time_ns,
+            sample_count, minimum, maximum, mean, rms, source_sha256, payload_sha256, provenance)
+            SELECT %s, start_sample, end_sample, time_ns, end_time_ns, sample_count, minimum, maximum, mean, rms,
+              source_sha256, payload_sha256, provenance FROM morlet_bridge.ledger WHERE ledger_id = 1""", (twin,))
+        fresh = Bridge(self.connect(self.db))
+        self.addCleanup(fresh.conn.close)
+        self.append("a", 2048)
+        with self.assertRaisesRegex(ValueError, "share a downstream identity .*ledger_ids 1,3"):
+            fresh.drain(self.sid, 1)
+        self.assertIsNone(self.scalar("SELECT to_regclass('morlet_bridge.points')"))
 
     # ---- sinks
     def test_postgres_sink_is_exactly_once_and_reports_a_changed_copy(self):

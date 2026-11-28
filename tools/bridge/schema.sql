@@ -46,6 +46,18 @@ CREATE TABLE morlet_bridge.ledger (
     UNIQUE (source_id, start_sample, end_sample)
 );
 
+-- Downstream identity (#657): a line-protocol store keeps one point per measurement, tags and timestamp, so one
+-- (asset, channel, calculation, time) may carry one ledger row only, across recordings, intervals and concurrent
+-- transactions. The key is enforced by the database; an identical retry finds its own row.
+CREATE TABLE morlet_bridge.points (
+    asset text NOT NULL,
+    channel text NOT NULL,
+    calculation text NOT NULL,
+    time_ns bigint NOT NULL,
+    ledger_id bigint NOT NULL UNIQUE REFERENCES morlet_bridge.ledger,
+    PRIMARY KEY (asset, channel, calculation, time_ns)
+);
+
 -- Sinks and what each has been given. A delivery row is written in the same transaction as a PostgreSQL sink's
 -- row (exact), or after a line-protocol batch was written out (at least once).
 CREATE TABLE morlet_bridge.sinks (

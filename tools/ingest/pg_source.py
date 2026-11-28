@@ -109,6 +109,14 @@ def fetch(dsn, out_path, table, time_column, value_columns, series_columns, star
                     for r in rows:
                         t, tags = int(r[0]), {k: ("" if v is None else str(v)) for k, v in zip(series_columns, r[1:1 + len(series_columns)])}
                         key = tuple(sorted((k, v) for k, v in tags.items() if v != ""))   # the tags actually written
+                        blank = [k for k, v in tags.items() if v == ""]
+                        if blank:
+                            # line protocol has no empty tag value: NULL, '' and a missing tag would become one
+                            # series identity (#658), so such a series is refused whole rather than merged
+                            for c in values:
+                                refused.setdefault((c, key), f"series column {', '.join(blank)} is NULL or empty at {t} "
+                                                   f"{precision}: NULL and '' cannot be told apart in line protocol")
+                            continue
                         fields = []
                         for c, v in zip(values, r[1 + len(series_columns):]):
                             if v is None or (c, key) in refused:

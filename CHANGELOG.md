@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Fixes from #657, #658 and #659 (bridge and trial):**
+  - **One point per downstream identity, enforced by the database (#657).** Two ledger rows could share an asset,
+    channel, calculation and timestamp in two cases: concurrent transactions whose snapshots could not see each
+    other, and two windows of one recording after a clock reset. Downstream, one point then replaced the other. A
+    unique key in the new `morlet_bridge.points` table now refuses the second row, and an identical retry stays a
+    no-op. Bridge schemas installed earlier get the table on their next publication. If existing rows already
+    collide, publication stops and names them.
+  - **NULL and empty series identities are refused, not merged (#658).** The trial's PostgreSQL reader turned a NULL
+    series column into `''`, and line protocol drops empty tags, so the two became one series. Such a series is now
+    left out whole and reported.
+  - **`cli.py lines` flushes before recording a delivery (#659),** so a process that dies after writing no longer
+    loses the batch, and a failed flush leaves the rows pending.
+
 - **Metric bridge: PostgreSQL sink on another server, such as a separate TimescaleDB (#654).**
   `add-sink NAME postgres --remote-dsn-env VAR schema.table` reads the connection string from `$VAR` at delivery
   and never stores it. `install-target` creates the target table. Delivery is effectively once: one remote

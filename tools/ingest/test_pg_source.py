@@ -66,6 +66,12 @@ class Source(unittest.TestCase):
             c.execute(f"""INSERT INTO "{s}".nulltag SELECT timestamptz '2026-01-01 00:00:00+00' + n * interval '1 millisecond',
                 s, CASE WHEN s IS NULL AND n = 900 THEN 'NaN'::float8 ELSE n END
                 FROM generate_series(0, 999) n, (VALUES (NULL), ('x')) v(s)""")
+            # NULL and empty identities (#658), interleaved and at overlapping times, with a composite identity, a NaN in
+            # an ambiguous series, and a well-named series that must survive whole
+            c.execute(f'CREATE TABLE "{s}".blank (time bigint NOT NULL, sensor text, line text, value float8)')
+            c.execute(f"""INSERT INTO "{s}".blank VALUES (0, NULL, 'l1', 1), (1000000, '', 'l1', 2), (2000000, NULL, 'l1', 3),
+                (3000000, '', 'l1', 4), (0, 'y', 'l1', 10), (1000000, 'y', 'l1', 11), (2000000, 'y', 'l1', 12),
+                (3000000, 'y', 'l1', 13), (0, 'z', NULL, 5), (0, 'z', '', 6), (1000000, 'z', '', 'NaN')""")
             c.execute(f'CREATE ROLE "{cls.reader}" LOGIN PASSWORD \'{cls.pw}\'')
             cls.addClassCleanup(cls._drop, f'DROP ROLE IF EXISTS "{cls.reader}"')
             cls.addClassCleanup(cls._drop, f'DROP OWNED BY "{cls.reader}"')
@@ -143,6 +149,14 @@ class Source(unittest.TestCase):
         got = self.series("us")
         self.assertEqual(list(got), [("nulltag", (("sensor", "x"),), "value")])   # the untagged series is gone whole
         self.assertEqual((prov["lines"], prov["points"]), (1000, 1000))
+
+    def test_null_and_empty_identities_are_refused_not_merged(self):
+        prov = self.fetch("blank", "time", ["value"], ["sensor", "line"], 0, 4_000_000, time_unit="ns")
+        self.assertEqual(sorted(prov["refused_series"]), ["value {'line': 'l1'}", "value {'sensor': 'z'}"])
+        self.assertTrue(all("NULL or empty" in r for r in prov["refused_series"].values()))
+        got = self.series("ns")
+        self.assertEqual(list(got), [("blank", (("line", "l1"), ("sensor", "y")), "value")])
+        self.assertEqual(got[("blank", (("line", "l1"), ("sensor", "y")), "value")].values, [10.0, 11.0, 12.0, 13.0])
 
     def test_refusals_are_clear_and_keep_nothing(self):
         cases = [(("nosuch", "time", ["value"], []), "not found"),
