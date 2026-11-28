@@ -7,8 +7,9 @@
     channel, calculation and timestamp in two cases: concurrent transactions whose snapshots could not see each
     other, and two windows of one recording after a clock reset. Downstream, one point then replaced the other. A
     unique key in the new `morlet_bridge.points` table now refuses the second row, and an identical retry stays a
-    no-op. Bridge schemas installed earlier get the table on their next publication. If existing rows already
-    collide, publication stops and names them.
+    no-op. The bridge schema becomes version 2. Earlier installations are upgraded before their next publication,
+    and older bridge code then refuses to publish. If existing rows already collide, the upgrade stops and names
+    them.
   - **NULL and empty series identities are refused, not merged (#658).** The trial's PostgreSQL reader turned a NULL
     series column into `''`, and line protocol drops empty tags, so the two became one series. Such a series is now
     left out whole and reported.

@@ -93,7 +93,8 @@ def fetch(dsn, out_path, table, time_column, value_columns, series_columns, star
         select = sql.SQL(", ").join([tex, *map(sql.Identifier, series_columns), *map(sql.Identifier, values)])
         query = sql.SQL("SELECT {sel} FROM {tbl} WHERE {t} >= {lo} AND {t} < {hi} ORDER BY {t}").format(
             sel=select, tbl=qualified, t=tcol, lo=bound, hi=bound)
-        refused = {}                                         # series -> reason (non-finite values)
+        refused = {}                                         # series -> reason (non-finite values, blank identity)
+        nonfinite = False                                    # only non-finite refusals need lines removed later
         lines, points, n = [], 0, 0
         tmp = f"{out_path}.partial"
         unit_start, unit_end = -(-start_ns // step), -(-end_ns // step)      # first unit at or after each bound
@@ -123,6 +124,7 @@ def fetch(dsn, out_path, table, time_column, value_columns, series_columns, star
                                 continue
                             if kinds[c] == "float" and not math.isfinite(v):
                                 refused[(c, key)] = f"non-finite value {v!r} at {t} {precision}"
+                                nonfinite = True
                                 continue
                             fields.append((c, kinds[c], v))
                         if fields:
@@ -137,7 +139,7 @@ def fetch(dsn, out_path, table, time_column, value_columns, series_columns, star
                         log(f"slice {n}: {len(out)} rows")
                     a = b
                     time.sleep(pause_s)
-            if refused:                                       # drop every line of a refused series
+            if nonfinite:                                     # drop the lines already written for such a series
                 nlines, points = _drop_refused(tmp, measurement, refused)
                 lines = [nlines]
             os.replace(tmp, out_path)

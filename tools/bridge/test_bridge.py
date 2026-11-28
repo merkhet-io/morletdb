@@ -258,9 +258,11 @@ class Database(DatabaseBase):
     def test_lines_are_flushed_before_their_delivery_is_recorded(self):
         self.b.add_sink("pipe", "line")
         self.b.drain(self.sid, 1)
-        code = ("import os, sys; sys.path.insert(0, %r); import cli; cli.main(['--dsn', %r, 'lines', 'pipe']); "
-                "os._exit(0)") % (str(Path(__file__).resolve().parent), self.dsn)
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        code = ("import os, sys; sys.path.insert(0, %r); import cli; "
+                "cli.main(['--dsn', os.environ['BRIDGE_TEST_CHILD_DSN'], 'lines', 'pipe']); os._exit(0)"
+                ) % str(Path(__file__).resolve().parent)                  # the DSN stays off the command line
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "BRIDGE_TEST_CHILD_DSN": self.dsn})
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(len(out.stdout.splitlines()), 1)              # written out although the process skipped
         self.assertEqual(self.b.sink_status("pipe")["delivered"], 1)   # Python's final flush
@@ -345,15 +347,26 @@ class Database(DatabaseBase):
             self.assertEqual(self.b.publish(sid, 0, 1024), 1)
         self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger WHERE source_id = %s", (sid,)), 1)
 
+    def make_version_1(self):
+        """The bridge schema as installed before #657: no morlet_bridge.points, schema version 1."""
+        self.c.execute("DROP TABLE morlet_bridge.points")
+        self.c.execute("ALTER TABLE morlet_bridge.config DROP CONSTRAINT config_schema_version_check")
+        self.c.execute("UPDATE morlet_bridge.config SET schema_version = 1")
+        self.c.execute("""ALTER TABLE morlet_bridge.config
+            ADD CONSTRAINT config_schema_version_check CHECK (schema_version = 1)""")
+
     def test_schemas_before_657_are_upgraded_and_existing_collisions_stop_publication(self):
-        self.c.execute("DROP TABLE morlet_bridge.points")         # a schema installed before #657
         self.append("a", 1024)
         self.b.drain(self.sid, 1)
-        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 1)   # created and backfilled
-        self.assertEqual(self.b.drain(self.sid, 10)["published_windows"], 1)
+        self.make_version_1()
+        fresh = Bridge(self.connect(self.db))
+        self.addCleanup(fresh.conn.close)
+        self.assertEqual(fresh.drain(self.sid, 1)["published_windows"], 1)
+        self.assertEqual(self.scalar("SELECT schema_version FROM morlet_bridge.config"), 2)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 2)     # backfilled, then claimed
         # an old schema in which the bug already let two rows share an identity
         twin = self.twin_sources()
-        self.c.execute("DROP TABLE morlet_bridge.points")
+        self.make_version_1()
         self.c.execute("""INSERT INTO morlet_bridge.ledger (source_id, start_sample, end_sample, time_ns, end_time_ns,
             sample_count, minimum, maximum, mean, rms, source_sha256, payload_sha256, provenance)
             SELECT %s, start_sample, end_sample, time_ns, end_time_ns, sample_count, minimum, maximum, mean, rms,
@@ -363,7 +376,57 @@ class Database(DatabaseBase):
         self.append("a", 2048)
         with self.assertRaisesRegex(ValueError, "share a downstream identity .*ledger_ids 1,3"):
             fresh.drain(self.sid, 1)
+        self.assertEqual(self.scalar("SELECT schema_version FROM morlet_bridge.config"), 1)
         self.assertIsNone(self.scalar("SELECT to_regclass('morlet_bridge.points')"))
+
+    def test_two_first_publications_on_an_old_schema_upgrade_once(self):
+        self.twin_sources()
+        self.start("other", ns=T0 + 7)
+        self.append("other", 0)
+        with self.b.transaction():
+            other_sid = self.b.register("public.signals", "other", "pump-C", "vib-x", 1024)
+        self.make_version_1()
+        bridges = [Bridge(self.connect(self.db)) for _ in range(2)]
+        for x in bridges:
+            self.addCleanup(x.conn.close)
+        errors, barrier = [], threading.Barrier(2)
+
+        def run(x, sid):
+            try:
+                barrier.wait()
+                x.drain(sid, 1)
+            except Exception as exc:                   # noqa: BLE001 - collected for the assertion
+                errors.append(repr(exc))
+        threads = [threading.Thread(target=run, args=a) for a in ((bridges[0], self.sid), (bridges[1], other_sid))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        self.assertEqual(errors, [])
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 2)
+        self.assertEqual(self.scalar("SELECT schema_version FROM morlet_bridge.config"), 2)
+
+    def test_an_older_writer_refuses_to_publish_on_the_upgraded_schema(self):
+        from unittest import mock
+        import morlet_bridge
+        old = Bridge(self.connect(self.db))
+        self.addCleanup(old.conn.close)
+        with mock.patch.object(morlet_bridge, "SCHEMA_VERSION", 1), \
+                self.assertRaisesRegex(ValueError, "unsupported bridge schema version"):
+            old.drain(self.sid, 1)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger"), 0)
+
+    def test_a_caught_refusal_keeps_no_unclaimed_ledger_row(self):
+        twin = self.twin_sources()
+        with self.b.transaction():
+            self.b.publish(self.sid, 0, 1024)
+        with self.b.transaction():                     # the caller swallows the refusal and commits
+            try:
+                self.b.publish(twin, 0, 1024)
+            except ValueError:
+                pass
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger"), 1)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 1)
 
     # ---- sinks
     def test_postgres_sink_is_exactly_once_and_reports_a_changed_copy(self):
