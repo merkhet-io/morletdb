@@ -432,19 +432,31 @@ def _http(url, data=None, headers=None, timeout=30):
         raise InfluxError(f"cannot reach InfluxDB at {url.split('?')[0]}: {exc.reason}") from None
 
 
-def influx_auth():
+def influx_auth(major):
+    """The Authorization header for InfluxDB `major`: 3 takes a token as Bearer, 2.x as Token, 1.x a token (as Token)
+    or a user and password (Basic)."""
     token = os.environ.get("INFLUX_TOKEN")
     if token:
-        return {"Authorization": f"Token {token}"}
+        return {"Authorization": f"{'Bearer' if major == '3' else 'Token'} {token}"}
     user = os.environ.get("INFLUX_USERNAME")
-    if user:
+    if user and major == "1":
         cred = base64.b64encode(f"{user}:{os.environ.get('INFLUX_PASSWORD', '')}".encode()).decode()
         return {"Authorization": f"Basic {cred}"}
+    if user:
+        raise InfluxError(f"InfluxDB {major} needs a token in INFLUX_TOKEN; a user and password work only for 1.x")
     return {}
 
 
 def influx_version(url):
-    _, headers, _ = _http(url.rstrip("/") + "/ping", headers=influx_auth())
+    """The server's version from /ping. 1.x and 2.x answer without credentials; InfluxDB 3 answers 401 unless it
+    gets a token, so on a 401 the ping is repeated with the token as Bearer."""
+    try:
+        _, headers, _ = _http(url.rstrip("/") + "/ping")
+    except InfluxError as exc:
+        token = os.environ.get("INFLUX_TOKEN")
+        if "answered 401" not in str(exc) or not token:
+            raise
+        _, headers, _ = _http(url.rstrip("/") + "/ping", headers={"Authorization": f"Bearer {token}"})
     v = headers.get("x-influxdb-version", "").lstrip("v")
     if not v:
         raise InfluxError("no X-Influxdb-Version header from /ping: is this InfluxDB?")
@@ -456,19 +468,21 @@ def influx_write(options, body):
     2.x /api/v2/write, 3 /api/v3/write_lp. Raises InfluxError unless InfluxDB acknowledged the whole batch."""
     url = options["url"].rstrip("/")
     major = influx_version(url).split(".")[0]
+    needed = {"1": ("db",), "2": ("org", "bucket"), "3": ("db",)}.get(major)
+    if needed is None:
+        raise InfluxError(f"InfluxDB {major} is not supported (1.x, 2.x and 3 are)")
+    missing = [k for k in needed if not options.get(k)]
+    if missing:
+        raise InfluxError(f"the server is InfluxDB {major}; the sink needs {' and '.join(missing)}")
     if major == "1":
         target = "/write?" + urllib.parse.urlencode({"db": options["db"], "precision": "n"})
     elif major == "2":
         target = "/api/v2/write?" + urllib.parse.urlencode(
             {"org": options["org"], "bucket": options["bucket"], "precision": "ns"})
-    elif major == "3":
-        target = "/api/v3/write_lp?" + urllib.parse.urlencode({"db": options["db"], "precision": "nanosecond"})
     else:
-        raise InfluxError(f"InfluxDB {major} is not supported (1.x, 2.x and 3 are)")
-    for k in ("db",) if major in ("1", "3") else ("org", "bucket"):
-        if not options.get(k):
-            raise InfluxError(f"InfluxDB {major}: the sink needs {k}")
-    status, _, _ = _http(url + target, data=body, headers={**influx_auth(), "Content-Type": "text/plain; charset=utf-8"})
+        target = "/api/v3/write_lp?" + urllib.parse.urlencode({"db": options["db"], "precision": "nanosecond"})
+    status, _, _ = _http(url + target, data=body,
+                         headers={**influx_auth(major), "Content-Type": "text/plain; charset=utf-8"})
     if status // 100 != 2:
         raise InfluxError(f"InfluxDB answered {status}")
     return major

@@ -1,8 +1,8 @@
 # Try MorletDB on your own data: InfluxDB or PostgreSQL
 
-One command on a laptop in your network reads a few minutes of signals from your InfluxDB 1.x or 2.x, or from a
-PostgreSQL table or TimescaleDB hypertable, stores them in a throwaway MorletDB, verifies every value bit for bit, checks the timestamps at every time anchor and
-at a sample of points (reporting the largest deviation), and writes a report. Nothing is installed on the
+One command on a laptop in your network reads a few minutes of signals from your InfluxDB 1.x, 2.x or 3 (tested
+with 3 Core), or from a PostgreSQL table or TimescaleDB hypertable, stores them in a throwaway MorletDB, verifies
+every value bit for bit, checks the timestamps at every time anchor and at a sample of points (reporting the largest deviation), and writes a report. Nothing is installed on the
 controller or the InfluxDB host, no export is needed, and nothing leaves your network.
 
 ## What you need

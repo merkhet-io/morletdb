@@ -37,7 +37,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         Fake.seen.append((self.path, self.headers.get("Authorization")))
         u = urllib.parse.urlsplit(self.path)
         if u.path == "/ping":
-            if self.version.startswith("3") and not self.headers.get("Authorization"):
+            if self.version.startswith("3") and self.headers.get("Authorization") != "Bearer tok":
                 return self.reply(401, '{"error":"unauthorized"}')   # InfluxDB 3 answers /ping only with a token
             return self.reply(204, "")
         if u.path == "/api/v3/query_sql":
@@ -45,6 +45,9 @@ class Fake(http.server.BaseHTTPRequestHandler):
             q = params["q"][0]
             if params["db"][0] == "nosuch":
                 return self.reply(400, '{"error":"query error: database not found: nosuch"}')
+            if "information_schema" in q and params["db"][0] == "reserved":
+                return self.reply(200, json.dumps([{"column_name": "__morlet_t", "data_type": "Float64"},
+                                                   {"column_name": "time", "data_type": "Timestamp(ns)"}]))
             if "information_schema" in q:
                 return self.reply(200, json.dumps([{"column_name": c, "data_type": t} for c, t in (
                     ("machine", "Dictionary(Int32, Utf8)"), ("a", "Float64"), ("n", "Int64"), ("u", "UInt64"),
@@ -170,10 +173,15 @@ class Source(unittest.TestCase):
         self.assertEqual([struct.pack("<d", v) for v in a1.values], [struct.pack("<d", -0.0), struct.pack("<d", 2.0)])
         self.assertEqual(s[("vib", (), "a")].values, [0.30000000000000004])           # a row without the tag
         self.assertEqual(s[("vib", (("machine", "line 3"),), "n")].values, [2 ** 63 - 1])
-        self.assertEqual(s[("vib", (("machine", "line 3"),), "u")].kind, "unsigned")
+        u = s[("vib", (("machine", "line 3"),), "u")]
+        self.assertEqual((u.kind, u.values), ("unsigned", [7]))
         self.assertTrue(all(auth == "Bearer tok" for p, auth in Fake.seen if "query_sql" in p))
         with mock.patch.dict(os.environ, {"INFLUX_TOKEN": "tok"}), self.assertRaisesRegex(src.SourceError, "not found"):
             src.fetch(self.url, self.out, "vib", T0, T0 + 10, db="nosuch", pause_s=0)
+        with mock.patch.dict(os.environ, {"INFLUX_TOKEN": "tok"}), self.assertRaisesRegex(src.SourceError, "reserves"):
+            src.fetch(self.url, self.out, "vib", T0, T0 + 10, db="reserved", pause_s=0)
+        with mock.patch.dict(os.environ, {"INFLUX_TOKEN": "wrong"}), self.assertRaisesRegex(src.SourceError, "401"):
+            src.fetch(self.url, self.out, "vib", T0, T0 + 10, db="plant", pause_s=0)
 
     def test_refusals_are_clear(self):
         Fake.version = "v2.7.12"

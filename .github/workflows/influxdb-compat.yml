@@ -5,6 +5,7 @@ name: InfluxDB compatibility
 on:
   pull_request:
     paths: ['tools/bridge/**', 'tools/ingest/influx_*.py', 'tools/ingest/test_influx_*.py', 'tools/ingest/morlet_trial.py',
+            'tools/ingest/morlet_import.py', 'tools/ingest/requirements.txt',
             '.github/workflows/influxdb-compat.yml']
   workflow_dispatch:
   schedule:

@@ -21,7 +21,6 @@
 """
 import argparse
 import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -85,54 +84,57 @@ def run(b, interval, max_windows, once):
         time.sleep(interval)
 
 
-def verify(b, name, limit):
+def verify(b, name, limit, max_points=10_000_000):
     """Read the newest `limit` delivered points of an influx sink back from InfluxDB (with the trial's exact readers)
-    and compare every field with the ledger: values bit for bit, integers and strings exactly."""
+    and compare each with the point the bridge writes for its ledger row: the same set of fields, floats bit for bit,
+    integers and strings exactly. Other series in the same measurement and time range are read but not compared;
+    `max_points` bounds the read."""
+    import io
     import tempfile
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
     import influx_lp
     import influx_source
-    from morlet_bridge import STATS
+    from morlet_bridge import line
     sink, rows = b.delivered_rows(name, limit)
     if sink["kind"] != "influx":
         raise SystemExit("verify is for influx sinks")
     if not rows:
-        return {"sink": name, "checked": 0, "missing": 0, "differing": 0, "ok": True}
+        return {"sink": name, "checked": 0, "missing": 0, "differing": 0, "examples": [], "ok": True}
     o = sink["options"]
     measurement = o.get("measurement", "morlet_metric")
-    extra = tuple(sorted(o.get("tags", {}).items()))
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "readback.lp")
         try:
             influx_source.fetch(o["url"], path, measurement, min(r["time_ns"] for r in rows),
                                 max(r["time_ns"] for r in rows) + 1, db=o.get("db"), org=o.get("org"),
-                                bucket=o.get("bucket"), slice_s=86400.0, pause_s=0, max_points=50 * len(rows) + 1000)
+                                bucket=o.get("bucket"), slice_s=86400.0, pause_s=0, max_points=max_points)
         except influx_source.SourceError as exc:
             raise SystemExit(f"verify {name}: reading InfluxDB failed: {exc}") from None
         with open(path) as f:
-            series = influx_lp.read_series(f)
-    got = {}
-    for (m, tags, field), s in series.items():
-        for t, v in zip(s.times, s.values):
-            got[(tags, t, field)] = v
+            got = points(influx_lp.read_series(f))
     missing, differing, examples = 0, 0, []
     for r in rows:
-        tags = tuple(sorted(extra + (("asset", r["asset"]), ("calculation", r["calculation"]),
-                                     ("channel", r["channel"]))))
-        want = {**{k: r[k] for k in STATS if r[k] is not None and math.isfinite(r[k])},
-                "sample_count": r["sample_count"], "start_sample": r["start_sample"], "end_sample": r["end_sample"],
-                "ledger_id": r["ledger_id"], "end_time_ns": r["end_time_ns"], "recording_id": r["recording_id"],
-                "collection": r["collection"]}
-        if all((tags, r["time_ns"], k) not in got for k in want):
+        (key, want), = points(influx_lp.read_series(io.StringIO(line(measurement, r, o.get("tags", {})) + "\n"))).items()
+        have = got.get(key)
+        if have is None:
             missing += 1
             examples.append({"ledger_id": r["ledger_id"], "problem": "missing"})
             continue
-        bad = [k for k, v in want.items() if repr(got.get((tags, r["time_ns"], k))) != repr(v)]
+        bad = sorted(k for k in want.keys() | have.keys() if repr(have.get(k)) != repr(want.get(k)))
         if bad:
             differing += 1
             examples.append({"ledger_id": r["ledger_id"], "problem": "differs", "fields": bad})
     return {"sink": name, "checked": len(rows), "missing": missing, "differing": differing, "examples": examples[:10],
             "ok": not missing and not differing}
+
+
+def points(series):
+    """{(tags, time_ns): {field: value}} from influx_lp.read_series output (one measurement)."""
+    out = {}
+    for (_, tags, field), s in series.items():
+        for t, v in zip(s.times, s.values):
+            out.setdefault((tags, t), {})[field] = v
+    return out
 
 
 def main(argv=None):

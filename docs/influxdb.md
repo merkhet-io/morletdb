@@ -33,6 +33,7 @@ read-only user or token; no export and nothing installed on the InfluxDB host. S
 
 ```sh
 cd examples/trial
+export TRIAL_UID=$(id -u) TRIAL_GID=$(id -g)   # Linux only: keeps the report folder writable
 # InfluxDB 1.x
 export INFLUX_USERNAME=reader INFLUX_PASSWORD='...'
 docker compose run --rm trial --influx-url http://192.168.0.10:8086 --influx-db plant \

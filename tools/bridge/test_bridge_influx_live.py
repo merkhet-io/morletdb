@@ -1,6 +1,8 @@
 """The bridge's influx sink against real InfluxDB 1.x, 2.x and 3: deliver directly over HTTP, read back with `verify`,
 and catch a point changed in InfluxDB. Runs only for the servers given (it writes to them; use disposable containers),
-and needs MORLET_BRIDGE_TEST_DSN as test_bridge.py does:
+and needs MORLET_BRIDGE_TEST_DSN as test_bridge.py does. Plain http:// sends credentials and data unencrypted:
+use it only for local test containers. Keep the values in the environment (or a protected file), not in a
+command line that ends up in shell history:
 
   MORLET_TEST_INFLUX1=http://admin:adminpw@127.0.0.1:18086/plant              # 1.x: user:password@host/db
   MORLET_TEST_INFLUX2=http://127.0.0.1:18087/plant/machines?token=admintoken  # 2.x: /org/bucket?token=
@@ -45,7 +47,10 @@ class LiveInflux(DatabaseBase):
                 measurement = "bridge_" + secrets.token_hex(4)          # fresh, so earlier runs do not interfere
                 self.b.add_sink(name, "influx", options={"url": base, "measurement": measurement,
                                                          "tags": {"site": "test"}, **opts})
-                with mock.patch.dict(os.environ, {k: v for k, v in env.items() if v is not None}):
+                with mock.patch.dict(os.environ):                 # only this server's credentials, restored after
+                    for k in ("INFLUX_TOKEN", "INFLUX_USERNAME", "INFLUX_PASSWORD"):
+                        os.environ.pop(k, None)
+                    os.environ.update({k: v for k, v in env.items() if v is not None})
                     self.assertEqual(self.b.deliver(name), 2)
                     report = cli.verify(self.b, name, 100)
                     self.assertEqual((report["checked"], report["missing"], report["differing"]), (2, 0, 0), report)
@@ -55,9 +60,15 @@ class LiveInflux(DatabaseBase):
                             f"channel={row['channel']},site=test rms=99.0 {row['time_ns']}").encode()
                     from morlet_bridge import influx_write
                     influx_write({"url": base, **opts}, body)
+                    # and add a field the ledger does not have to the other point
+                    other = self.b.delivered_rows(name, 2)[1][1]
+                    body = (f"{measurement},asset={other['asset']},calculation={other['calculation']},"
+                            f"channel={other['channel']},site=test bogus=1.0 {other['time_ns']}").encode()
+                    influx_write({"url": base, **opts}, body)
                     report = cli.verify(self.b, name, 100)
                     self.assertFalse(report["ok"])
-                    self.assertEqual(report["examples"][0]["fields"], ["rms"])
+                    self.assertEqual(sorted((e["ledger_id"], tuple(e["fields"])) for e in report["examples"]),
+                                     sorted([(row["ledger_id"], ("rms",)), (other["ledger_id"], ("bogus",))]))
 
 
 if __name__ == "__main__":

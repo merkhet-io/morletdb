@@ -4,7 +4,9 @@
   export DATABASE_URL='host=localhost port=54329 dbname=trial user=morlet' PGPASSWORD=...
   python tools/ingest/morlet_trial.py export.lp
 
-Or read straight from a running InfluxDB 1.x, 2.x or 3 (read-only, in gentle slices; no export, no shell on the device):
+Or read straight from a running InfluxDB 1.x, 2.x or 3 (read-only, in gentle slices; no export, no shell on the device;
+InfluxDB 3 tested with 3 Core, Enterprise and Cloud not tested; plain http:// is unencrypted, so use it only on a
+trusted local network and https:// otherwise):
 
   export INFLUX_USERNAME=reader INFLUX_PASSWORD=...          # 1.x; for 2.x and 3: export INFLUX_TOKEN=...
   python tools/ingest/morlet_trial.py --influx-url http://plc:8086 --influx-db plant --measurement vibration \
@@ -124,7 +126,7 @@ def create_collection(psycopg, dsn, coll):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("files", nargs="*", type=Path)
-    g = p.add_argument_group("read from a running InfluxDB 1.x, 2.x or 3 instead of files (credentials: INFLUX_USERNAME/"
+    g = p.add_argument_group("read from a running InfluxDB 1.x, 2.x or 3 Core instead of files (credentials: INFLUX_USERNAME/"
                              "INFLUX_PASSWORD for 1.x, INFLUX_TOKEN for 2.x and 3, from the environment only)")
     g.add_argument("--influx-url", help="e.g. http://192.168.0.10:8086")
     g.add_argument("--influx-db", help="1.x and 3: database")

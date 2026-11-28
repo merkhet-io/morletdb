@@ -4,6 +4,7 @@ gets its own database.
 
   MORLET_BRIDGE_TEST_DSN='host=localhost port=28817 dbname=postgres' python -m unittest discover -s tools/bridge
 """
+import base64
 import hashlib
 import json
 import math
@@ -393,7 +394,11 @@ class FakeInflux:
                 self.wfile.write(body)
 
             def do_GET(self):
-                self._reply(204 if self.path.startswith("/ping") else 404)
+                if not self.path.startswith("/ping"):
+                    return self._reply(404)
+                if fake.version.startswith("3") and self.headers.get("Authorization") != "Bearer secret-token":
+                    return self._reply(401, b'{"error":"unauthorized"}')   # like InfluxDB 3
+                self._reply(204)
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
@@ -424,9 +429,10 @@ class InfluxSink(DatabaseBase):
 
     def test_each_version_gets_its_endpoint_and_credentials_only_in_the_header(self):
         from unittest import mock
-        for version, opts, path in (("1.8.10", {"db": "plant"}, "/write?db=plant&precision=n"),
-                                    ("v2.7.12", {"org": "o", "bucket": "b"}, "/api/v2/write?org=o&bucket=b&precision=ns"),
-                                    ("3.12.3", {"db": "plant"}, "/api/v3/write_lp?db=plant&precision=nanosecond")):
+        for version, opts, path, scheme in (
+                ("1.8.10", {"db": "plant"}, "/write?db=plant&precision=n", "Token"),
+                ("v2.7.12", {"org": "o", "bucket": "b"}, "/api/v2/write?org=o&bucket=b&precision=ns", "Token"),
+                ("3.12.3", {"db": "plant"}, "/api/v3/write_lp?db=plant&precision=nanosecond", "Bearer")):
             with self.subTest(version=version):
                 f = self.fake(version)
                 name = "i" + version.replace(".", "").replace("v", "")
@@ -435,7 +441,7 @@ class InfluxSink(DatabaseBase):
                     self.assertEqual(self.b.deliver(name), 2)
                     self.assertEqual(self.b.deliver(name), 0)
                 (wpath, auth, body), = f.writes
-                self.assertEqual((wpath, auth), (path, "Token secret-token"))
+                self.assertEqual((wpath, auth), (path, f"{scheme} secret-token"))
                 self.assertEqual(len(body.splitlines()), 2)
                 self.assertTrue(body.startswith("vibration,asset=pump-A,calculation=interval-stats-v1,channel=vib-x "))
                 self.assertNotIn("secret-token", json.dumps(self.b.one("SELECT options FROM morlet_bridge.sinks "
@@ -452,6 +458,29 @@ class InfluxSink(DatabaseBase):
         self.assertEqual((st["pending"], "500" in st["last_error"]), (2, True))
         self.assertEqual(self.b.deliver("i"), 2)                   # the next attempt delivers both
         self.assertEqual((self.b.sink_status("i")["pending"], self.b.sink_status("i")["last_error"]), (0, None))
+
+    def test_user_and_password_go_as_basic_to_1x_only(self):
+        from unittest import mock
+        from morlet_bridge import InfluxError
+        env = {"INFLUX_USERNAME": "writer", "INFLUX_PASSWORD": "pw"}
+        f1, f2 = self.fake("1.8.10"), self.fake("v2.7.12")
+        self.b.add_sink("one", "influx", options={"url": f1.url, "db": "plant"})
+        self.b.add_sink("two", "influx", options={"url": f2.url, "org": "o", "bucket": "b"})
+        with mock.patch.dict(os.environ, env):                  # restores the whole environment afterwards
+            os.environ.pop("INFLUX_TOKEN", None)
+            self.assertEqual(self.b.deliver("one"), 2)
+            with self.assertRaisesRegex(InfluxError, "needs a token"):
+                self.b.deliver("two")
+        self.assertEqual(f1.writes[0][1], "Basic " + base64.b64encode(b"writer:pw").decode())
+        self.assertEqual(f2.writes, [])
+
+    def test_options_for_another_version_are_a_sink_error_not_a_crash(self):
+        from morlet_bridge import InfluxError
+        f = self.fake("v2.7.12")
+        self.b.add_sink("i", "influx", options={"url": f.url, "db": "plant"})      # 1.x/3 options, a 2.x server
+        with self.assertRaisesRegex(InfluxError, "needs org and bucket"):
+            self.b.deliver("i")
+        self.assertIn("needs org and bucket", self.b.sink_status("i")["last_error"])
 
     def test_bad_influx_sink_definitions_are_refused(self):
         for opts in ({"url": "http://u:p@host:8086", "db": "x"}, {"url": "ftp://host", "db": "x"},

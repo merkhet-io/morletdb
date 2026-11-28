@@ -76,9 +76,15 @@ def _request(url, data=None, headers=None, timeout=60):
 
 
 def version(base):
-    """The server's version from /ping. InfluxDB 3 answers /ping only with a token, so one is sent when given."""
-    token = os.environ.get("INFLUX_TOKEN")
-    _, headers, _ = _request(base.rstrip("/") + "/ping", headers={"Authorization": f"Token {token}"} if token else None)
+    """The server's version from /ping. 1.x and 2.x answer without credentials; InfluxDB 3 answers 401 unless it
+    gets a token, so on a 401 the ping is repeated with the token as Bearer."""
+    try:
+        _, headers, _ = _request(base.rstrip("/") + "/ping")
+    except SourceError as exc:
+        token = os.environ.get("INFLUX_TOKEN")
+        if "answered 401" not in str(exc) or not token:
+            raise
+        _, headers, _ = _request(base.rstrip("/") + "/ping", headers={"Authorization": f"Bearer {token}"})
     v = {k.lower(): x for k, x in headers.items()}.get("x-influxdb-version", "")
     if not v:
         raise SourceError("no X-Influxdb-Version header from /ping: is this InfluxDB?")
@@ -239,6 +245,9 @@ def _v2_slices(base, org, bucket, measurement, start_ns, end_ns, slice_ns, iso_n
 V3_KINDS = {"Float64": "float", "Int64": "integer", "UInt64": "unsigned", "Boolean": "boolean", "Utf8": "string"}
 
 
+TIME_ALIAS = "__morlet_t"
+
+
 def _sql_ident(s):
     return '"' + s.replace('"', '""') + '"'
 
@@ -267,7 +276,9 @@ def _v3_slices(base, db, measurement, start_ns, end_ns, slice_ns):
                and c["column_name"] not in tags]
     if unknown:
         raise SourceError(f"columns of unsupported type in {measurement!r}: {', '.join(unknown)}")
-    select = ", ".join(["CAST(time AS BIGINT) AS __morlet_t", *map(_sql_ident, tags), *map(_sql_ident, kinds)])
+    if TIME_ALIAS in kinds or TIME_ALIAS in tags:
+        raise SourceError(f"measurement {measurement!r} has a column named {TIME_ALIAS}, which this reader reserves")
+    select = ", ".join([f"CAST(time AS BIGINT) AS {TIME_ALIAS}", *map(_sql_ident, tags), *map(_sql_ident, kinds)])
     a = start_ns
     while a < end_ns:
         b = min(end_ns, a + slice_ns)
@@ -278,7 +289,7 @@ def _v3_slices(base, db, measurement, start_ns, end_ns, slice_ns):
             fields = [(c, kinds[c], r[c]) for c in kinds if r.get(c) is not None]
             if fields:
                 lines.append((lp_line(measurement, {t: str(r.get(t, "")) for t in tags if r.get(t) is not None},
-                                      fields, int(r["__morlet_t"])), len(fields)))
+                                      fields, int(r[TIME_ALIAS])), len(fields)))
         yield lines
         a = b
 

@@ -8,7 +8,7 @@ compare bit for bit. Runs only when the servers are given (it writes to them; us
     -e DOCKER_INFLUXDB_INIT_PASSWORD=adminpw -e DOCKER_INFLUXDB_INIT_ORG=plant -e DOCKER_INFLUXDB_INIT_BUCKET=machines \\
     -e DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=admintoken influxdb:2.7
   MORLET_TEST_INFLUX1=http://admin:adminpw@127.0.0.1:18086/plant?reader=reader:readpw \\
-  MORLET_TEST_INFLUX2=http://127.0.0.1:18087/plant/machines?token=admintoken \
+  MORLET_TEST_INFLUX2=http://127.0.0.1:18087/plant/machines?token=admintoken \\
   MORLET_TEST_INFLUX3=http://127.0.0.1:18181/plant?token=apiv3_... \\
     python -m unittest test_influx_source_live
 """
