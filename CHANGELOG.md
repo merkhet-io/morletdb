@@ -15,6 +15,13 @@
   - **`cli.py lines` flushes before recording a delivery (#659),** so a process that dies after writing no longer
     loses the batch, and a failed flush leaves the rows pending.
 
+- **Example: two collectors on one machine (`examples/edge`).** On an edge PC, Telegraf reads the slow OPC UA tags into
+  InfluxDB, and the MorletDB OPC UA collector reads the 5,120 Hz waveform from the same server. The bridge runs as
+  one more Telegraf input. `check.py` checks the slow tags, the waveform bit for bit, every bridge metric in
+  InfluxDB, and that both paths line up by asset and time. It passes again after an outage longer than the
+  server's buffer. Runs in CI. The OPC UA reference collector now also records `start_ns` (exact integer
+  nanoseconds) in each recording's metadata, which the bridge needs. Its test server takes `--host`.
+
 - **Metric bridge: PostgreSQL sink on another server, such as a separate TimescaleDB (#654).**
   `add-sink NAME postgres --remote-dsn-env VAR schema.table` reads the connection string from `$VAR` at delivery
   and never stores it. `install-target` creates the target table. Delivery is effectively once: one remote

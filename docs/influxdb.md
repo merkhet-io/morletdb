@@ -123,6 +123,10 @@ text, so even sampling and bit-exact values are not guaranteed. Use a MorletDB c
 SeedLink in `examples/collectors/`, WinCC OA in `integrations/winccoa/`), or append from your own code with the
 [Python SDK](python-sdk.md).
 
+Both collectors usually run side by side on one edge PC: your Telegraf keeps reading the slow tags, and the MorletDB
+collector reads the waveform from the same machine. [examples/edge](../examples/edge/README.md) runs this set-up with
+an OPC UA test server, including an outage of the machine, and checks that both paths line up by asset and time.
+
 ## Status and limits
 
 - MorletDB is in **beta** (0.4.0-beta.7): single node, PostgreSQL 17 to 19, Linux and macOS.
