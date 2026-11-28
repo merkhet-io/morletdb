@@ -468,7 +468,9 @@ class RemotePostgresSink(DatabaseBase):
     def test_a_role_with_only_insert_select_and_temp_on_the_remote_is_enough(self):
         role = "bridge_writer_" + secrets.token_hex(4)
         with self.connect() as c:
-            c.execute(self.sql.SQL("CREATE ROLE {} LOGIN").format(self.sql.Identifier(role)))
+            pw = secrets.token_hex(16)                 # servers that require a password (the release image) need one
+            c.execute(self.sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(self.sql.Identifier(role),
+                                                                             self.sql.Literal(pw)))
         q = self.sql.Identifier
 
         def drop_role():                               # its grants live in the remote database: remove them first
@@ -483,14 +485,14 @@ class RemotePostgresSink(DatabaseBase):
         self.r.execute(self.sql.SQL("GRANT INSERT, SELECT ON trends.metrics TO {}").format(q(role)))
         from unittest import mock
         with mock.patch.dict(os.environ, {"MORLET_SINK_TRENDS_DSN": self.psycopg.conninfo.make_conninfo(
-                self.rdsn, user=role)}):
+                self.rdsn, user=role, password=pw)}):
             self.assertEqual(self.b.deliver("trends"), 3)
             self.assertTrue(cli_verify(self.b, "trends")["ok"])
         self.assertEqual(len(self.remote_rows()), 3)
         self.r.execute(self.sql.SQL("REVOKE TEMPORARY ON DATABASE {} FROM {}").format(q(self.rdb), q(role)))
         self.c.execute("DELETE FROM morlet_bridge.deliveries")
         with mock.patch.dict(os.environ, {"MORLET_SINK_TRENDS_DSN": self.psycopg.conninfo.make_conninfo(
-                self.rdsn, user=role)}), self.assertRaises(self.psycopg.Error):
+                self.rdsn, user=role, password=pw)}), self.assertRaises(self.psycopg.Error):
             self.b.deliver("trends")                   # without TEMPORARY the batch cannot be staged
 
     def test_verify_reads_a_local_postgres_sink_back_too(self):
