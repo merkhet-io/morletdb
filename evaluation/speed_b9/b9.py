@@ -204,18 +204,54 @@ def load_passes(paths):
     return rows
 
 
+class InvalidBlock(ValueError):
+    pass
+
+
+# Run orders other than the default, by label: the reported c7113c9 arm runs A-B-B-A (6.D, run_all.sh step 3).
+ORDERS = {"c7113c9": "ABBA"}
+
+
 def analyse_rows(rows, order="ABBAABBA"):
-    """Per (machine, label, input): the complete attempt's passes -> run speeds -> commit speeds -> ratio."""
-    complete = {(r["machine"], r["label"], r["input"]): r["attempt"] for r in rows if r.get("block") == "complete"}
+    """Per (machine, label, input): the complete attempt's passes -> run speeds -> commit speeds -> ratio.
+
+    Backstop for section 6.E (the runner enforces it first): a block is analysed only when exactly one attempt is
+    complete, no STOP record exists for the input, and the attempt holds exactly the runs of `order`, each with its
+    arm and the same number of passes indexed 0..k-1, every pass valid and the hashes of each arm identical. Anything
+    else raises InvalidBlock instead of being analysed."""
+    complete = {}
+    for r in rows:
+        if r.get("block") == "complete":
+            key = (r["machine"], r["label"], r["input"])
+            if key in complete and complete[key] != r["attempt"]:
+                raise InvalidBlock(f"{'/'.join(key)}: two complete attempts ({complete[key]}, {r['attempt']})")
+            complete[key] = r["attempt"]
     out = []
+    default_order = order
     for (machine, label, name), attempt in complete.items():
-        ps = [r for r in rows if r.get("result") and r["machine"] == machine and r["label"] == label
-              and r["input"] == name and r["attempt"] == attempt]
+        order = ORDERS.get(label, default_order)
+        where = f"{machine}/{label}/{name} attempt {attempt}"
+        mine = [r for r in rows if r.get("machine") == machine and r.get("label") == label and r.get("input") == name]
+        if any(r.get("block") == "STOP" for r in mine):
+            raise InvalidBlock(f"{where}: the input has a STOP record")
+        ps = [r for r in mine if "result" in r and r.get("attempt") == attempt]
         runs = {}
         for r in ps:
+            if not r.get("valid") or not r.get("result"):
+                raise InvalidBlock(f"{where}: invalid pass in a complete block")
             runs.setdefault(r["run"], []).append(r)
-        if len(runs) != len(order):
-            print(f"note: {machine}/{label}/{name}: {len(runs)} runs (not {len(order)})", file=sys.stderr)
+        if sorted(runs) != list(range(1, len(order) + 1)):
+            raise InvalidBlock(f"{where}: runs {sorted(runs)}, not 1..{len(order)}")
+        counts = {len(v) for v in runs.values()}
+        for run, rp in runs.items():
+            if {p["arm"] for p in rp} != {order[run - 1]}:
+                raise InvalidBlock(f"{where}: run {run} is not arm {order[run - 1]}")
+            if sorted(p["pass"] for p in rp) != list(range(len(rp))) or len(counts) != 1:
+                raise InvalidBlock(f"{where}: run {run} passes {sorted(p['pass'] for p in rp)}")
+        for cfg in CONFIGS:
+            for arm in set(order):
+                if len({p["result"][cfg]["sha256"] for p in ps if p["arm"] == arm}) != 1:
+                    raise InvalidBlock(f"{where}: arm {arm} has more than one {cfg} hash")
         samples = ps[0]["result"]["samples"]
         for cfg in CONFIGS:
             for op, key in OPS:
