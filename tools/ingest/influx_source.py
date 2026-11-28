@@ -1,8 +1,10 @@
-"""Read one measurement from a running InfluxDB 1.x or 2.x over HTTP, exactly, into a line-protocol file.
+"""Read one measurement from a running InfluxDB 1.x, 2.x or 3 over HTTP, exactly, into a line-protocol file.
 
 For trying MorletDB without an export (no shell on the device, no access to InfluxDB's data directory). Read-only:
-1.x needs a user with READ on the database, 2.x a read token. Credentials come from the environment only, never from
-the command line: INFLUX_USERNAME and INFLUX_PASSWORD (1.x), INFLUX_TOKEN (2.x).
+1.x needs a user with READ on the database, 2.x a read token, 3 a token with read access to the database. Credentials
+come from the environment only, never from the command line: INFLUX_USERNAME and INFLUX_PASSWORD (1.x), INFLUX_TOKEN
+(2.x and 3). InfluxDB 3 is read over its SQL API (time cast to integer nanoseconds), not its v1-compatible query API,
+which returns a negative zero as 0.
 
 Gentle on the source: the time window is read in slices (default 60 s) with a pause between them (default 0.5 s), and
 reading stops at a point limit. Values arrive exactly: floats as InfluxDB formats them (shortest round-trip form) and
@@ -74,7 +76,15 @@ def _request(url, data=None, headers=None, timeout=60):
 
 
 def version(base):
-    _, headers, _ = _request(base.rstrip("/") + "/ping")
+    """The server's version from /ping. 1.x and 2.x answer without credentials; InfluxDB 3 answers 401 unless it
+    gets a token, so on a 401 the ping is repeated with the token as Bearer."""
+    try:
+        _, headers, _ = _request(base.rstrip("/") + "/ping")
+    except SourceError as exc:
+        token = os.environ.get("INFLUX_TOKEN")
+        if "answered 401" not in str(exc) or not token:
+            raise
+        _, headers, _ = _request(base.rstrip("/") + "/ping", headers={"Authorization": f"Bearer {token}"})
     v = {k.lower(): x for k, x in headers.items()}.get("x-influxdb-version", "")
     if not v:
         raise SourceError("no X-Influxdb-Version header from /ping: is this InfluxDB?")
@@ -94,6 +104,13 @@ def _v2_auth():
     if not token:
         raise SourceError("InfluxDB 2.x needs a read token in INFLUX_TOKEN")
     return {"Authorization": f"Token {token}"}
+
+
+def _v3_auth():
+    token = os.environ.get("INFLUX_TOKEN")
+    if not token:
+        raise SourceError("InfluxDB 3 needs a token in INFLUX_TOKEN")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _ident(s):
@@ -224,6 +241,59 @@ def _v2_slices(base, org, bucket, measurement, start_ns, end_ns, slice_ns, iso_n
         a = b
 
 
+# InfluxDB 3: column types from information_schema; tags are dictionary-encoded strings
+V3_KINDS = {"Float64": "float", "Int64": "integer", "UInt64": "unsigned", "Boolean": "boolean", "Utf8": "string"}
+
+
+TIME_ALIAS = "__morlet_t"
+
+
+def _sql_ident(s):
+    return '"' + s.replace('"', '""') + '"'
+
+
+def _sql_string(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def _v3_query(base, db, sql):
+    url = base.rstrip("/") + "/api/v3/query_sql?" + urllib.parse.urlencode({"db": db, "format": "json", "q": sql})
+    _, _, raw = _request(url, headers=_v3_auth())
+    out = json.loads(raw or b"[]")
+    if isinstance(out, dict) and "error" in out:
+        raise SourceError(f"InfluxDB: {out['error']}")
+    return out
+
+
+def _v3_slices(base, db, measurement, start_ns, end_ns, slice_ns):
+    cols = _v3_query(base, db, "SELECT column_name, data_type FROM information_schema.columns "
+                     f"WHERE table_name = {_sql_string(measurement)}")
+    if not cols:
+        raise SourceError(f"measurement {measurement!r} not found in database {db!r} (or not readable)")
+    tags = [c["column_name"] for c in cols if c["data_type"].startswith("Dictionary")]
+    kinds = {c["column_name"]: V3_KINDS[c["data_type"]] for c in cols if c["data_type"] in V3_KINDS}
+    unknown = [c["column_name"] for c in cols if c["column_name"] != "time" and c["column_name"] not in kinds
+               and c["column_name"] not in tags]
+    if unknown:
+        raise SourceError(f"columns of unsupported type in {measurement!r}: {', '.join(unknown)}")
+    if TIME_ALIAS in kinds or TIME_ALIAS in tags:
+        raise SourceError(f"measurement {measurement!r} has a column named {TIME_ALIAS}, which this reader reserves")
+    select = ", ".join([f"CAST(time AS BIGINT) AS {TIME_ALIAS}", *map(_sql_ident, tags), *map(_sql_ident, kinds)])
+    a = start_ns
+    while a < end_ns:
+        b = min(end_ns, a + slice_ns)
+        rows = _v3_query(base, db, f"SELECT {select} FROM {_sql_ident(measurement)} WHERE time >= "
+                                   f"to_timestamp_nanos({a}) AND time < to_timestamp_nanos({b}) ORDER BY time")
+        lines = []
+        for r in rows:                         # absent keys are NULLs: the field has no value at this time
+            fields = [(c, kinds[c], r[c]) for c in kinds if r.get(c) is not None]
+            if fields:
+                lines.append((lp_line(measurement, {t: str(r.get(t, "")) for t in tags if r.get(t) is not None},
+                                      fields, int(r[TIME_ALIAS])), len(fields)))
+        yield lines
+        a = b
+
+
 def fetch(base, out_path, measurement, start_ns, end_ns, *, db=None, org=None, bucket=None, slice_s=60.0,
           pause_s=0.5, max_points=10_000_000, iso_ns=rfc3339_ns, log=None):
     """Write the measurement's points in [start_ns, end_ns) to out_path as line protocol, all or nothing: the file
@@ -244,8 +314,12 @@ def fetch(base, out_path, measurement, start_ns, end_ns, *, db=None, org=None, b
         if not (org and bucket):
             raise SourceError("InfluxDB 2.x: give --influx-org and --influx-bucket")
         slices = _v2_slices(base, org, bucket, measurement, start_ns, end_ns, slice_ns, iso_ns)
+    elif major == "3":
+        if not db:
+            raise SourceError("InfluxDB 3: give --influx-db (the database)")
+        slices = _v3_slices(base, db, measurement, start_ns, end_ns, slice_ns)
     else:
-        raise SourceError(f"InfluxDB {ver} is not supported here (1.x and 2.x are); export line protocol instead")
+        raise SourceError(f"InfluxDB {ver} is not supported here (1.x, 2.x and 3 are)")
     points, nlines, n = 0, 0, 0
     tmp = f"{out_path}.partial"
     try:

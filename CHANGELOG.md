@@ -9,6 +9,16 @@
   (negative zero included), interval statistics and a hypertable, before and after a restart
   (`deploy/timescaledb_trial.sh`). New guide: [MorletDB next to TimescaleDB](docs/timescaledb.md).
 
+- **InfluxDB 1.x, 2.x and 3 all supported, tested against real servers.** The metric bridge has a direct `influx`
+  sink: it asks `/ping` for the version and writes to `/write` (1.x), `/api/v2/write` (2.x) or `/api/v3/write_lp`
+  (3) at nanosecond precision, and records a batch as delivered only after InfluxDB acknowledged it. Credentials
+  come from `INFLUX_TOKEN` or `INFLUX_USERNAME`/`INFLUX_PASSWORD`, never from the sinks table. `cli.py verify`
+  reads delivered points back and compares every field with the ledger, floats bit for bit; `cli.py run` runs the
+  bridge as a service (with `tools/bridge/Dockerfile`). The live trial reads InfluxDB 3 over its SQL API, so
+  negative zero and integer types stay exact. Tested with InfluxDB 1.8.10, 2.7.12 and 3 Core 3.12.3, including a
+  point changed in InfluxDB that `verify` reports. Bridge schemas installed earlier accept the new sink kind on
+  first use.
+
 - **Trial straight from a PostgreSQL table or TimescaleDB hypertable.** `morlet_trial.py --pg-table` reads signals
   read-only and in slices (connection string from `MORLET_SOURCE_DSN`), narrow or wide layouts, `timestamptz` at
   1 µs or integer time; `double precision`, `real` and integers (up to 2^53) exactly. Other types, series with

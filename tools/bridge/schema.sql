@@ -51,8 +51,8 @@ CREATE TABLE morlet_bridge.ledger (
 CREATE TABLE morlet_bridge.sinks (
     sink_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL UNIQUE CHECK (name ~ '^[a-z][a-z0-9_-]{0,62}$'),
-    kind text NOT NULL CHECK (kind IN ('postgres', 'line')),
-    target text,                              -- postgres: the target table; line: NULL
+    kind text NOT NULL CHECK (kind IN ('postgres', 'line', 'influx')),
+    target text,                              -- postgres: the target table; line, influx: NULL
     options jsonb NOT NULL DEFAULT '{}',
     last_delivery_at timestamptz,
     last_error text,
