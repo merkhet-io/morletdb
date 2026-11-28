@@ -42,6 +42,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import influx_source  # noqa: E402
+import pg_source  # noqa: E402
 import morlet_import as mi  # noqa: E402
 
 PAGE = 1 << 20                     # samples per read-back request
@@ -130,6 +131,14 @@ def main(argv=None):
     g.add_argument("--influx-org", help="2.x: organization")
     g.add_argument("--influx-bucket", help="2.x: bucket")
     g.add_argument("--measurement")
+    h = p.add_argument_group("or read from a PostgreSQL table, e.g. a TimescaleDB hypertable (connection string: "
+                             "MORLET_SOURCE_DSN, from the environment only; a role with SELECT on the table)")
+    h.add_argument("--pg-table", help="schema.table to read")
+    h.add_argument("--time-column", default="time")
+    h.add_argument("--value-columns", help="comma-separated value columns (double precision, real or integers)")
+    h.add_argument("--series-columns", default="", help="comma-separated columns that identify a series, e.g. sensor_id")
+    h.add_argument("--time-unit", choices=sorted(pg_source.UNIT_NS), default="ns",
+                   help="unit of an integer time column (timestamps are read at 1 us)")
     g.add_argument("--start", help="UTC, ISO 8601, e.g. 2026-11-28T10:00:00Z")
     g.add_argument("--end", help="UTC, ISO 8601; keep the window short (minutes)")
     g.add_argument("--slice-s", type=float, default=60.0, help="seconds of data per request (default 60)")
@@ -151,8 +160,46 @@ def main(argv=None):
     import psycopg
     import psycopg.sql  # noqa: F401
     coll = qualified(opts.collection)
-    source = None
-    if opts.influx_url:
+    source, pre_skipped = None, []
+    if opts.influx_url and opts.pg_table:
+        p.error("give --influx-url or --pg-table, not both")
+    if opts.pg_table:
+        if opts.files:
+            p.error("give files or --pg-table, not both")
+        if not (opts.value_columns and opts.start and opts.end):
+            p.error("--pg-table needs --value-columns, --start and --end")
+        src_dsn = os.environ.get("MORLET_SOURCE_DSN", "")       # empty: the libpq environment (PGHOST, ...)
+        try:
+            start_ns, end_ns = mi.iso_ns(opts.start)[0], mi.iso_ns(opts.end)[0]
+        except ValueError as exc:
+            p.error(f"--start/--end: {exc} (use UTC ISO 8601, e.g. 2026-11-28T10:00:00Z)")
+        opts.out.mkdir(parents=True, exist_ok=True)
+        lp_path = opts.out / "source.lp"
+        split = lambda x: [c.strip() for c in x.split(",") if c.strip()]  # noqa: E731
+        try:
+            source = pg_source.fetch(src_dsn, lp_path, opts.pg_table, opts.time_column, split(opts.value_columns),
+                                     split(opts.series_columns), start_ns, end_ns, time_unit=opts.time_unit,
+                                     slice_s=opts.slice_s, pause_s=opts.pause_s, max_points=opts.max_points,
+                                     log=lambda m: print(m, file=sys.stderr))
+        except (influx_source.SourceError, ValueError) as exc:
+            raise SystemExit(f"reading from PostgreSQL failed: {exc}") from None
+        except Exception as exc:                                     # psycopg.Error: access, connection, timeout
+            if type(exc).__module__.startswith("psycopg"):
+                raise SystemExit(f"reading from PostgreSQL failed: {type(exc).__name__}: {exc}") from None
+            raise
+        source["sha256"] = hashlib.sha256(lp_path.read_bytes()).hexdigest()
+        (opts.out / "source.json").write_text(json.dumps(source, indent=1))
+        if not source["lines"]:
+            why = {**source["left_out_columns"], **source["refused_series"]}
+            raise SystemExit(f"nothing to import from {opts.pg_table} between {opts.start} and {opts.end}"
+                             + (": " + "; ".join(f"{k}: {v}" for k, v in why.items()) if why else ": no rows"))
+        opts.precision = source["precision"]
+        opts.files = [lp_path]
+        pre_skipped = [{"series": f"{opts.pg_table}.{c}", "reason": r, "file": "(source)"} for c, r in
+                       source["left_out_columns"].items()] + \
+                      [{"series": f"{opts.pg_table}.{k}", "reason": r, "file": "(source)"} for k, r in
+                       source["refused_series"].items()]
+    elif opts.influx_url:
         if opts.files:
             p.error("give files or --influx-url, not both")
         if not (opts.measurement and opts.start and opts.end):
@@ -193,7 +240,7 @@ def main(argv=None):
                                max_points=opts.max_points)
     mi.SKIPPED.clear()
     plans = [(f, [(r.recording_id, int(r.samples.size)) for r in mi.recordings(f, ropts)]) for f in opts.files]
-    skipped = [dict(s, file=Path(f).name, path=f) for f in sorted(mi.SKIPPED) for s in mi.SKIPPED[f]]
+    skipped = pre_skipped + [dict(s, file=Path(f).name, path=f) for f in sorted(mi.SKIPPED) for s in mi.SKIPPED[f]]
     if not any(ids for _f, ids in plans):
         raise SystemExit("nothing to import: " + json.dumps(skipped, indent=1))
     owner = {}
@@ -263,14 +310,27 @@ def _mib(b):
     return f"{b / 1048576:.2f} MiB"
 
 
+def source_line(r):
+    s = r.get("source")
+    if not s:
+        return f"Files: {', '.join(r['files'])}. "
+    window = f"{s['start']} to {s['end']}, {s['slices']} slices, {s['lines']:,} lines (kept as source.lp). "
+    if s.get("source") == "postgresql":
+        what = "TimescaleDB hypertable" if s.get("hypertable") else "table"
+        ts = f", TimescaleDB {s['timescaledb']}" if s.get("timescaledb") else ""
+        left = (f" Left out before import: {'; '.join(f'{k}: {v}' for k, v in {**s['left_out_columns'], **s['refused_series']}.items())}."
+                if s["left_out_columns"] or s["refused_series"] else "")
+        return (f"Read from the {what} `{s['table']}` (PostgreSQL {s['postgresql']}{ts}), time `{s['time_column']}` "
+                f"({s['time_type']}, resolution 1 {s['precision']}), values {', '.join(s['value_columns'])}, "
+                + window + left + " ")
+    return f"Read from InfluxDB {s['influxdb_version']} at {s['url']}: measurement `{s['measurement']}`, " + window
+
+
 def markdown(r):
     exact = sum(x["bit_exact"] for x in r["recordings"])
     lines = ["# MorletDB trial report", "",
              f"MorletDB SQL {r['morletdb_sql']}. "
-             + (f"Read from InfluxDB {r['source']['influxdb_version']} at {r['source']['url']}: measurement "
-                f"`{r['source']['measurement']}`, {r['source']['start']} to {r['source']['end']}, "
-                f"{r['source']['slices']} slices, {r['source']['lines']:,} lines (kept as source.lp). "
-                if r.get("source") else f"Files: {', '.join(r['files'])}. ")
+             + source_line(r)
              + "Generated locally; nothing was sent anywhere. A trial on this data on this machine, not a benchmark.", "",
              "| | |", "|---|---|",
              f"| Recordings imported | {len(r['recordings'])} ({r['samples']:,} samples) |",

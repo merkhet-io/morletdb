@@ -1,7 +1,7 @@
-# Try MorletDB on your InfluxDB data
+# Try MorletDB on your own data: InfluxDB or PostgreSQL
 
-One command on a laptop in your network reads a few minutes of one measurement from your InfluxDB 1.x or 2.x,
-stores it in a throwaway MorletDB, verifies every value bit for bit, checks the timestamps at every time anchor and
+One command on a laptop in your network reads a few minutes of signals from your InfluxDB 1.x or 2.x, or from a
+PostgreSQL table or TimescaleDB hypertable, stores them in a throwaway MorletDB, verifies every value bit for bit, checks the timestamps at every time anchor and
 at a sample of points (reporting the largest deviation), and writes a report. Nothing is installed on the
 controller or the InfluxDB host, no export is needed, and nothing leaves your network.
 
@@ -9,7 +9,8 @@ controller or the InfluxDB host, no export is needed, and nothing leaves your ne
 
 - A laptop with Docker (Docker Desktop on Windows or macOS, or Docker Engine on Linux) that can reach the InfluxDB.
 - Read access only: in **InfluxDB 1.x** a user with `READ` on the database; in **InfluxDB 2.x** a read token for the
-  bucket. InfluxDB 3 is not covered by this kit; export line protocol instead ([import](../../docs/import.md)).
+  bucket; for a **PostgreSQL table or TimescaleDB hypertable**, a role with `SELECT` on it and `USAGE` on its
+  schema (see below). InfluxDB 3 is not covered by this kit; export line protocol instead ([import](../../docs/import.md)).
 - One measurement with signals sampled at 100 Hz or faster (vibration, current, acoustics), and its time window.
   Start with about 10 minutes.
 - About 15 minutes, most of it the first build of the trial container.
@@ -35,6 +36,30 @@ Times are UTC. Use your InfluxDB's address; for one running on the laptop itself
 otherwise `https://`. Credentials can also go in a `.env` file next to `compose.yaml` (it is ignored by Git).
 On **Linux**, run `export TRIAL_UID=$(id -u) TRIAL_GID=$(id -g)` first, so the report folder stays writable.
 Already have a line-protocol export? Put it in `input/` and run `docker compose run --rm trial /input/export.lp`.
+
+### From a PostgreSQL table or a TimescaleDB hypertable
+
+The same kit reads signals that already live in PostgreSQL. A role with `SELECT` on the table and `USAGE` on its
+schema is enough; the session is read-only. Narrow tables (`time, sensor_id, value`) and wide ones
+(`time, device, ax, ay, az`) both work. Ask for an encrypted connection (`sslmode=require`, or `verify-full` with
+the server's CA) unless the database is on a trusted local network:
+
+```sh
+export MORLET_SOURCE_DSN='host=192.168.0.20 dbname=plant user=reader password=... sslmode=require'
+docker compose run --rm trial --pg-table public.vibration --time-column time \
+  --value-columns value --series-columns sensor_id \
+  --start 2026-11-28T10:00:00Z --end 2026-11-28T10:10:00Z
+```
+
+- **Time:** `timestamptz` and `timestamp` (read as UTC) at their real resolution of 1 µs, or an integer time column
+  in the unit given by `--time-unit` (default `ns`).
+- **Values:** `double precision`, `real` and integer columns, exactly (integers up to 2^53). `numeric`, text and
+  booleans are left out, and a series with a NaN or infinity is left out whole; so is a series the importer cannot
+  store exactly (values beyond ±1e9, fewer than two points, a span of more than about 104 days, slower than
+  `--min-rate`). The report lists each with its reason.
+- Reading works in slices (`--slice-s`, `--pause-s`). Beyond `--max-points` the run stops with an error and imports
+  nothing; shorten the window or raise the limit.
+- Without `MORLET_SOURCE_DSN` the source connection uses the usual `PG*` environment variables.
 
 When you are done:
 
