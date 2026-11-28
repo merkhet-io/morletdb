@@ -90,8 +90,8 @@ def run(b, interval, max_windows, once):
 
 
 def verify(b, name, limit, max_points=10_000_000):
-    """PostgreSQL sinks: Bridge.verify_postgres. InfluxDB sinks: read the newest `limit` delivered points back (with the trial's exact readers)
-    and compare each with the point the bridge writes for its ledger row: the same set of fields, floats bit for bit,
+    """PostgreSQL sinks: Bridge.verify_postgres. InfluxDB sinks: read the newest `limit` delivered points back
+    (with the trial's exact readers) and compare each with the point the bridge writes for its ledger row: the same set of fields, floats bit for bit,
     integers and strings exactly. Other series in the same measurement and time range are read but not compared;
     `max_points` bounds the read."""
     if b._sink(name)["kind"] == "postgres":
