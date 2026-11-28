@@ -17,15 +17,16 @@ html{background:#090c0d}body{min-height:100vh}.post{max-width:680px}.post p,.pos
 <p><strong>InfluxDB keeps</strong> what it does well: slow telemetry, counters, states, dashboards and alerts. Nothing about that changes, including your Telegraf set-up.</p>
 <p><strong>MorletDB takes</strong> the high-rate signals. It stores each channel as a uniformly sampled recording, losslessly (every value reads back bit for bit, negative zero included), on PostgreSQL. It finds earlier intervals that look like a given one, can keep the calibration history of a recording (opt-in per collection), and runs unattended on an edge machine.</p>
 <p><strong>The bridge</strong> connects them. For every window of a recording, say 4,096 samples, MorletDB computes small metrics (minimum, maximum, mean, RMS) from the stored samples and keeps them in a ledger. Telegraf's <code>execd</code> input carries them to InfluxDB as ordinary points, so your dashboards and alerts see them like any other metric. Each point also carries the recording and the exact sample interval it was computed from. That is the way back.</p>
-<figure class="fig"><svg viewBox="0 0 680 380" role="img" aria-labelledby="ifx1t ifx1d"><title id="ifx1t">MorletDB beside InfluxDB</title><desc id="ifx1d">A machine sends kilohertz waveforms through a collector into MorletDB on PostgreSQL, which stores them losslessly, searches them and keeps a metric ledger. Slow telemetry goes through Telegraf into InfluxDB as before, and Grafana reads InfluxDB. MorletDB's bridge sends metrics per waveform window to Telegraf's execd input, so they arrive in InfluxDB too. From a point in Grafana, a link opens the exact waveform interval in MorletDB. Existing kilohertz history can be moved from InfluxDB into MorletDB with the trial and the importer.</desc>
+<figure class="fig"><svg viewBox="0 0 680 480" role="img" aria-labelledby="ifx1t ifx1d"><title id="ifx1t">MorletDB beside InfluxDB, with an AI agent</title><desc id="ifx1d">A machine sends kilohertz waveforms through a collector into MorletDB on PostgreSQL, which stores them losslessly, searches them and keeps a metric ledger. Slow telemetry goes through Telegraf into InfluxDB as before, and Grafana reads InfluxDB. MorletDB's bridge sends metrics per waveform window to Telegraf's execd input, so they arrive in InfluxDB too. From a point in Grafana, a link opens the exact waveform interval in MorletDB. An alert from Grafana starts an AI agent, which asks MorletDB through its read-only MCP server for the interval, the waveform and similar earlier cases. Existing kilohertz history can be moved from InfluxDB into MorletDB with the trial and the importer.</desc>
 <defs><marker id="ifxa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <g fill="none" stroke="currentColor" stroke-width="1.3">
 <rect x="16" y="146" width="96" height="88" rx="6"/>
 <rect x="152" y="50" width="136" height="58" rx="5"/>
-<rect class="soft" x="330" y="24" width="334" height="128" rx="7" stroke-width="1.8"/>
+<rect class="soft" x="330" y="24" width="320" height="128" rx="7" stroke-width="1.8"/>
 <rect x="152" y="262" width="136" height="58" rx="5"/>
 <rect x="330" y="262" width="150" height="58" rx="5"/>
-<rect x="514" y="262" width="150" height="58" rx="5"/>
+<rect x="514" y="262" width="136" height="58" rx="5"/>
+<rect class="soft" x="514" y="378" width="136" height="58" rx="5" stroke-width="1.8"/>
 <path d="M112 172 C132 172 132 79 150 79" marker-end="url(#ifxa)"/>
 <path d="M112 208 C132 208 132 291 150 291" marker-end="url(#ifxa)"/>
 <path d="M288 79 H328" marker-end="url(#ifxa)" stroke-width="1.8"/>
@@ -34,34 +35,42 @@ html{background:#090c0d}body{min-height:100vh}.post{max-width:680px}.post p,.pos
 <path d="M392 152 V206 H220 V260" marker-end="url(#ifxa)" stroke-width="1.8"/>
 <path d="M446 260 V154" marker-end="url(#ifxa)" stroke-dasharray="4 4"/>
 <path d="M600 260 V154" marker-end="url(#ifxa)" stroke-dasharray="4 4"/>
+<path d="M560 320 V376" marker-end="url(#ifxa)"/>
+<path d="M652 407 H668 V88 H652" marker-start="url(#ifxa)" marker-end="url(#ifxa)" stroke-width="1.8"/>
 </g>
 <g font-size="13" fill="currentColor">
 <text x="64" y="184" text-anchor="middle">Machine</text>
 <text x="220" y="76" text-anchor="middle">Collector</text>
-<text x="497" y="52" text-anchor="middle" font-size="14" class="acc">MorletDB on PostgreSQL</text>
+<text x="490" y="52" text-anchor="middle" font-size="14" class="acc">MorletDB on PostgreSQL</text>
 <text x="220" y="288" text-anchor="middle">Telegraf</text>
 <text x="405" y="288" text-anchor="middle">InfluxDB</text>
-<text x="589" y="288" text-anchor="middle">Grafana</text>
+<text x="582" y="288" text-anchor="middle">Grafana</text>
+<text x="582" y="404" text-anchor="middle" class="acc">AI agent</text>
 </g>
 <g font-size="11" class="lbl">
 <text x="64" y="204" text-anchor="middle">sensors</text>
 <text x="220" y="94" text-anchor="middle">MQTT · OPC UA · SDK</text>
-<text x="497" y="76" text-anchor="middle">waveforms, bit for bit</text>
-<text x="497" y="94" text-anchor="middle">search for similar intervals</text>
-<text x="497" y="112" text-anchor="middle">calibration history</text>
-<text x="497" y="130" text-anchor="middle">metric ledger (one row per window)</text>
+<text x="490" y="76" text-anchor="middle">waveforms, bit for bit</text>
+<text x="490" y="94" text-anchor="middle">search for similar intervals</text>
+<text x="490" y="112" text-anchor="middle">calibration history</text>
+<text x="490" y="130" text-anchor="middle">metric ledger · MCP server</text>
 <text x="220" y="306" text-anchor="middle">execd input</text>
 <text x="405" y="306" text-anchor="middle">trends · alerts</text>
-<text x="589" y="306" text-anchor="middle">dashboards</text>
+<text x="582" y="306" text-anchor="middle">dashboards</text>
+<text x="582" y="422" text-anchor="middle">investigates alerts</text>
 <text x="120" y="128" text-anchor="end">kHz</text>
 <text x="120" y="252" text-anchor="end">slow</text>
 <text x="306" y="198" text-anchor="middle">bridge: RMS, peak per window</text>
 <text x="452" y="222">kHz history</text>
 <text x="452" y="236">(trial, import)</text>
-<text x="606" y="206">open the</text>
-<text x="606" y="220">exact waveform</text>
-<text x="340" y="352">Solid: data paths. Dashed: one-off history and the click from a trend point.</text>
-</g></svg><figcaption>Waveforms travel only into MorletDB; only small metrics per window come back into InfluxDB, each with the recording and sample interval it describes.</figcaption></figure>
+<text x="594" y="206" text-anchor="end">open the exact</text>
+<text x="594" y="220" text-anchor="end">waveform</text>
+<text x="552" y="352" text-anchor="end">alert</text>
+<text x="506" y="396" text-anchor="end">asks MorletDB over MCP, read-only:</text>
+<text x="506" y="410" text-anchor="end">interval, waveform,</text>
+<text x="506" y="424" text-anchor="end">similar earlier cases</text>
+<text x="16" y="470">Solid: data paths. Dashed: one-off history and the click from a trend point.</text>
+</g></svg><figcaption>Waveforms travel only into MorletDB; only small metrics per window come back into InfluxDB, each with the recording and sample interval it describes. An alert hands the same question to an AI agent, which reads the evidence from MorletDB and cannot change it.</figcaption></figure>
 <h2>Why not just put the waveforms in object storage?</h2>
 <p>A fair question. For an archive, object storage is a good answer: cheap, durable and simple. MorletDB imports recordings from S3-compatible storage and exports them there today. The trouble starts when people want to work with the waveforms, not just keep them:</p>
 <ul>
@@ -79,6 +88,15 @@ html{background:#090c0d}body{min-height:100vh}.post{max-width:680px}.post p,.pos
 <p>That difference is the argument in one picture. Short impacts hardly change the energy of a window, so the RMS trend almost hides them; the peak shows that something happened, but not what. Clicking a point in Grafana offers <strong>Open waveform in MorletDB</strong>, which opens exactly the 4,096 samples behind that point:</p>
 <figure style="margin:28px 0"><img src="assets/influxdb-alongside/viewer-waveform.jpg" width="1568" height="667" loading="lazy" alt="The MorletDB viewer showing pump B's recording from 390.1 to 391.2 seconds after its start: a steady oscillation with sharp spikes about ten times per second." style="width:100%;height:auto;border:1px solid var(--line)"><figcaption style="font-size:13px;color:var(--muted);margin-top:8px">The samples behind the clicked point, from MorletDB: the impacts are visible as spikes about ten times a second.</figcaption></figure>
 <p>From there, the same interval can be compared with the recording's history or searched for in other recordings. The trend tells you when; the waveform shows what.</p>
+<h2>From an alert to the evidence: an AI agent</h2>
+<p>The same way back works for an AI agent. MorletDB has an MCP server, so an agent can ask it questions in typed steps: no free SQL, every call in a read-only transaction with a time limit and an output cap. We ran the steps an agent would take for pump B's alert against one run of the example, through the server's own command line. The example starts its recordings at the current time and puts pump B's impacts 6 to 7 minutes after the start; the alert below is 6 min 30 s in. Search envelopes were built first, as MorletDB's steward does in an installation. <code>resolve_incident</code> and <code>explain_match</code> are experimental in this release (<code>explain_match</code> needs SQL 0.3.16 or later).</p>
+<ol>
+<li><strong>Which samples belong to this alert?</strong> <code>resolve_incident</code>, given the asset "pump-B" and the alert time with its UTC offset (for example <code>2026-11-28T20:08:26Z</code>), returned the recording and sample interval around it, with how its time was derived. It also said what it cannot know: the clock's uncertainty, and that "pump-B" was matched by a metadata value, not by a scoped identity, so the candidate is not guaranteed to be the only pump with that name.</li>
+<li><strong>What is in them?</strong> The agent picks one search window inside that interval: 4,096 samples here, since search works on stored window sizes (powers of two from 512 to 32,768). <code>describe_interval</code> gave level and statistics of that window.</li>
+<li><strong>Has this looked the same before?</strong> <code>search_similar</code> with the same window returned its nearest matches with distances: the four closest (0.035 to 0.046) all lay within the minute before and after the alert, and the next one, earlier, was clearly farther (0.114). That suggests the episode started shortly before; whether it did is for a person or the agent to check by opening the cited intervals, since a distance is not a change point.</li>
+<li><strong>Why do they match?</strong> <code>explain_match</code> showed the distance, the time shift and which parts of the window contributed, and said in so many words that this explains the similarity score, not the cause of a fault.</li>
+</ol>
+<p>The agent can then write its summary with every claim pointing to a recording and a sample interval that a person can open. It cannot change anything in MorletDB, and the decision stays with the people who run the machine. These were scripted tool calls, the same an agent would make; we did not evaluate how well a particular language model reasons with them.</p>
 <h2>What we checked</h2>
 <ul><li><strong>Nothing lost on the way.</strong> Every metric the bridge handed to Telegraf arrived in InfluxDB with the same timestamp, tags and fields, every value bit for bit, and no other point appeared (Telegraf 1.36.4, InfluxDB 2.7.12; 1,342 points in the last of three runs with live data).</li><li><strong>The click lands where it should.</strong> The link opened the viewer on the same recording at samples 1,560,576 to 1,564,672, which is 390.1 to 391.2 seconds after its start: the time of the clicked point.</li><li><strong>Waveform and metric belong together.</strong> The collector appends each window and publishes its metrics in one transaction, so a metric never describes samples that were not stored.</li></ul>
 <h2>Try it on your own InfluxDB data</h2>
