@@ -125,6 +125,15 @@ report (see [MorletDB for InfluxDB users](influxdb.md)):
 DATABASE_URL='host=localhost port=54329 dbname=trial user=morlet' python tools/ingest/morlet_trial.py influx-export.lp
 ```
 
+### PostgreSQL tables and TimescaleDB hypertables
+
+`morlet_trial.py --pg-table` reads signals straight from a table in another (or the same) PostgreSQL database,
+for example a TimescaleDB hypertable, read-only and in slices, and runs the trial on them; the connection string
+comes from `MORLET_SOURCE_DSN`. `--value-columns` names the value columns and `--series-columns` the columns that
+identify a series. `timestamptz`/`timestamp` columns are read at 1 µs, integer time columns in `--time-unit`.
+`double precision`, `real` and integers are read exactly; other types and series with non-finite values are left
+out and reported. See the [trial kit](../examples/trial/README.md#from-a-postgresql-table-or-a-timescaledb-hypertable).
+
 ### Exchange files
 
 [Exchange files](exchange-format.md) written by `morlet_export.py` import with their recording ids, rates, units,

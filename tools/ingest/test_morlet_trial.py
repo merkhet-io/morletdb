@@ -78,6 +78,33 @@ class Trial(unittest.TestCase):
             self.assertEqual(c.execute(f'SELECT count(*) FROM "{self.schema}".signals').fetchone()[0], 0)
             self.assertEqual(c.execute(f'SELECT count(*) FROM "{self.schema}".signals_chunks').fetchone()[0], 0)
 
+    def test_trial_reads_a_postgresql_table_and_matches_it_bit_for_bit(self):
+        import hashlib
+        import struct
+        from unittest import mock
+        s = self.schema + "_src"
+        with self.psycopg.connect(URL, autocommit=True) as c:
+            c.execute(f'CREATE SCHEMA "{s}"')
+            self.addCleanup(lambda: self.psycopg.connect(URL, autocommit=True).execute(f'DROP SCHEMA "{s}" CASCADE'))
+            c.execute(f'CREATE TABLE "{s}".vib (time timestamptz NOT NULL, sensor text, value float8, note numeric)')
+            c.execute(f"""INSERT INTO "{s}".vib SELECT timestamptz '2026-01-01 00:00:00+00' + n * interval '500 microseconds',
+                'pump-A', CASE WHEN n = 0 THEN '-0'::float8 ELSE round(sin(n / 7.0)::numeric, 4)::float8 END, 1
+                FROM generate_series(0, 3999) n""")
+            want = hashlib.sha256(b"".join(struct.pack("<d", r[0]) for r in c.execute(
+                f'SELECT value FROM "{s}".vib ORDER BY time').fetchall())).hexdigest()
+        out = Path(self.dir.name) / "pgreport"
+        with mock.patch.dict(os.environ, {"MORLET_SOURCE_DSN": URL}):
+            code = mt.main(["--dsn", URL, "--collection", f"{self.schema}.signals", "--out", str(out), "--no-build",
+                            "--pg-table", f"{s}.vib", "--value-columns", "value,note", "--series-columns", "sensor",
+                            "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-01T00:00:03Z", "--pause-s", "0"])
+        r = json.loads((out / "report.json").read_text())
+        self.assertEqual(code, 0)
+        (rec,) = r["recordings"]
+        self.assertEqual((rec["samples"], rec["rate_hz"], rec["bit_exact"], rec["sha256"]), (4000, 2000.0, True, want))
+        self.assertEqual((r["source"]["source"], r["source"]["precision"]), ("postgresql", "us"))
+        self.assertEqual([x["series"] for x in r["skipped"]], [f"{s}.vib.note"])
+        self.assertIn("Read from the table", (out / "report.md").read_text())
+
     def test_bad_times_are_a_usage_error(self):
         with self.assertRaises(SystemExit) as cm:
             mt.main(["--dsn", URL, "--influx-url", "http://127.0.0.1:9", "--influx-db", "x", "--measurement", "m",

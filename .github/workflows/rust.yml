@@ -253,7 +253,7 @@ jobs:
           MORLET_MCP_TEST_DATABASE_URL: host=localhost port=28817 dbname=postgres user=runner
         working-directory: tools/ingest
         run: |
-          python -m unittest -v test_morlet_ship test_morlet_s3 test_morlet_import_db test_morlet_trial 2>&1 | tee unittest.log
+          python -m unittest -v test_morlet_ship test_morlet_s3 test_morlet_import_db test_morlet_trial test_pg_source 2>&1 | tee unittest.log
           test "${PIPESTATUS[0]}" -eq 0
           if grep -q "skipped" unittest.log; then echo "::error::shipping, S3 or import tests were skipped"; exit 1; fi
       - name: Run bounded benchmark smoke test
