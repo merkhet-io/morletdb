@@ -57,10 +57,37 @@ over-strict glibc requirement was bypassed.
 
 ## 3. Separate servers
 
-Run the MorletDB release image (`ghcr.io/merkhet-io/morletdb:<version>`) next to TimescaleDB. Grafana reads both
-with its PostgreSQL data source. The metric bridge's PostgreSQL sink writes to a table in the MorletDB database
-itself, exactly once. Writing metrics straight into a hypertable on a different server is not supported yet:
-there, put the bridge's metrics table in the same server, or read it from TimescaleDB with `postgres_fdw`.
+Run the MorletDB release image (`ghcr.io/merkhet-io/morletdb:<version>`) next to TimescaleDB, which needs nothing
+from MorletDB installed. Grafana reads both with its PostgreSQL data source. The metric bridge delivers metrics into
+a hypertable on the TimescaleDB server (#654):
+
+```sh
+python tools/bridge/cli.py add-sink trends postgres --remote-dsn-env MORLET_SINK_TRENDS_DSN plant.metrics
+# once, as the owner of the plant database (CREATE EXTENSION may need a superuser on your server)
+OWNER='host=timescale.example dbname=plant user=plant_owner sslmode=verify-full'
+psql "$OWNER" -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
+MORLET_SINK_TRENDS_DSN="$OWNER" python tools/bridge/cli.py install-target trends   # creates plant.metrics if missing
+psql "$OWNER" -c "SELECT create_hypertable('plant.metrics', by_range('time_ns', 86400000000000::bigint))"
+psql "$OWNER" -c "GRANT USAGE ON SCHEMA plant TO morlet_bridge" -c "GRANT INSERT, SELECT ON plant.metrics TO morlet_bridge" \
+  -c "GRANT CONNECT, TEMPORARY ON DATABASE plant TO morlet_bridge"
+# then, as the delivery role
+export MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=morlet_bridge sslmode=verify-full'
+python tools/bridge/cli.py run                          # or deliver trends, from a timer
+python tools/bridge/cli.py verify trends --limit 10000  # read back the newest 10,000 delivered rows and compare
+```
+
+The connection string stays in the environment; only the variable's name is stored. `sslmode=verify-full` checks the
+server against the system's trusted CAs; for a private CA add `sslrootcert=/path/to/ca.crt`. Keep the password in
+`~/.pgpass` (or a `passfile=` named in the string) rather than in the string itself. Delivery is effectively once:
+- The rows go into the hypertable in one transaction.
+- Each row is compared with the ledger, floats by their bits.
+- The delivery is recorded in MorletDB only after the TimescaleDB commit. After a crash between the two commits,
+  the next round finds the same rows and only records them.
+- A row that differs on the TimescaleDB side stops delivery and is reported; it is never overwritten.
+
+This is tested in CI against `timescale/timescaledb-ha:pg17` as a separate server: chunks, compression, a simulated
+crash and a changed value (`tools/bridge/test_bridge_timescale_remote.py`). One remote table takes the metrics of
+one MorletDB database; several MorletDB databases need one table each.
 
 ## 4. Metrics in a hypertable
 

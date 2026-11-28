@@ -6,11 +6,16 @@
   cli.py register COLLECTION RECORDING ASSET CHANNEL [--window-samples N]
   cli.py drain SOURCE_ID [--max-windows N]          publish complete windows (one transaction each)
   cli.py add-sink NAME postgres [TARGET_TABLE]      default target: morlet_bridge.metrics
+  cli.py add-sink NAME postgres --remote-dsn-env VAR [schema.table]
+                                                    a table on another server (e.g. TimescaleDB); its connection
+                                                    string is read from $VAR at delivery, never stored
+  cli.py install-target NAME                        create a remote sink's target table if missing
   cli.py add-sink NAME line [--measurement M] [--tag KEY=VALUE ...]
   cli.py add-sink NAME influx --url URL (--db DB | --org ORG --bucket B) [--measurement M] [--tag KEY=VALUE ...]
                                                     InfluxDB 1.x/3: --db; 2.x: --org and --bucket; credentials from
                                                     INFLUX_TOKEN or INFLUX_USERNAME/INFLUX_PASSWORD
-  cli.py verify NAME [--limit N]                    read the newest delivered points back from InfluxDB and compare
+  cli.py verify NAME [--limit N]                    read the newest delivered rows back (InfluxDB or PostgreSQL)
+                                                    and compare them with the ledger
   cli.py run [--interval S] [--once]                publish new windows of every source and deliver to every
                                                     postgres and influx sink, in a loop
   cli.py deliver NAME [--limit N]                   PostgreSQL sink, exactly once
@@ -85,10 +90,12 @@ def run(b, interval, max_windows, once):
 
 
 def verify(b, name, limit, max_points=10_000_000):
-    """Read the newest `limit` delivered points of an influx sink back from InfluxDB (with the trial's exact readers)
-    and compare each with the point the bridge writes for its ledger row: the same set of fields, floats bit for bit,
+    """PostgreSQL sinks: Bridge.verify_postgres. InfluxDB sinks: read the newest `limit` delivered points back
+    (with the trial's exact readers) and compare each with the point the bridge writes for its ledger row: the same set of fields, floats bit for bit,
     integers and strings exactly. Other series in the same measurement and time range are read but not compared;
     `max_points` bounds the read."""
+    if b._sink(name)["kind"] == "postgres":
+        return b.verify_postgres(name, limit)
     import io
     import tempfile
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
@@ -97,7 +104,7 @@ def verify(b, name, limit, max_points=10_000_000):
     from morlet_bridge import line
     sink, rows = b.delivered_rows(name, limit)
     if sink["kind"] != "influx":
-        raise SystemExit("verify is for influx sinks")
+        raise SystemExit("verify is for influx and postgres sinks")
     if not rows:
         return {"sink": name, "checked": 0, "missing": 0, "differing": 0, "examples": [], "ok": True}
     o = sink["options"]
@@ -157,6 +164,9 @@ def main(argv=None):
     a.add_argument("--org")
     a.add_argument("--bucket")
     a.add_argument("target", nargs="?")
+    a.add_argument("--remote-dsn-env", help="postgres: the environment variable holding the remote connection string")
+    it = sub.add_parser("install-target")
+    it.add_argument("name")
     a.add_argument("--measurement")
     a.add_argument("--tag", action="append", default=[], metavar="KEY=VALUE",
                    help="fixed tag on every point of a line sink, e.g. site=plant-a (repeatable)")
@@ -185,6 +195,8 @@ def main(argv=None):
         p.error("--interval must be positive")
     if args.cmd == "add-sink" and args.kind == "postgres" and (args.measurement or args.tag):
         p.error("--measurement and --tag apply to line and influx sinks only")
+    if args.cmd == "add-sink" and args.kind != "postgres" and args.remote_dsn_env is not None:
+        p.error("--remote-dsn-env applies to postgres sinks only")
     if args.cmd == "add-sink" and args.kind != "influx" and (args.url or args.db or args.org or args.bucket):
         p.error("--url, --db, --org and --bucket apply to influx sinks only")
     if args.cmd == "run" and not args.interval > 0:
@@ -216,7 +228,11 @@ def main(argv=None):
                 opts["tags"] = dict(pairs)
             if args.kind == "line" and args.target:
                 p.error("a line sink takes no target table")
+            if args.remote_dsn_env is not None:
+                opts["remote_dsn_env"] = args.remote_dsn_env
             out = {"sink_id": b.add_sink(args.name, args.kind, args.target, opts)}
+        elif args.cmd == "install-target":
+            out = b.install_target(args.name)
         elif args.cmd == "deliver":
             out = {"delivered": b.deliver(args.name, args.limit)}
         elif args.cmd == "lines":

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Metric bridge: PostgreSQL sink on another server, such as a separate TimescaleDB (#654).**
+  `add-sink NAME postgres --remote-dsn-env VAR schema.table` reads the connection string from `$VAR` at delivery
+  and never stores it. `install-target` creates the target table. Delivery is effectively once: one remote
+  transaction, every row compared with the ledger by its bits, and the local record only after the remote commit.
+  A redelivery after a crash only records rows already there, and a differing row stops the batch without being
+  overwritten. `verify` now also reads PostgreSQL sinks back. Tested in CI against a hypertable in
+  `timescale/timescaledb-ha:pg17` on its own server, including compressed chunks. One remote table takes the metrics of one
+  MorletDB database, since `ledger_id` is unique only within a database.
+
 - **Debian packages install next to TimescaleDB, including Ubuntu 22.04.** The packages' libc requirement is now
   the newest glibc symbol version the library uses (2.35) instead of a fixed 2.36, so they install with apt on
   Ubuntu 22.04 and in `timescale/timescaledb-ha`. A new release job installs the PostgreSQL 17 and 18 packages into

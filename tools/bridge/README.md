@@ -48,6 +48,26 @@ MORLET_BRIDGE_TIMESCALE_DSN='host=127.0.0.1 port=28933 user=postgres dbname=post
   MORLET_PG_BIN=/usr/lib/postgresql/17/bin python -m unittest tools/bridge/test_bridge_timescale.py
 ```
 
+## PostgreSQL or TimescaleDB on another server
+
+```sh
+python tools/bridge/cli.py add-sink trends postgres --remote-dsn-env MORLET_SINK_TRENDS_DSN plant.metrics
+# once, as a role allowed to create the schema and table (or create the table yourself)
+MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=plant_owner sslmode=verify-full' \
+  python tools/bridge/cli.py install-target trends    # creates plant.metrics with the metrics columns and key
+# from then on as the delivery role
+export MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=morlet_bridge sslmode=verify-full'
+python tools/bridge/cli.py deliver trends             # effectively once; compares every row with the ledger
+python tools/bridge/cli.py verify trends              # reads back the newest 1000 delivered rows (--limit N)
+```
+
+Only the variable's name is stored in the sinks table. The target needs the columns of `morlet_bridge.metrics` and a
+unique key on `(time_ns, ledger_id)`; `install-target` creates it if missing, and it may then be turned into a
+TimescaleDB hypertable on `time_ns`. The delivery role needs only `CONNECT` and `TEMPORARY` on the database, `USAGE`
+on the target's schema, and `INSERT` and `SELECT` on the table (tested); it needs no `CREATE`. `sslmode=verify-full`
+checks the server against the system's trusted CAs; for a private CA add `sslrootcert=/path/to/ca.crt`. Details:
+[docs/timescaledb.md](../../docs/timescaledb.md#3-separate-servers).
+
 ## InfluxDB directly (1.x, 2.x, 3)
 
 No Telegraf needed. The bridge asks `/ping` for the version and writes to that version's endpoint (`/write`,
@@ -132,6 +152,9 @@ with psycopg.connect(autocommit=True) as conn:
 ```
 
 ## Tests
+
+The remote PostgreSQL sink runs against a second database in `test_bridge.py` and against a separate TimescaleDB
+server in `test_bridge_timescale_remote.py` (`MORLET_BRIDGE_REMOTE_TIMESCALE_DSN`; see its docstring).
 
 ```sh
 python -m unittest discover -s tools/bridge                         # line protocol only
