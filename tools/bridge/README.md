@@ -51,17 +51,22 @@ MORLET_BRIDGE_TIMESCALE_DSN='host=127.0.0.1 port=28933 user=postgres dbname=post
 ## PostgreSQL or TimescaleDB on another server
 
 ```sh
-export MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=morlet_bridge sslmode=verify-full'
 python tools/bridge/cli.py add-sink trends postgres --remote-dsn-env MORLET_SINK_TRENDS_DSN plant.metrics
-python tools/bridge/cli.py install-target trends      # creates plant.metrics with the metrics columns and key
+# once, as a role allowed to create the schema and table (or create the table yourself)
+MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=plant_owner sslmode=verify-full' \
+  python tools/bridge/cli.py install-target trends    # creates plant.metrics with the metrics columns and key
+# from then on as the delivery role
+export MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=morlet_bridge sslmode=verify-full'
 python tools/bridge/cli.py deliver trends             # effectively once; compares every row with the ledger
-python tools/bridge/cli.py verify trends              # reads delivered rows back (also for local postgres sinks)
+python tools/bridge/cli.py verify trends              # reads back the newest 1000 delivered rows (--limit N)
 ```
 
 Only the variable's name is stored in the sinks table. The target needs the columns of `morlet_bridge.metrics` and a
 unique key on `(time_ns, ledger_id)`; `install-target` creates it if missing, and it may then be turned into a
-TimescaleDB hypertable on `time_ns`. The bridge's role there needs `INSERT` and `SELECT` on the table and the right
-to create temporary tables. Details: [docs/timescaledb.md](../../docs/timescaledb.md#3-separate-servers).
+TimescaleDB hypertable on `time_ns`. The delivery role needs only `CONNECT` and `TEMPORARY` on the database, `USAGE`
+on the target's schema, and `INSERT` and `SELECT` on the table (tested); it needs no `CREATE`. `sslmode=verify-full`
+checks the server against the system's trusted CAs; for a private CA add `sslrootcert=/path/to/ca.crt`. Details:
+[docs/timescaledb.md](../../docs/timescaledb.md#3-separate-servers).
 
 ## InfluxDB directly (1.x, 2.x, 3)
 

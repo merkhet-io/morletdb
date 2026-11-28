@@ -62,15 +62,22 @@ from MorletDB installed. Grafana reads both with its PostgreSQL data source. The
 a hypertable on the TimescaleDB server (#654):
 
 ```sh
-export MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=morlet_bridge sslmode=verify-full'
 python tools/bridge/cli.py add-sink trends postgres --remote-dsn-env MORLET_SINK_TRENDS_DSN plant.metrics
-python tools/bridge/cli.py install-target trends        # creates plant.metrics if missing
-psql "$MORLET_SINK_TRENDS_DSN" -c "SELECT create_hypertable('plant.metrics', by_range('time_ns', 86400000000000::bigint))"
+# once, as the owner of the plant database (CREATE EXTENSION may need a superuser on your server)
+OWNER='host=timescale.example dbname=plant user=plant_owner sslmode=verify-full'
+psql "$OWNER" -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
+MORLET_SINK_TRENDS_DSN="$OWNER" python tools/bridge/cli.py install-target trends   # creates plant.metrics if missing
+psql "$OWNER" -c "SELECT create_hypertable('plant.metrics', by_range('time_ns', 86400000000000::bigint))"
+psql "$OWNER" -c "GRANT USAGE ON SCHEMA plant TO morlet_bridge" -c "GRANT INSERT, SELECT ON plant.metrics TO morlet_bridge" \
+  -c "GRANT CONNECT, TEMPORARY ON DATABASE plant TO morlet_bridge"
+# then, as the delivery role
+export MORLET_SINK_TRENDS_DSN='host=timescale.example dbname=plant user=morlet_bridge sslmode=verify-full'
 python tools/bridge/cli.py run                          # or deliver trends, from a timer
-python tools/bridge/cli.py verify trends                # read back and compare with the ledger
+python tools/bridge/cli.py verify trends --limit 10000  # read back the newest 10,000 delivered rows and compare
 ```
 
-The connection string stays in the environment; only the variable's name is stored. Keep the password in
+The connection string stays in the environment; only the variable's name is stored. `sslmode=verify-full` checks the
+server against the system's trusted CAs; for a private CA add `sslrootcert=/path/to/ca.crt`. Keep the password in
 `~/.pgpass` (or a `passfile=` named in the string) rather than in the string itself. Delivery is effectively once:
 - The rows go into the hypertable in one transaction.
 - Each row is compared with the ledger, floats by their bits.

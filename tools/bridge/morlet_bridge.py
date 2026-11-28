@@ -41,8 +41,8 @@ METRIC_COLUMNS = (("ledger_id", "bigint NOT NULL"), ("time_ns", "bigint NOT NULL
                   ("sample_count", "bigint NOT NULL"), *((k, "float8 NOT NULL") for k in STATS),
                   ("interpretation_revision", "integer"))
 COLS = tuple(c for c, _ in METRIC_COLUMNS)
-REMOTE_TARGET = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
-ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+REMOTE_TARGET = re.compile(r"\A[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}\Z")
+ENV_NAME = re.compile(r"\A[A-Z_][A-Z0-9_]{0,127}\Z")
 MAX_WINDOW = 1048576
 # A sink's fixed tags may not reuse the series tags, the fields line() writes, or InfluxDB's reserved `time`.
 POINT_FIELDS = (*STATS, "sample_count", "start_sample", "end_sample", "ledger_id", "end_time_ns", "recording_id",
@@ -466,16 +466,23 @@ class Bridge:
         if rows:
             remote = "remote_dsn_env" in sink["options"]
             t = self._target_sql(sink["target"]) if remote else sql.SQL(sink["target"])   # local: quoted at add_sink
-            q = sql.SQL("SELECT {} FROM {} WHERE ledger_id = ANY(%s)").format(
-                sql.SQL(", ").join(map(sql.Identifier, COLS)), t)
+            # floats as their eight bytes (float8send) on both sides: text would hide NaN payloads
+            def select(source):
+                return sql.SQL("SELECT {} FROM {} WHERE ledger_id = ANY(%s)").format(sql.SQL(", ").join(
+                    sql.SQL("float8send({c}) AS {c}" if c in STATS else "{c}").format(c=sql.Identifier(c))
+                    for c in COLS), source)
             ids = [r["ledger_id"] for r in rows]
             if remote:
                 with self.remote(sink) as rc:
-                    got = rc.execute(q, (ids,)).fetchall()
+                    got = rc.execute(select(t), (ids,)).fetchall()
             else:
-                got = self.all(q, (ids,))
+                got = self.all(select(t), (ids,))
+            bits = {b["ledger_id"]: b for b in self.all(select(sql.SQL(
+                "(SELECT l.*, s.asset, s.channel, s.calculation, s.collection, s.recording_id, s.interpretation_revision FROM "
+                "morlet_bridge.ledger l JOIN morlet_bridge.sources s USING (source_id)) x")), (ids,))}
             have = {(g["time_ns"], g["ledger_id"]): g for g in got}
             for r in rows:
+                r = {**r, **{c: bits[r["ledger_id"]][c] for c in STATS}}
                 g = have.get((r["time_ns"], r["ledger_id"]))
                 if g is None:
                     out["missing"] += 1

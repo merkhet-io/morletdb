@@ -461,7 +461,8 @@ class RemotePostgresSink(DatabaseBase):
         for target, opts in (("trends.metrics", {"remote_dsn_env": "lower"}),
                              ("trends.metrics", {"remote_dsn_env": "X", "dsn": "host=h"}),
                              ("Trends.Metrics", {"remote_dsn_env": "X"}), ("metrics", {"remote_dsn_env": "X"}),
-                             ('trends."m;x"', {"remote_dsn_env": "X"})):
+                             ('trends."m;x"', {"remote_dsn_env": "X"}), ("trends.metrics\n", {"remote_dsn_env": "X"}),
+                             ("trends.metrics", {"remote_dsn_env": "X\n"}), ("trends.metrics", {"remote_dsn_env": ""})):
             with self.subTest(target=target, opts=opts), self.assertRaises(ValueError):
                 self.b.add_sink("bad", "postgres", target, opts)
 
@@ -504,6 +505,15 @@ class RemotePostgresSink(DatabaseBase):
         report = cli_verify(self.b, "local")
         self.assertEqual((report["missing"], report["differing"]), (1, 1))
         self.assertIn({"ledger_id": 3, "problem": "differs", "fields": ["minimum"]}, report["examples"])
+
+    def test_cli_refuses_an_empty_variable_name_instead_of_making_a_local_sink(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import cli
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "environment variable name"):
+            cli.main(["--dsn", self.dsn, "add-sink", "empty", "postgres", "--remote-dsn-env", "", "trends.metrics"])
+        self.assertIsNone(self.b.one("SELECT 1 AS x FROM morlet_bridge.sinks WHERE name = 'empty'"))
 
     def test_remote_target_has_the_columns_of_the_local_metrics_table(self):
         q = ("SELECT column_name, data_type, is_nullable FROM information_schema.columns "

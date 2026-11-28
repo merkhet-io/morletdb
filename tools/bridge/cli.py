@@ -195,7 +195,7 @@ def main(argv=None):
         p.error("--interval must be positive")
     if args.cmd == "add-sink" and args.kind == "postgres" and (args.measurement or args.tag):
         p.error("--measurement and --tag apply to line and influx sinks only")
-    if args.cmd == "add-sink" and args.kind != "postgres" and args.remote_dsn_env:
+    if args.cmd == "add-sink" and args.kind != "postgres" and args.remote_dsn_env is not None:
         p.error("--remote-dsn-env applies to postgres sinks only")
     if args.cmd == "add-sink" and args.kind != "influx" and (args.url or args.db or args.org or args.bucket):
         p.error("--url, --db, --org and --bucket apply to influx sinks only")
@@ -228,7 +228,7 @@ def main(argv=None):
                 opts["tags"] = dict(pairs)
             if args.kind == "line" and args.target:
                 p.error("a line sink takes no target table")
-            if args.remote_dsn_env:
+            if args.remote_dsn_env is not None:
                 opts["remote_dsn_env"] = args.remote_dsn_env
             out = {"sink_id": b.add_sink(args.name, args.kind, args.target, opts)}
         elif args.cmd == "install-target":

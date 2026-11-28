@@ -4,6 +4,8 @@ test_bridge.py) and MORLET_BRIDGE_REMOTE_TIMESCALE_DSN (a disposable TimescaleDB
 timescale/timescaledb-ha:pg17; the test creates and drops its own database there):
 
   docker run -d --name ts -e POSTGRES_PASSWORD=... -p 127.0.0.1:28945:5432 timescale/timescaledb-ha:pg17
+  cd tools/bridge
+  MORLET_BRIDGE_TEST_DSN=... \\
   MORLET_BRIDGE_REMOTE_TIMESCALE_DSN='host=127.0.0.1 port=28945 user=postgres dbname=postgres password=...' \\
     python -m unittest test_bridge_timescale_remote
 """

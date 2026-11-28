@@ -8,7 +8,8 @@
   transaction, every row compared with the ledger by its bits, and the local record only after the remote commit.
   A redelivery after a crash only records rows already there, and a differing row stops the batch without being
   overwritten. `verify` now also reads PostgreSQL sinks back. Tested in CI against a hypertable in
-  `timescale/timescaledb-ha:pg17` on its own server, including compressed chunks.
+  `timescale/timescaledb-ha:pg17` on its own server, including compressed chunks. One remote table takes the metrics of one
+  MorletDB database, since `ledger_id` is unique only within a database.
 
 - **Debian packages install next to TimescaleDB, including Ubuntu 22.04.** The packages' libc requirement is now
   the newest glibc symbol version the library uses (2.35) instead of a fixed 2.36, so they install with apt on
