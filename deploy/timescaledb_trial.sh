@@ -11,7 +11,7 @@ set -euo pipefail
 DEB=$1 BASE=$2 PLATFORM=${3:-}
 NAME=pg-morlet-timescaledb-trial TAG=pg-morlet-timescaledb-trial:local
 WORK=$(mktemp -d)
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+cleanup() { docker rm -fv "$NAME" >/dev/null 2>&1 || true; rm -rf "$WORK"; }   # -v: also its data volume
 trap cleanup EXIT
 plat=(); [ -n "$PLATFORM" ] && plat=(--platform "$PLATFORM")
 
