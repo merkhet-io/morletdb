@@ -22,6 +22,7 @@ COLLECTION, WINDOW = "public.machine", 5120
 
 
 def main():
+    skipped = set()                                 # named once, also across reconnects
     while True:
         try:
             with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
@@ -31,7 +32,6 @@ def main():
                 with b.transaction():
                     b.add_sink("telegraf", "line", options={"measurement": "vibration", "tags": {"site": "edge-demo"}})
                 print("follow: bridge ready", flush=True)
-                skipped = set()
                 while True:
                     if conn.execute("SELECT to_regclass(%s)", (COLLECTION,)).fetchone()[0] is not None:
                         new = conn.execute(f"""SELECT recording_id, split_part(metadata->>'prefix', '.', 1),

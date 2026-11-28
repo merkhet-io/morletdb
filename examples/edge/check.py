@@ -38,7 +38,8 @@ import influx_lp  # noqa: E402
 PG = "host=127.0.0.1 port=54334 dbname=plant user=morlet password=edge-demo-only"
 INFLUX, TOKEN = "http://127.0.0.1:8087", "edge-demo-only-token"
 STATS = ("minimum", "maximum", "mean", "rms")
-SINK_TAGS = {"site": "edge-demo"}                  # as follow.py defines the Telegraf sink
+SINK_TAGS = {"site": "edge-demo"}
+FLUX_COLUMNS = {"", "result", "table"}             # Flux's own columns; "_"-columns are InfluxDB's; the rest are tags                  # as follow.py defines the Telegraf sink
 STATES = {"Running", "Setup", "Stopped"}           # the test server's states
 LEDGER = """SELECT l.*, s.asset, s.channel, s.calculation, s.collection, s.recording_id, s.interpretation_revision
     FROM morlet_bridge.ledger l JOIN morlet_bridge.sources s USING (source_id)
@@ -86,7 +87,7 @@ def bridge_points():
     """{(asset, time_ns): {field: value}} of the bridge's measurement in InfluxDB, all fields with their types."""
     out = {}
     for r in flux('from(bucket: "machines") |> range(start: -1h) |> filter(fn: (r) => r._measurement == "vibration")'):
-        tags = tuple(sorted((k, r[k]) for k in ("asset", "calculation", "channel", *SINK_TAGS)))
+        tags = tuple(sorted((k, v) for k, v in r.items() if k not in FLUX_COLUMNS and not k.startswith("_")))
         out.setdefault((tags, r["_ns"]), {})[r["_field"]] = r["_value"]
     return out
 
@@ -155,12 +156,17 @@ def main():
         if all(set(got.get(k, ())) == set(f) for k, f in want.items()):
             break
         time.sleep(2)
+    with psycopg.connect(PG, row_factory=psycopg.rows.dict_row) as c:    # read after InfluxDB: every point there is
+        all_rows = c.execute(LEDGER.split("JOIN morlet_bridge.deliveries")[0]).fetchall()   # in the ledger by now
+    ledger_keys = {expected(r)[0] for r in all_rows}
+    extra = sum(k not in ledger_keys for k in got)    # a point (or series) no ledger row accounts for
     missing = sum(k not in got for k in want)
     differing = sum(k in got and (set(got[k]) != set(f) or not all(same(got[k][n], v) for n, v in f.items()))
                     for k, f in want.items())
-    s3 = len(handed) >= 20 and not missing and not differing
+    s3 = len(handed) >= 20 and not missing and not differing and not extra
     print(f"3. bridge: {len(handed)} window metrics handed to Telegraf, missing in InfluxDB {missing}, "
-          f"differing (any field, field set or type) {differing}: {'ok' if s3 else 'FAIL'}")
+          f"differing (any field, field set or type) {differing}, not from the ledger {extra}: "
+          f"{'ok' if s3 else 'FAIL'}")
     ok &= s3
 
     # 4. both collectors, one asset and one clock; fresh slow tags, and only windows they already cover
