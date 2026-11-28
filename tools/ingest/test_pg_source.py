@@ -1,7 +1,9 @@
 """pg_source: reading signals from a PostgreSQL table exactly, read-only, in slices. Needs
 MORLET_MCP_TEST_DATABASE_URL (a database where the role may create schemas and roles). When the database has the
 timescaledb extension available, the same tables are made hypertables with small chunks, so the reads also cross
-chunk boundaries; otherwise they are ordinary tables. The trial end to end on such a table is in test_morlet_trial.py.
+chunk boundaries; otherwise they are ordinary tables. Set MORLET_TEST_REQUIRE_TIMESCALEDB=1 to fail instead of
+falling back to ordinary tables (CI has no TimescaleDB, so the hypertable runs are by hand, against
+tools/bridge/timescale's test image). The trial end to end on such a table is in test_morlet_trial.py.
 """
 import os
 from pathlib import Path
@@ -30,11 +32,14 @@ class Source(unittest.TestCase):
         cls.pw = secrets.token_hex(12)
         with psycopg.connect(URL, autocommit=True) as c:
             ts = c.execute("SELECT count(*) FROM pg_available_extensions WHERE name = 'timescaledb'").fetchone()[0]
+            if os.environ.get("MORLET_TEST_REQUIRE_TIMESCALEDB") and not ts:
+                raise AssertionError("MORLET_TEST_REQUIRE_TIMESCALEDB is set, but the server has no timescaledb")
             if ts:
                 c.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
             cls.hyper = bool(ts)
             s = cls.schema
             c.execute(f'CREATE SCHEMA "{s}"')
+            cls.addClassCleanup(cls._drop, f'DROP SCHEMA IF EXISTS "{s}" CASCADE')
             # narrow: timestamptz at 250 us (4 kHz), two sensors, a negative zero, a gap, values on a 1e-5 grid
             c.execute(f'CREATE TABLE "{s}".vib (time timestamptz NOT NULL, sensor_id text NOT NULL, value float8)')
             c.execute(f"""INSERT INTO "{s}".vib SELECT timestamptz '2026-01-01 00:00:00+00' + n * interval '250 microseconds',
@@ -52,17 +57,26 @@ class Source(unittest.TestCase):
             if cls.hyper:
                 c.execute(f"""SELECT create_hypertable('"{s}".vib', by_range('time', interval '500 milliseconds'), migrate_data => true)""")
                 c.execute(f"""SELECT create_hypertable('"{s}".axes', by_range('t', 500000000::bigint), migrate_data => true)""")
+            # timestamp(3): a type modifier must not hide the timestamp type
+            c.execute(f'CREATE TABLE "{s}".prec (time timestamp(3) with time zone NOT NULL, v float8)')
+            c.execute(f"""INSERT INTO "{s}".prec SELECT timestamptz '2026-01-01 00:00:00+00' + n * interval '1 millisecond', n
+                FROM generate_series(0, 999) n""")
+            # a series without a tag value (NULL) that has a NaN: refused whole, earlier rows included
+            c.execute(f'CREATE TABLE "{s}".nulltag (time timestamptz NOT NULL, sensor text, value float8)')
+            c.execute(f"""INSERT INTO "{s}".nulltag SELECT timestamptz '2026-01-01 00:00:00+00' + n * interval '1 millisecond',
+                s, CASE WHEN s IS NULL AND n = 900 THEN 'NaN'::float8 ELSE n END
+                FROM generate_series(0, 999) n, (VALUES (NULL), ('x')) v(s)""")
             c.execute(f'CREATE ROLE "{cls.reader}" LOGIN PASSWORD \'{cls.pw}\'')
+            cls.addClassCleanup(cls._drop, f'DROP ROLE IF EXISTS "{cls.reader}"')
+            cls.addClassCleanup(cls._drop, f'DROP OWNED BY "{cls.reader}"')
             c.execute(f'GRANT USAGE ON SCHEMA "{s}" TO "{cls.reader}"')
             c.execute(f'GRANT SELECT ON ALL TABLES IN SCHEMA "{s}" TO "{cls.reader}"')
         cls.dsn = psycopg.conninfo.make_conninfo(URL, user=cls.reader, password=cls.pw)
 
     @classmethod
-    def tearDownClass(cls):
+    def _drop(cls, statement):
         with cls.psycopg.connect(URL, autocommit=True) as c:
-            c.execute(f'DROP SCHEMA "{cls.schema}" CASCADE')
-            c.execute(f'DROP OWNED BY "{cls.reader}"')
-            c.execute(f'DROP ROLE "{cls.reader}"')
+            c.execute(statement)
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -116,13 +130,19 @@ class Source(unittest.TestCase):
                 self.assertEqual(s.times, [T0 + n * 1_000_000 for n in range(3000)])
                 self.assertEqual(prov["lines"], 3000)
 
-    def test_the_source_is_only_read(self):
-        with self.psycopg.connect(self.dsn, autocommit=True,
-                                  options="-c default_transaction_read_only=on") as c:
-            with self.assertRaises(self.psycopg.errors.ReadOnlySqlTransaction):
-                c.execute(f'CREATE TABLE "{self.schema}".x (a int)')
-        self.fetch("naive", "ts", ["v"], [], T0, T0 + 10 ** 9)
+    def test_the_source_session_is_read_only_even_for_a_role_that_could_write(self):
+        prov = pg_source.fetch(URL, self.out, f"{self.schema}.naive", "ts", ["v"], [], T0, T0 + 10 ** 9, pause_s=0)
+        self.assertEqual(prov["read_only"], "on")                 # the owner's session, made read-only by fetch
         self.assertEqual(self.direct(f'SELECT count(*) FROM "{self.schema}".naive')[0][0], 3000)
+
+    def test_type_modifiers_and_refused_series_without_a_tag_value(self):
+        prov = self.fetch("prec", "time", ["v"], [], T0, T0 + 10 ** 9)
+        self.assertEqual((prov["time_type"], prov["lines"]), ("timestamp with time zone", 1000))
+        prov = self.fetch("nulltag", "time", ["value"], ["sensor"], T0, T0 + 10 ** 9, slice_s=0.1)
+        self.assertEqual(list(prov["refused_series"]), ["value {}"])
+        got = self.series("us")
+        self.assertEqual(list(got), [("nulltag", (("sensor", "x"),), "value")])   # the untagged series is gone whole
+        self.assertEqual((prov["lines"], prov["points"]), (1000, 1000))
 
     def test_refusals_are_clear_and_keep_nothing(self):
         cases = [(("nosuch", "time", ["value"], []), "not found"),

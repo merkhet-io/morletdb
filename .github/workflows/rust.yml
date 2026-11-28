@@ -247,6 +247,7 @@ jobs:
           python -m unittest -v test_bridge 2>&1 | tee unittest.log
           test "${PIPESTATUS[0]}" -eq 0
           if grep -q "skipped" unittest.log; then echo "::error::metric bridge tests were skipped"; exit 1; fi
+      # test_pg_source runs on ordinary tables here; its hypertable runs are by hand against tools/bridge/timescale
       - name: Test chunk shipping, the S3 archive, imported time anchors and the trial against the database
         if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
         env:

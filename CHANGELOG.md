@@ -4,9 +4,11 @@
 
 - **Trial straight from a PostgreSQL table or TimescaleDB hypertable.** `morlet_trial.py --pg-table` reads signals
   read-only and in slices (connection string from `MORLET_SOURCE_DSN`), narrow or wide layouts, `timestamptz` at
-  1 µs or integer time; `double precision`, `real` and integers exactly, other types and series with non-finite
-  values left out and reported. Tested against ordinary tables and against TimescaleDB 2.32.1 hypertables crossing
-  chunk boundaries: the samples in MorletDB equal the source table's values bit for bit, negative zero included.
+  1 µs or integer time; `double precision`, `real` and integers (up to 2^53) exactly. Other types, series with
+  non-finite values and series the importer cannot store exactly (beyond ±1e9, under two points, over about 104
+  days, slower than `--min-rate`) are left out and reported. Tested against ordinary tables in CI and, by hand,
+  against TimescaleDB 2.32.1 hypertables crossing chunk boundaries: the samples in MorletDB equal the source table's
+  values bit for bit, negative zero included.
 
 - **Metric bridge: TimescaleDB hypertable as target, tested (#631, #639).** With TimescaleDB 2.32.1 on PostgreSQL 17:
   both installation orders, conversion with migrated rows, exactly-once delivery across chunks and from concurrent

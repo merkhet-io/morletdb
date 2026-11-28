@@ -168,9 +168,7 @@ def main(argv=None):
             p.error("give files or --pg-table, not both")
         if not (opts.value_columns and opts.start and opts.end):
             p.error("--pg-table needs --value-columns, --start and --end")
-        src_dsn = os.environ.get("MORLET_SOURCE_DSN")
-        if not src_dsn:
-            p.error("set MORLET_SOURCE_DSN to the source database (a role with SELECT on the table is enough)")
+        src_dsn = os.environ.get("MORLET_SOURCE_DSN", "")       # empty: the libpq environment (PGHOST, ...)
         try:
             start_ns, end_ns = mi.iso_ns(opts.start)[0], mi.iso_ns(opts.end)[0]
         except ValueError as exc:
@@ -185,10 +183,16 @@ def main(argv=None):
                                      log=lambda m: print(m, file=sys.stderr))
         except (influx_source.SourceError, ValueError) as exc:
             raise SystemExit(f"reading from PostgreSQL failed: {exc}") from None
+        except Exception as exc:                                     # psycopg.Error: access, connection, timeout
+            if type(exc).__module__.startswith("psycopg"):
+                raise SystemExit(f"reading from PostgreSQL failed: {type(exc).__name__}: {exc}") from None
+            raise
         source["sha256"] = hashlib.sha256(lp_path.read_bytes()).hexdigest()
         (opts.out / "source.json").write_text(json.dumps(source, indent=1))
         if not source["lines"]:
-            raise SystemExit(f"no rows in {opts.pg_table} between {opts.start} and {opts.end}")
+            why = {**source["left_out_columns"], **source["refused_series"]}
+            raise SystemExit(f"nothing to import from {opts.pg_table} between {opts.start} and {opts.end}"
+                             + (": " + "; ".join(f"{k}: {v}" for k, v in why.items()) if why else ": no rows"))
         opts.precision = source["precision"]
         opts.files = [lp_path]
         pre_skipped = [{"series": f"{opts.pg_table}.{c}", "reason": r, "file": "(source)"} for c, r in
