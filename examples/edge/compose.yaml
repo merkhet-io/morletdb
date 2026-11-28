@@ -2,8 +2,9 @@
 # before, and the MorletDB collector reads the kHz waveform from the same OPC UA server into MorletDB. The bridge,
 # as one more Telegraf input, adds a metric per waveform window to InfluxDB, with the same asset tag.
 # The "machine" is a local OPC UA test server with synthetic signals; local demo credentials. See README.md.
+#   cd examples/edge
 #   docker compose up -d --build      # Grafana on http://127.0.0.1:3001 (admin / edge-demo-only)
-#   python examples/edge/check.py     # after a minute or two
+#   python check.py                   # needs psycopg and numpy: pip install "psycopg[binary]==3.2.10" numpy==2.2.6
 #   docker compose down -v            # removes everything
 name: morletdb-edge
 services:
@@ -11,7 +12,7 @@ services:
     build: {context: ../.., dockerfile: examples/edge/Dockerfile}
     command: ["python", "/opt/morlet/opcua/server.py", "--host", "machine", "--port", "4840"]
   morletdb:
-    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.7}
+    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.7}         # CI passes digests
     environment:
       POSTGRES_USER: morlet
       POSTGRES_PASSWORD: edge-demo-only
@@ -25,7 +26,7 @@ services:
       interval: 2s
       retries: 60
   influxdb:
-    image: influxdb:2.7.12
+    image: ${INFLUXDB_IMAGE:-influxdb:2.7.12}
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
       DOCKER_INFLUXDB_INIT_USERNAME: admin
@@ -73,7 +74,7 @@ services:
       follow: {condition: service_started}
       machine: {condition: service_started}
   grafana:
-    image: grafana/grafana-oss:11.2.2
+    image: ${GRAFANA_IMAGE:-grafana/grafana-oss:11.2.2}
     ports:
       - "127.0.0.1:3001:3000"
     environment:

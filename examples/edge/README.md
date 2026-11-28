@@ -22,7 +22,8 @@ blocks of 1,024 samples, and speed, load and state as scalar tags that change ir
 ```sh
 cd examples/edge
 docker compose up -d --build              # Grafana on http://127.0.0.1:3001 (admin / edge-demo-only)
-python check.py                           # after about a minute; needs psycopg and numpy
+pip install "psycopg[binary]==3.2.10" numpy==2.2.6   # for the check, on the host
+python check.py                           # waits for the first minute of data
 docker compose down -v                    # removes everything
 ```
 
@@ -38,8 +39,11 @@ PASS
 
 1. Telegraf reads the slow tags as before, with the source timestamp.
 2. The MorletDB collector stores the waveform. Every sample equals the server's signal, bit for bit.
-3. The bridge publishes one metric per second of waveform (5,120 samples) through Telegraf. Each one arrives in
-   InfluxDB unchanged.
+3. The bridge publishes one metric per second of waveform (5,120 samples) through Telegraf. In this run, every
+   point handed to Telegraf arrived in InfluxDB as the bridge wrote it: the same fields, floats bit for bit. The
+   bridge only knows that Telegraf received a point. If Telegraf restarts or its output fails, points it held can
+   be lost: delivery beyond Telegraf is best effort. The direct InfluxDB sink records a point only after InfluxDB
+   acknowledged it.
 4. Both share `asset=pump-A` and one clock. For the loudest window, InfluxDB has the speed readings of the same
    seconds, and the window names the recording and sample interval of its waveform.
 
@@ -73,8 +77,11 @@ CI runs this example, including the outage (`.github/workflows/influxdb-compat.y
   delivers blocks with a sample counter, as this test server does. The reference collector reads exactly this test
   server's information model. A real device needs an adapted mapping, the MQTT collector (`morlet-mqtt/1`) or the
   SDK. None of these has been tested against a commercial device.
-- **One name per asset.** Use the same asset name in Telegraf's tags (`[inputs.opcua.tags]`) and in MorletDB (here,
-  the recording prefix), so a dashboard can filter both the same way.
+- **One name per asset.** Use the same asset name in Telegraf's tags (`[inputs.opcua.tags]`) and in MorletDB, so a
+  dashboard can filter both the same way. Here the asset is the part of the collector's `--prefix` before the
+  first dot: `pump-A.vibration` gives `pump-A`. `follow.py` derives it that way.
+- **Older recordings.** The bridge places windows by `start_ns` in the recording's metadata, which the OPC UA
+  collector records from this version on. `follow.py` skips, and names, recordings made by an older collector.
 - **One clock.** Run NTP or PTP on the edge PC. Telegraf uses the source timestamps. MorletDB places windows by the
   recording's start time (the source timestamp of its first block) and the sample rate.
 - **Quality.** Telegraf drops readings whose OPC UA status is not Good (its log shows `StatusUncertain`). The MorletDB
