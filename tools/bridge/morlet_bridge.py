@@ -279,6 +279,11 @@ class Bridge:
             self.conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('morlet-bridge-upgrade-657', 0))")
             version = self.one("SELECT schema_version FROM morlet_bridge.config")["schema_version"]
             if version == 1:
+                # every publication reads config in its transaction (_write_context), so this waits for version-1
+                # writers in flight, whose ledger rows the backfill must include, and holds new ones until version 2
+                self.conn.execute("LOCK TABLE morlet_bridge.config IN ACCESS EXCLUSIVE MODE")
+                version = self.one("SELECT schema_version FROM morlet_bridge.config")["schema_version"]
+            if version == 1:
                 clashes = self.all("""SELECT array_agg(l.ledger_id ORDER BY l.ledger_id) AS ledger_ids
                     FROM morlet_bridge.ledger l JOIN morlet_bridge.sources s USING (source_id)
                     GROUP BY s.asset, s.channel, s.calculation, l.time_ns HAVING count(*) > 1 ORDER BY 1 LIMIT 10""")

@@ -35,7 +35,7 @@ import time
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from morlet_bridge import Bridge  # noqa: E402
+from morlet_bridge import SCHEMA_VERSION, Bridge  # noqa: E402
 
 
 def connect(dsn):
@@ -209,7 +209,7 @@ def main(argv=None):
         b = Bridge(conn)
         if args.cmd == "install":
             b.install()
-            out = "installed morlet_bridge schema 1"
+            out = f"installed morlet_bridge schema {SCHEMA_VERSION}"
         elif args.cmd == "register":
             with b.transaction():
                 out = {"source_id": b.register(args.collection, args.recording, args.asset, args.channel,

@@ -406,6 +406,40 @@ class Database(DatabaseBase):
         self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 2)
         self.assertEqual(self.scalar("SELECT schema_version FROM morlet_bridge.config"), 2)
 
+    def test_the_upgrade_waits_for_old_writers_in_flight_and_claims_their_rows(self):
+        twin = self.twin_sources()
+        self.b.drain(self.sid, 1)
+        self.make_version_1()
+        old = self.connect(self.db)                    # a version-1 writer in the middle of a publication:
+        self.addCleanup(old.close)                     # it has checked the version, not yet written its row
+        old.autocommit = False
+        old.execute("SET lock_timeout = '20s'")
+        old.execute("SELECT schema_version FROM morlet_bridge.config")      # as _write_context does
+        new = Bridge(self.connect(self.db))
+        self.addCleanup(new.conn.close)
+        errors = []
+
+        def upgrade():
+            try:
+                with new.transaction():
+                    pass
+            except Exception as exc:                   # noqa: BLE001 - collected for the assertion
+                errors.append(repr(exc))
+        t = threading.Thread(target=upgrade)
+        t.start()
+        t.join(1.5)
+        self.assertTrue(t.is_alive())                  # waits for the old writer
+        old.execute("""INSERT INTO morlet_bridge.ledger (source_id, start_sample, end_sample, time_ns, end_time_ns,
+            sample_count, minimum, maximum, mean, rms, source_sha256, payload_sha256, provenance)
+            SELECT %s, start_sample, end_sample, time_ns + 5, end_time_ns + 5, sample_count, minimum, maximum, mean,
+              rms, source_sha256, payload_sha256, provenance FROM morlet_bridge.ledger WHERE ledger_id = 1""", (twin,))
+        old.commit()                                   # the old writer finishes normally
+        t.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.ledger"), 2)
+        self.assertEqual(self.scalar("SELECT count(*) FROM morlet_bridge.points"), 2)    # its row is claimed too
+        self.assertEqual(self.scalar("SELECT schema_version FROM morlet_bridge.config"), 2)
+
     def test_an_older_writer_refuses_to_publish_on_the_upgraded_schema(self):
         from unittest import mock
         import morlet_bridge
