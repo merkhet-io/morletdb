@@ -1,7 +1,7 @@
 # MorletDB metric bridge (experimental)
 
-Publishes metrics computed from exact waveform intervals, with provenance, to a PostgreSQL table or as InfluxDB
-line protocol (for Telegraf). Design and guarantees: [docs/metric-bridge.md](../../docs/metric-bridge.md), #639.
+Publishes metrics computed from exact waveform intervals, with provenance, to a PostgreSQL table (or TimescaleDB
+hypertable), directly to InfluxDB 1.x, 2.x or 3 over HTTP, or as line protocol for Telegraf. Design and guarantees: [docs/metric-bridge.md](../../docs/metric-bridge.md), #639.
 
 Requires pg_morlet SQL 0.3.18 or later (0.4.0-beta.7) for interpretation revisions, Python 3.10+ and `psycopg` 3.2
 (`pip install -r requirements.txt`). The database comes from the libpq environment (`PGHOST`, `PGDATABASE`, …)
@@ -46,6 +46,49 @@ docker run -d --name morlet-bridge-ts -e POSTGRES_PASSWORD=... -p 127.0.0.1:2893
 export PGPASSWORD=...                   # the POSTGRES_PASSWORD given to the container
 MORLET_BRIDGE_TIMESCALE_DSN='host=127.0.0.1 port=28933 user=postgres dbname=postgres' \
   MORLET_PG_BIN=/usr/lib/postgresql/17/bin python -m unittest tools/bridge/test_bridge_timescale.py
+```
+
+## InfluxDB directly (1.x, 2.x, 3)
+
+No Telegraf needed. The bridge asks `/ping` for the version and writes to that version's endpoint (`/write`,
+`/api/v2/write` or `/api/v3/write_lp`, nanosecond precision). A batch counts as delivered only after InfluxDB
+acknowledged it. Credentials come from the environment, never from the sinks table or the command line:
+`INFLUX_TOKEN` (sent as `Bearer` to 3 and as `Token` to 2.x and 1.x), or `INFLUX_USERNAME` and `INFLUX_PASSWORD`
+(1.x only). Plain `http://` sends them and the metrics unencrypted: use it only on a trusted local network, and
+`https://` otherwise. Several MorletDB databases writing to one measurement must be told apart with a fixed tag
+(`--tag site=plant-a`), as for line sinks.
+
+```sh
+python tools/bridge/cli.py add-sink trends influx --url http://influxdb:8086 --db plant --measurement vibration # 1.x
+python tools/bridge/cli.py add-sink trends influx --url http://influxdb:8086 --org plant --bucket machines \
+  --measurement vibration                                                                                   # 2.x
+python tools/bridge/cli.py add-sink trends influx --url http://influxdb:8181 --db plant --measurement vibration # 3
+python tools/bridge/cli.py deliver trends
+python tools/bridge/cli.py verify trends --limit 1000   # read back the newest 1000 points, compare with the ledger
+```
+
+`verify` reads the points back with the trial's exact readers (InfluxQL for 1.x, Flux for 2.x, SQL for 3) and
+compares each with the point the bridge writes for its ledger row: the same set of fields (an extra or missing field
+counts as a difference), floats bit for bit. It exits 1 if a point is missing or differs. It needs read access to
+the measurement; other series in the same time range are read too, up to 10 million values.
+
+To run the bridge as a service next to InfluxDB or TimescaleDB, `run` publishes new windows of every source and
+delivers to every PostgreSQL and InfluxDB sink, every 10 seconds by default; a failing sink is logged and retried
+on the next round. The image needs only the bridge and its exact readers:
+
+```sh
+docker build -f tools/bridge/Dockerfile -t morlet-bridge .          # from the repository root
+docker run -d --name morlet-bridge -e PGHOST=... -e PGUSER=... -e PGPASSWORD=... -e PGDATABASE=... \
+  -e INFLUX_TOKEN=... morlet-bridge run --interval 10
+```
+
+Tested against InfluxDB 1.8.10, 2.7.12 and 3 Core 3.12.3 (`test_bridge_influx_live.py`, which writes to the servers
+given; use disposable local containers). Put the server URLs, with their test credentials, in a protected file
+rather than on the command line; the URL forms are in the test's docstring:
+
+```sh
+set -a; . ./influx-test.env; set +a   # MORLET_BRIDGE_TEST_DSN and MORLET_TEST_INFLUX1/2/3, chmod 600
+python -m unittest tools/bridge/test_bridge_influx_live.py
 ```
 
 ## Telegraf

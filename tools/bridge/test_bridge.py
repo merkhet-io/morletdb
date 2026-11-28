@@ -4,6 +4,7 @@ gets its own database.
 
   MORLET_BRIDGE_TEST_DSN='host=localhost port=28817 dbname=postgres' python -m unittest discover -s tools/bridge
 """
+import base64
 import hashlib
 import json
 import math
@@ -59,8 +60,8 @@ class LineProtocol(unittest.TestCase):
             "m,asset=pump\\ A,calculation=interval-stats-v1,channel=vib\\,x,site=plant\\ a,zone=3 "))
 
 
-@unittest.skipUnless(DSN, "needs MORLET_BRIDGE_TEST_DSN")
-class Database(unittest.TestCase):
+class DatabaseBase(unittest.TestCase):
+    """Helpers: a fresh database per test with pg_morlet, the bridge and recording "a"."""
     @classmethod
     def setUpClass(cls):
         import psycopg
@@ -106,6 +107,10 @@ class Database(unittest.TestCase):
     def scalar(self, q, args=()):
         return self.c.execute(q, args).fetchone()[0]
 
+
+
+@unittest.skipUnless(DSN, "needs MORLET_BRIDGE_TEST_DSN")
+class Database(DatabaseBase):
     # ---- publication
     def test_publication_is_exact_atomic_and_retry_safe(self):
         with self.b.transaction():
@@ -367,6 +372,122 @@ class Database(unittest.TestCase):
         with self.connect(self.db, user=other, password=pw) as c:
             with self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
                 c.execute("SELECT count(*) FROM morlet_bridge.metrics")
+
+
+class FakeInflux:
+    """A local HTTP server answering like InfluxDB 1.8, 2.7 or 3 for writes: /ping with its version, then records
+    each write's path, query, auth header and body; `fail` makes the next writes answer 500."""
+    def __init__(self, version):
+        import http.server
+        import threading
+        fake = self
+        self.version, self.writes, self.fail = version, [], 0
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _reply(self, code, body=b""):
+                self.send_response(code)
+                self.send_header("X-Influxdb-Version", fake.version)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if not self.path.startswith("/ping"):
+                    return self._reply(404)
+                if fake.version.startswith("3") and self.headers.get("Authorization") != "Bearer secret-token":
+                    return self._reply(401, b'{"error":"unauthorized"}')   # like InfluxDB 3
+                self._reply(204)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                if fake.fail:
+                    fake.fail -= 1
+                    return self._reply(500, b'{"error":"busy"}')
+                fake.writes.append((self.path, self.headers.get("Authorization"), body))
+                self._reply(204)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def close(self):
+        self.server.shutdown()
+
+
+@unittest.skipUnless(DSN, "needs MORLET_BRIDGE_TEST_DSN")
+class InfluxSink(DatabaseBase):
+    def setUp(self):
+        super().setUp()
+        self.append("a", 1024)
+        self.b.drain(self.sid, 10)
+
+    def fake(self, version):
+        f = FakeInflux(version)
+        self.addCleanup(f.close)
+        return f
+
+    def test_each_version_gets_its_endpoint_and_credentials_only_in_the_header(self):
+        from unittest import mock
+        for version, opts, path, scheme in (
+                ("1.8.10", {"db": "plant"}, "/write?db=plant&precision=n", "Token"),
+                ("v2.7.12", {"org": "o", "bucket": "b"}, "/api/v2/write?org=o&bucket=b&precision=ns", "Token"),
+                ("3.12.3", {"db": "plant"}, "/api/v3/write_lp?db=plant&precision=nanosecond", "Bearer")):
+            with self.subTest(version=version):
+                f = self.fake(version)
+                name = "i" + version.replace(".", "").replace("v", "")
+                self.b.add_sink(name, "influx", options={"url": f.url, "measurement": "vibration", **opts})
+                with mock.patch.dict(os.environ, {"INFLUX_TOKEN": "secret-token"}, clear=False):
+                    self.assertEqual(self.b.deliver(name), 2)
+                    self.assertEqual(self.b.deliver(name), 0)
+                (wpath, auth, body), = f.writes
+                self.assertEqual((wpath, auth), (path, f"{scheme} secret-token"))
+                self.assertEqual(len(body.splitlines()), 2)
+                self.assertTrue(body.startswith("vibration,asset=pump-A,calculation=interval-stats-v1,channel=vib-x "))
+                self.assertNotIn("secret-token", json.dumps(self.b.one("SELECT options FROM morlet_bridge.sinks "
+                                                                       "WHERE name = %s", (name,))["options"]))
+
+    def test_nothing_is_recorded_until_influxdb_acknowledges(self):
+        f = self.fake("v2.7.12")
+        self.b.add_sink("i", "influx", options={"url": f.url, "org": "o", "bucket": "b"})
+        f.fail = 1
+        from morlet_bridge import InfluxError
+        with self.assertRaisesRegex(InfluxError, "500"):
+            self.b.deliver("i")
+        st = self.b.sink_status("i")
+        self.assertEqual((st["pending"], "500" in st["last_error"]), (2, True))
+        self.assertEqual(self.b.deliver("i"), 2)                   # the next attempt delivers both
+        self.assertEqual((self.b.sink_status("i")["pending"], self.b.sink_status("i")["last_error"]), (0, None))
+
+    def test_user_and_password_go_as_basic_to_1x_only(self):
+        from unittest import mock
+        from morlet_bridge import InfluxError
+        env = {"INFLUX_USERNAME": "writer", "INFLUX_PASSWORD": "pw"}
+        f1, f2 = self.fake("1.8.10"), self.fake("v2.7.12")
+        self.b.add_sink("one", "influx", options={"url": f1.url, "db": "plant"})
+        self.b.add_sink("two", "influx", options={"url": f2.url, "org": "o", "bucket": "b"})
+        with mock.patch.dict(os.environ, env):                  # restores the whole environment afterwards
+            os.environ.pop("INFLUX_TOKEN", None)
+            self.assertEqual(self.b.deliver("one"), 2)
+            with self.assertRaisesRegex(InfluxError, "needs a token"):
+                self.b.deliver("two")
+        self.assertEqual(f1.writes[0][1], "Basic " + base64.b64encode(b"writer:pw").decode())
+        self.assertEqual(f2.writes, [])
+
+    def test_options_for_another_version_are_a_sink_error_not_a_crash(self):
+        from morlet_bridge import InfluxError
+        f = self.fake("v2.7.12")
+        self.b.add_sink("i", "influx", options={"url": f.url, "db": "plant"})      # 1.x/3 options, a 2.x server
+        with self.assertRaisesRegex(InfluxError, "needs org and bucket"):
+            self.b.deliver("i")
+        self.assertIn("needs org and bucket", self.b.sink_status("i")["last_error"])
+
+    def test_bad_influx_sink_definitions_are_refused(self):
+        for opts in ({"url": "http://u:p@host:8086", "db": "x"}, {"url": "ftp://host", "db": "x"},
+                     {"url": "http://host:8086"}, {"url": "http://host:8086", "org": "o"},
+                     {"url": "http://host:8086/?token=x", "db": "x"}):
+            with self.subTest(opts=opts), self.assertRaises(ValueError):
+                self.b.add_sink("bad", "influx", options=opts)
 
 
 if __name__ == "__main__":
