@@ -374,6 +374,148 @@ class Database(DatabaseBase):
                 c.execute("SELECT count(*) FROM morlet_bridge.metrics")
 
 
+@unittest.skipUnless(DSN, "needs MORLET_BRIDGE_TEST_DSN")
+class RemotePostgresSink(DatabaseBase):
+    """A PostgreSQL sink on another server (#654). The "remote" is a second database on the test cluster, reached
+    through its own connection string, as a separate server would be."""
+    def setUp(self):
+        super().setUp()
+        self.rdb = "remote_" + secrets.token_hex(5)
+        with self.connect() as c:
+            c.execute(self.sql.SQL("CREATE DATABASE {}").format(self.sql.Identifier(self.rdb)))
+        self.addCleanup(self.drop_remote)
+        self.rdsn = self.psycopg.conninfo.make_conninfo(DSN, dbname=self.rdb)
+        from unittest import mock
+        env = mock.patch.dict(os.environ, {"MORLET_SINK_TRENDS_DSN": self.rdsn})
+        env.start()
+        self.addCleanup(env.stop)
+        self.append("a", 1024)
+        self.append("a", 2048, [-0.0] * 1024)            # a window whose minimum, maximum and mean are -0.0
+        self.b.drain(self.sid, 10)
+        self.b.add_sink("trends", "postgres", "trends.metrics", {"remote_dsn_env": "MORLET_SINK_TRENDS_DSN"})
+        self.b.install_target("trends")
+        self.r = self.connect(self.rdb)
+        self.addCleanup(self.r.close)
+
+    def drop_remote(self):
+        with self.connect() as c:
+            c.execute(self.sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(self.sql.Identifier(self.rdb)))
+
+    def remote_rows(self):
+        return self.r.execute("SELECT ledger_id, minimum, maximum, mean, rms FROM trends.metrics ORDER BY ledger_id"
+                              ).fetchall()
+
+    def test_delivers_bit_exactly_once_and_retries_are_no_ops(self):
+        self.assertEqual(self.b.deliver("trends"), 3)
+        self.assertEqual(self.b.deliver("trends"), 0)
+        got = self.remote_rows()
+        ledger = self.b.all("SELECT ledger_id, minimum, maximum, mean, rms FROM morlet_bridge.ledger ORDER BY ledger_id")
+        self.assertEqual([tuple(struct.pack("<d", x) for x in g[1:]) for g in got],
+                         [tuple(struct.pack("<d", r[k]) for k in ("minimum", "maximum", "mean", "rms")) for r in ledger])
+        self.assertEqual(math.copysign(1, got[2][1]), -1.0)            # negative zero arrived as negative zero
+        self.assertEqual(cli_verify(self.b, "trends")["ok"], True)
+        self.assertNotIn(self.rdsn, json.dumps(self.b.one("SELECT options FROM morlet_bridge.sinks "
+                                                          "WHERE name = 'trends'")["options"]))
+
+    def test_crash_after_the_remote_commit_is_recorded_on_the_next_round(self):
+        self.assertEqual(self.b.deliver("trends"), 3)
+        # the state after a crash between the remote commit and the local one: remote rows, no local record
+        self.c.execute("DELETE FROM morlet_bridge.deliveries")
+        self.assertEqual(self.b.deliver("trends"), 3)
+        self.assertEqual(len(self.remote_rows()), 3)
+        self.assertEqual(self.b.sink_status("trends")["pending"], 0)
+
+    def test_a_differing_remote_row_is_reported_and_nothing_is_recorded(self):
+        self.assertEqual(self.b.deliver("trends"), 3)
+        self.r.execute("UPDATE trends.metrics SET minimum = 0.0 WHERE minimum = 0")   # -0.0 -> +0.0, equal by value
+        report = cli_verify(self.b, "trends")
+        self.assertEqual((report["ok"], report["differing"], report["examples"][0]["fields"]), (False, 1, ["minimum"]))
+        self.c.execute("DELETE FROM morlet_bridge.deliveries")
+        with self.assertRaisesRegex(ValueError, "remote rows differ"):
+            self.b.deliver("trends")
+        self.assertEqual(self.b.sink_status("trends")["pending"], 3)
+        self.assertIn("remote rows differ", self.b.sink_status("trends")["last_error"])
+        self.assertEqual(math.copysign(1, self.remote_rows()[2][1]), 1.0)  # the remote row was not overwritten
+
+    def test_a_failed_batch_leaves_no_rows_on_the_remote(self):
+        ledger2 = self.b.one("SELECT * FROM morlet_bridge.ledger WHERE ledger_id = 2")
+        self.r.execute("INSERT INTO trends.metrics (ledger_id, time_ns, end_time_ns, asset, channel, calculation, "
+                       "collection, recording_id, start_sample, end_sample, sample_count, minimum, maximum, mean, rms) "
+                       "VALUES (2, %s, 0, 'x', 'x', 'x', 'x', 'x', 0, 0, 0, 9, 9, 9, 9)", (ledger2["time_ns"],))
+        with self.assertRaisesRegex(ValueError, "ledger_id 2"):
+            self.b.deliver("trends")
+        self.assertEqual([g[0] for g in self.remote_rows()], [2])           # rows 1 and 3 were rolled back too
+
+    def test_missing_variable_missing_key_and_bad_definitions(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MORLET_SINK_TRENDS_DSN")
+            with self.assertRaisesRegex(ValueError, "set MORLET_SINK_TRENDS_DSN"):
+                self.b.deliver("trends")
+        self.r.execute("CREATE TABLE trends.nokey (LIKE trends.metrics)")
+        self.b.add_sink("nokey", "postgres", "trends.nokey", {"remote_dsn_env": "MORLET_SINK_TRENDS_DSN"})
+        with self.assertRaises(self.psycopg.Error):
+            self.b.deliver("nokey")
+        self.assertIn("ON CONFLICT", self.b.sink_status("nokey")["last_error"])
+        self.assertEqual(self.r.execute("SELECT count(*) FROM trends.nokey").fetchone()[0], 0)
+        for target, opts in (("trends.metrics", {"remote_dsn_env": "lower"}),
+                             ("trends.metrics", {"remote_dsn_env": "X", "dsn": "host=h"}),
+                             ("Trends.Metrics", {"remote_dsn_env": "X"}), ("metrics", {"remote_dsn_env": "X"}),
+                             ('trends."m;x"', {"remote_dsn_env": "X"})):
+            with self.subTest(target=target, opts=opts), self.assertRaises(ValueError):
+                self.b.add_sink("bad", "postgres", target, opts)
+
+    def test_a_role_with_only_insert_select_and_temp_on_the_remote_is_enough(self):
+        role = "bridge_writer_" + secrets.token_hex(4)
+        with self.connect() as c:
+            c.execute(self.sql.SQL("CREATE ROLE {} LOGIN").format(self.sql.Identifier(role)))
+        q = self.sql.Identifier
+
+        def drop_role():                               # its grants live in the remote database: remove them first
+            self.r.execute(self.sql.SQL("DROP OWNED BY {}").format(q(role)))
+            self.r.execute(self.sql.SQL("REVOKE ALL ON DATABASE {} FROM {}").format(q(self.rdb), q(role)))
+            with self.connect() as c:
+                c.execute(self.sql.SQL("DROP ROLE {}").format(q(role)))
+        self.addCleanup(drop_role)
+        self.r.execute(self.sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(q(self.rdb)))
+        self.r.execute(self.sql.SQL("GRANT CONNECT, TEMPORARY ON DATABASE {} TO {}").format(q(self.rdb), q(role)))
+        self.r.execute(self.sql.SQL("GRANT USAGE ON SCHEMA trends TO {}").format(q(role)))
+        self.r.execute(self.sql.SQL("GRANT INSERT, SELECT ON trends.metrics TO {}").format(q(role)))
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"MORLET_SINK_TRENDS_DSN": self.psycopg.conninfo.make_conninfo(
+                self.rdsn, user=role)}):
+            self.assertEqual(self.b.deliver("trends"), 3)
+            self.assertTrue(cli_verify(self.b, "trends")["ok"])
+        self.assertEqual(len(self.remote_rows()), 3)
+        self.r.execute(self.sql.SQL("REVOKE TEMPORARY ON DATABASE {} FROM {}").format(q(self.rdb), q(role)))
+        self.c.execute("DELETE FROM morlet_bridge.deliveries")
+        with mock.patch.dict(os.environ, {"MORLET_SINK_TRENDS_DSN": self.psycopg.conninfo.make_conninfo(
+                self.rdsn, user=role)}), self.assertRaises(self.psycopg.Error):
+            self.b.deliver("trends")                   # without TEMPORARY the batch cannot be staged
+
+    def test_verify_reads_a_local_postgres_sink_back_too(self):
+        self.b.add_sink("local", "postgres")
+        self.assertEqual(self.b.deliver("local"), 3)
+        self.assertTrue(cli_verify(self.b, "local")["ok"])
+        self.c.execute("UPDATE morlet_bridge.metrics SET minimum = 0.0 WHERE minimum = 0")    # -0.0 -> +0.0
+        self.c.execute("DELETE FROM morlet_bridge.metrics WHERE ledger_id = 1")
+        report = cli_verify(self.b, "local")
+        self.assertEqual((report["missing"], report["differing"]), (1, 1))
+        self.assertIn({"ledger_id": 3, "problem": "differs", "fields": ["minimum"]}, report["examples"])
+
+    def test_remote_target_has_the_columns_of_the_local_metrics_table(self):
+        q = ("SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+             "WHERE table_schema = %s AND table_name = 'metrics' ORDER BY ordinal_position")
+        self.assertEqual(self.r.execute(q, ("trends",)).fetchall(),
+                         [tuple(r.values()) for r in self.b.all(q, ("morlet_bridge",))])
+
+
+def cli_verify(b, name):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import cli
+    return cli.verify(b, name, 100)
+
+
 class FakeInflux:
     """A local HTTP server answering like InfluxDB 1.8, 2.7 or 3 for writes: /ping with its version, then records
     each write's path, query, auth header and body; `fail` makes the next writes answer 500."""

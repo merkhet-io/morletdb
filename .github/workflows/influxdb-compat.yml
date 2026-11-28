@@ -1,4 +1,4 @@
-name: InfluxDB compatibility
+name: InfluxDB and TimescaleDB compatibility
 # The metric bridge's direct InfluxDB sink and `verify`, and the live trial reader, against real InfluxDB 1.8, 2.7 and
 # 3 Core, with the pinned MorletDB release image as the database. Every server is a disposable container on the
 # runner; the credentials below exist only there.
@@ -78,3 +78,42 @@ jobs:
       - name: Server logs on failure
         if: failure()
         run: for c in morlet ifx1 ifx2 ifx3; do echo "== $c"; docker logs --tail 50 "$c" 2>&1; done
+
+  # The PostgreSQL sink on a separate TimescaleDB server (#654): MorletDB in the release image, metrics delivered into
+  # a hypertable in Timescale's HA image, which has no MorletDB. The TimescaleDB image is only used for this test.
+  timescaledb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.7@sha256:f15e2b86166062b6949eecb80802c4d960649f7bfd5d27b503118de689a08a04
+      TIMESCALE_IMAGE: timescale/timescaledb-ha:pg17@sha256:3143e29f69e0e68c25071dca76307fa66b5a98c0cc5f33d1f5c1f9b0b4e085d4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the bridge's dependencies
+        run: pip install -r tools/bridge/requirements.txt
+      - name: Start MorletDB and a separate TimescaleDB
+        run: |
+          docker run -d --name morlet -e POSTGRES_PASSWORD=ci-only -p 127.0.0.1:5432:5432 "$MORLET_IMAGE"
+          docker run -d --name timescale -e POSTGRES_PASSWORD=ci-only-ts -p 127.0.0.1:5433:5432 "$TIMESCALE_IMAGE"
+          for _ in $(seq 60); do
+            docker exec morlet pg_isready -U postgres -q && docker exec timescale psql -U postgres -Atqc 'SELECT 1' \
+              >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs timescale; exit 1
+      - name: Remote PostgreSQL sink into a TimescaleDB hypertable
+        working-directory: tools/bridge
+        env:
+          PGPASSWORD: ci-only
+          MORLET_BRIDGE_TEST_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
+          MORLET_BRIDGE_REMOTE_TIMESCALE_DSN: host=127.0.0.1 port=5433 user=postgres dbname=postgres password=ci-only-ts
+        run: |
+          python -m unittest -v test_bridge.RemotePostgresSink test_bridge_timescale_remote 2>&1 | tee unittest.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -q "skipped" unittest.log; then echo "::error::TimescaleDB bridge tests were skipped"; exit 1; fi
+      - name: Server logs on failure
+        if: failure()
+        run: for c in morlet timescale; do echo "== $c"; docker logs --tail 50 "$c" 2>&1; done

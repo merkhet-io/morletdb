@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import urllib.error
 import urllib.parse
@@ -32,6 +33,16 @@ from psycopg.types.json import Jsonb
 SCHEMA_VERSION = 1
 CALCULATION = "interval-stats-v1"
 STATS = ("minimum", "maximum", "mean", "rms")
+# The columns a PostgreSQL sink target holds, with their types (as morlet_bridge.metrics in schema.sql)
+METRIC_COLUMNS = (("ledger_id", "bigint NOT NULL"), ("time_ns", "bigint NOT NULL"), ("end_time_ns", "bigint NOT NULL"),
+                  ("asset", "text NOT NULL"), ("channel", "text NOT NULL"), ("calculation", "text NOT NULL"),
+                  ("collection", "text NOT NULL"), ("recording_id", "text NOT NULL"),
+                  ("start_sample", "bigint NOT NULL"), ("end_sample", "bigint NOT NULL"),
+                  ("sample_count", "bigint NOT NULL"), *((k, "float8 NOT NULL") for k in STATS),
+                  ("interpretation_revision", "integer"))
+COLS = tuple(c for c, _ in METRIC_COLUMNS)
+REMOTE_TARGET = re.compile(r"^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$")
+ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 MAX_WINDOW = 1048576
 # A sink's fixed tags may not reuse the series tags, the fields line() writes, or InfluxDB's reserved `time`.
 POINT_FIELDS = (*STATS, "sample_count", "start_sample", "end_sample", "ledger_id", "end_time_ns", "recording_id",
@@ -264,7 +275,17 @@ class Bridge:
 
     # ---- sinks
     def add_sink(self, name, kind, target=None, options=None):
-        if kind == "postgres":
+        remote = kind == "postgres" and "remote_dsn_env" in (options or {})
+        if remote:
+            # a table on another PostgreSQL server; its connection string is read from this environment variable
+            # at delivery time and never stored here
+            target = target or "morlet_bridge.metrics"
+            if set(options) != {"remote_dsn_env"} or not ENV_NAME.match(str(options["remote_dsn_env"])):
+                raise ValueError("a remote postgres sink takes only remote_dsn_env, an environment variable name "
+                                 "such as MORLET_SINK_TRENDS_DSN")
+            if not REMOTE_TARGET.match(target):
+                raise ValueError("a remote target must be schema.table in lower case (unquoted identifiers)")
+        elif kind == "postgres":
             target = target or "morlet_bridge.metrics"
             rel = self.one("SELECT format('%%I.%%I', n.nspname, c.relname) AS q FROM pg_class c "
                            "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass(%s)", (target,))
@@ -325,6 +346,8 @@ class Bridge:
             return self._deliver_influx(sink, limit)
         if sink["kind"] != "postgres":
             raise ValueError("deliver is for postgres and influx sinks; use lines() for a line sink")
+        if "remote_dsn_env" in sink["options"]:
+            return self._deliver_remote(sink, limit)
         resolved = self.one("SELECT format('%%I.%%I', n.nspname, c.relname) AS q FROM pg_class c JOIN pg_namespace n "
                             "ON n.oid = c.relnamespace WHERE c.oid = to_regclass(%s)", (sink["target"],))
         if not resolved or resolved["q"] != sink["target"]:
@@ -355,6 +378,116 @@ class Bridge:
             self._error(sink["sink_id"], exc)
             raise
         return len(rows)
+
+    # ---- PostgreSQL sink on another server (#654)
+    def remote(self, sink):
+        """A connection to a remote sink's server, from the environment variable the sink names."""
+        var = sink["options"]["remote_dsn_env"]
+        dsn = os.environ.get(var)
+        if not dsn:
+            raise ValueError(f"sink {sink['name']}: set {var} to the target server's connection string")
+        return psycopg.connect(dsn, autocommit=True, connect_timeout=10, application_name="morlet-bridge",
+                               options="-c statement_timeout=60000 -c lock_timeout=10000", row_factory=dict_row)
+
+    @staticmethod
+    def _target_sql(target):
+        schema, table = target.split(".")
+        return sql.Identifier(schema, table)
+
+    def install_target(self, name):
+        """Create the remote sink's target table (and its schema) if missing, with the columns and key of
+        morlet_bridge.metrics. An existing table is left as it is."""
+        sink = self._sink(name)
+        if sink["kind"] != "postgres" or "remote_dsn_env" not in sink["options"]:
+            raise ValueError("install-target is for remote postgres sinks")
+        schema = sink["target"].split(".")[0]
+        t = self._target_sql(sink["target"])
+        cols = sql.SQL(", ").join(sql.SQL("{} {}").format(sql.Identifier(c), sql.SQL(ty)) for c, ty in METRIC_COLUMNS)
+        with self.remote(sink) as rc, rc.transaction():
+            rc.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema)))
+            rc.execute(sql.SQL("CREATE TABLE IF NOT EXISTS {} ({}, PRIMARY KEY (time_ns, ledger_id))").format(t, cols))
+            rc.execute(sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} (ledger_id)").format(
+                sql.Identifier(sink["target"].split(".")[1] + "_ledger_id_idx"), t))
+            rc.execute(sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} (asset, channel, time_ns)").format(
+                sql.Identifier(sink["target"].split(".")[1] + "_asset_channel_time_ns_idx"), t))
+        return {"sink": name, "target": sink["target"]}
+
+    def _deliver_remote(self, sink, limit):
+        """Effectively once: the pending rows are copied into the remote table in one remote transaction (existing
+        identical rows kept), every row is compared with the ledger, floats by their bits, and only after the remote
+        commit is the delivery recorded here. After a crash in between, the next round finds identical rows and just
+        records them; a differing row fails the whole batch and is reported, never overwritten."""
+        t = self._target_sql(sink["target"])
+        names = sql.SQL(", ").join(map(sql.Identifier, COLS))
+        differs = sql.SQL(" OR ").join(
+            sql.SQL("float8send(t.{c}) IS DISTINCT FROM float8send(i.{c})" if c in STATS
+                    else "t.{c} IS DISTINCT FROM i.{c}").format(c=sql.Identifier(c)) for c in COLS)
+        try:
+            with self.conn.transaction():
+                self.conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                  (f"morlet-bridge-sink-{sink['sink_id']}",))
+                rows = self.all(self.PENDING, (sink["sink_id"], limit))
+                if not rows:
+                    return 0
+                with self.remote(sink) as rc:
+                    with rc.transaction():
+                        rc.execute(sql.SQL("CREATE TEMP TABLE morlet_bridge_incoming ({}) ON COMMIT DROP").format(
+                            sql.SQL(", ").join(sql.SQL("{} {}").format(sql.Identifier(c), sql.SQL(ty))
+                                               for c, ty in METRIC_COLUMNS)))
+                        with rc.cursor().copy(sql.SQL("COPY morlet_bridge_incoming ({}) FROM STDIN").format(names)) as cp:
+                            for r in rows:
+                                cp.write_row([r[c] for c in COLS])
+                        rc.execute(sql.SQL("INSERT INTO {} ({}) SELECT {} FROM morlet_bridge_incoming "
+                                           "ON CONFLICT (time_ns, ledger_id) DO NOTHING").format(t, names, names))
+                        bad = rc.execute(sql.SQL(
+                            "SELECT i.ledger_id, t.ledger_id IS NULL AS missing FROM morlet_bridge_incoming i "
+                            "LEFT JOIN {} t ON t.time_ns = i.time_ns AND t.ledger_id = i.ledger_id "
+                            "WHERE t.ledger_id IS NULL OR {} ORDER BY i.ledger_id LIMIT 10").format(t, differs)).fetchall()
+                        if bad:
+                            raise ValueError(f"sink {sink['name']}: remote rows differ from the ledger (ledger_id "
+                                             f"{', '.join(str(b['ledger_id']) for b in bad)}); nothing was delivered")
+                for r in rows:                                   # the remote transaction has committed
+                    self.conn.execute("""INSERT INTO morlet_bridge.deliveries (sink_id, ledger_id) VALUES (%s, %s)
+                        ON CONFLICT DO NOTHING""", (sink["sink_id"], r["ledger_id"]))
+                self.conn.execute("UPDATE morlet_bridge.sinks SET last_delivery_at = clock_timestamp(), "
+                                  "last_error = NULL WHERE sink_id = %s", (sink["sink_id"],))
+        except (ValueError, psycopg.Error) as exc:
+            self._error(sink["sink_id"], exc)
+            raise
+        return len(rows)
+
+    def verify_postgres(self, name, limit=1000):
+        """Read the newest `limit` delivered rows of a postgres sink (local or remote) back from its target table and
+        compare every column with the ledger, floats by their bits."""
+        sink, rows = self.delivered_rows(name, limit)
+        if sink["kind"] != "postgres":
+            raise ValueError("verify_postgres is for postgres sinks")
+        out = {"sink": name, "checked": len(rows), "missing": 0, "differing": 0, "examples": []}
+        if rows:
+            remote = "remote_dsn_env" in sink["options"]
+            t = self._target_sql(sink["target"]) if remote else sql.SQL(sink["target"])   # local: quoted at add_sink
+            q = sql.SQL("SELECT {} FROM {} WHERE ledger_id = ANY(%s)").format(
+                sql.SQL(", ").join(map(sql.Identifier, COLS)), t)
+            ids = [r["ledger_id"] for r in rows]
+            if remote:
+                with self.remote(sink) as rc:
+                    got = rc.execute(q, (ids,)).fetchall()
+            else:
+                got = self.all(q, (ids,))
+            have = {(g["time_ns"], g["ledger_id"]): g for g in got}
+            for r in rows:
+                g = have.get((r["time_ns"], r["ledger_id"]))
+                if g is None:
+                    out["missing"] += 1
+                    out["examples"].append({"ledger_id": r["ledger_id"], "problem": "missing"})
+                    continue
+                bad = [c for c in COLS if repr(g[c]) != repr(r[c])]
+                if bad:
+                    out["differing"] += 1
+                    out["examples"].append({"ledger_id": r["ledger_id"], "problem": "differs", "fields": bad})
+        out["examples"] = out["examples"][:10]
+        out["ok"] = not out["missing"] and not out["differing"]
+        return out
 
     def _error(self, sink_id, exc):
         if self.conn.info.transaction_status == TransactionStatus.IDLE:
