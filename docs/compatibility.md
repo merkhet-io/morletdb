@@ -126,7 +126,11 @@ The scripts in `extensions/pg_morlet/tests` find `pg_config` through `PG_CONFIG`
 - Release images (`deploy/Dockerfile`, `postgres:17.12-bookworm` from 0.4.0-beta.2; 0.4.0-beta.1 was built on 17.6) target PostgreSQL 17 on Linux, for amd64
   and, from 0.3.3-alpha.1, arm64. From 0.3.5-alpha.1, Debian packages (`deploy/Dockerfile.deb`) are built for
   PostgreSQL 17 and 18 on amd64 and arm64, against the PostgreSQL project's packages on Debian bookworm, and
-  trialed only there; for PostgreSQL 19 from 0.4.0-beta.2.
+  trialed there; for PostgreSQL 19 from 0.4.0-beta.2. Up to 0.4.0-beta.7 the packages required glibc 2.36
+  (Debian 12 or later, Ubuntu 23.04 or later). From the next release the requirement is the newest glibc symbol
+  version the library uses (2.35 at the time of writing), so they also install on Ubuntu 22.04, and the release
+  workflow trials the PostgreSQL 17 and 18 packages next to TimescaleDB in Timescale's HA image
+  ([TimescaleDB](timescaledb.md)).
 - Some evaluation scripts (`evaluation/pilot/*.py`, `evaluation/compression/extension/read_bench.py`)
   default to `~/.pgrx/17.11` paths; they belong to frozen protocols and are not part of this matrix.
 - PostgreSQL 16 or older would need a Cargo feature and matrix entries; it is not offered without a

@@ -73,7 +73,7 @@ morlet_metric,asset=pump-A,calculation=interval-stats-v1,channel=vib-x minimum=-
 ## Relation to TimescaleDB
 
 The PostgreSQL sink works with an ordinary table or a TimescaleDB hypertable on `time_ns`; the bridge never requires
-TimescaleDB. Tested on 2026-11-28 with TimescaleDB 2.32.1 on PostgreSQL 17.12 and pg_morlet SQL 0.3.18
+TimescaleDB. How to install MorletDB next to an existing TimescaleDB: [MorletDB next to TimescaleDB](timescaledb.md). Tested on 2026-11-28 with TimescaleDB 2.32.1 on PostgreSQL 17.12 and pg_morlet SQL 0.3.18
 (`tools/bridge/test_bridge_timescale.py`). The suite runs by hand against the local test image (it needs
 `MORLET_BRIDGE_TIMESCALE_DSN`, and `MORLET_PG_BIN` for dump and restore); it is not part of CI yet:
 

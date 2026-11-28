@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths: ['VERSION', '.github/workflows/release.yml']
   pull_request:
-    paths: ['VERSION', '.github/workflows/release.yml', 'compose.release.yaml', 'deploy/Dockerfile', 'deploy/Dockerfile.deb', 'deploy/extension_trial.sh', 'deploy/extension_index.sh']
+    paths: ['VERSION', '.github/workflows/release.yml', 'compose.release.yaml', 'deploy/Dockerfile', 'deploy/Dockerfile.deb', 'deploy/extension_trial.sh', 'deploy/extension_index.sh', 'deploy/timescaledb_trial.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -195,6 +195,38 @@ jobs:
           path: dist/*.deb
           if-no-files-found: error
 
+  # The same packages next to TimescaleDB: installed with apt (no forced dependencies) into Timescale's HA image
+  # (Ubuntu 22.04, PostgreSQL project packages), both extensions loaded in one database, checked before and after a
+  # restart. The TimescaleDB image is only used for this trial; MorletDB images never contain TimescaleDB.
+  timescaledb:
+    needs: packages
+    strategy:
+      fail-fast: true
+      matrix:
+        pg: ['17', '18']
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - pg: '17'
+            image: timescale/timescaledb-ha:pg17@sha256:3143e29f69e0e68c25071dca76307fa66b5a98c0cc5f33d1f5c1f9b0b4e085d4
+          - pg: '18'
+            image: timescale/timescaledb-ha:pg18@sha256:b102d38057f0bc5a9ce63d54466ef69a2722771abb21897d2991b11710cb88a9
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-${{ matrix.pg }}-${{ matrix.arch }}
+          path: dist
+      - name: Install the package next to TimescaleDB and trial both
+        run: deploy/timescaledb_trial.sh dist/*.deb "${{ matrix.image }}"
+
   # Extension-only images (#315) for PostgreSQL 18 and 19: pg_morlet's control, SQL and library files and nothing else, for
   # image volumes and other extensions-on-demand setups (extension_control_path, dynamic_library_path). Built natively
   # from the Debian package's builder stage, mounted into a clean official postgres image and trialled
@@ -356,7 +388,7 @@ jobs:
         run: docker compose -f compose.release.yaml down -v
 
   release:
-    needs: [publish, registry-trial, packages, sdk-wheels, extension-publish]
+    needs: [publish, registry-trial, packages, timescaledb, sdk-wheels, extension-publish]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

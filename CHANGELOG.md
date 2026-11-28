@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Debian packages install next to TimescaleDB, including Ubuntu 22.04.** The packages' libc requirement is now
+  the newest glibc symbol version the library uses (2.35) instead of a fixed 2.36, so they install with apt on
+  Ubuntu 22.04 and in `timescale/timescaledb-ha`. A new release job installs the PostgreSQL 17 and 18 packages into
+  the pinned HA images, without forced dependencies. It loads both extensions in one database and checks reads
+  (negative zero included), interval statistics and a hypertable, before and after a restart
+  (`deploy/timescaledb_trial.sh`). New guide: [MorletDB next to TimescaleDB](docs/timescaledb.md).
+
 - **Trial straight from a PostgreSQL table or TimescaleDB hypertable.** `morlet_trial.py --pg-table` reads signals
   read-only and in slices (connection string from `MORLET_SOURCE_DSN`), narrow or wide layouts, `timestamptz` at
   1 µs or integer time; `double precision`, `real` and integers (up to 2^53) exactly. Other types, series with
