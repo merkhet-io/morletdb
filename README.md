@@ -319,7 +319,7 @@ pixel, context and label lanes, and an analysis workspace for the selection: spe
 spectrogram, condition indicators (crest factor, kurtosis, band RMS), harmonic, sideband and bearing or gear
 fault-frequency cursors, comparison with the machine's own history and similar windows. Everything is computed on
 request from the stored samples (SQL 0.3.19); spectra state their segment, window, resolution and unit, and
-indicators their unit and band segment. An
+indicators state their unit and band segment. An
 optional assistant answers questions with Claude through read-only tools that never send stored samples.
 [Try it in one command](examples/studio/README.md) · [viewer](tools/viewer/README.md) ·
 [spectral analysis](docs/spectral-analysis.md)

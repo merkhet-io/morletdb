@@ -36,7 +36,7 @@ cookie; anything else is refused at start).
 
 Everything is computed on request from the stored samples (`morlet_spectrum`, `morlet_spectrogram`,
 `morlet_interval_indicators`, SQL 0.3.19). Spectra say which segment, window, resolution and unit they used; indicators
-their unit and band segment.
+state their unit and band segment.
 See [docs/spectral-analysis.md](../../docs/spectral-analysis.md) and the [viewer](../../tools/viewer/README.md).
 
 ## Assistant (optional)
