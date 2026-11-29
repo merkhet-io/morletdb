@@ -1,8 +1,8 @@
 <p align="center"><img src="assets/brand/readme-hero.svg" alt="MorletDB — The waveform database for machines. Physics-aware database, open source, on PostgreSQL." width="100%"></p>
 
 <p align="center">
-<b>MorletDB keeps vibration, current and acoustic recordings bit for bit inside PostgreSQL,</b><br>
-with their units, timing and operating context. Analyse them in MorletDB Studio, find what happened<br>
+<b>MorletDB keeps vibration, current and acoustic recordings bit for bit inside PostgreSQL,</b>
+with their units, timing and operating context. Analyse them in MorletDB Studio, find what happened
 before, and give your AI agents the original evidence.
 </p>
 
