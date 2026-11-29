@@ -141,6 +141,27 @@ class Spectral(unittest.TestCase):
             healthy, defect = spectra["pump-7-de-2026-10-01"][band(h)].max(), spectra["pump-7-de-2026-10-15"][band(h)].max()
             self.assertGreater(defect, 5 * healthy, h)
 
+    def test_spectrum_matches_an_independent_welch_in_numpy(self):
+        """The textbook definition, computed here from the same samples: periodic Hann window, mean removed, half
+        overlap, power averaged, one-sided scaling."""
+        rid, n, seg = "pump-7-de-2026-10-15", 65536, 4096
+        with self.db.connect() as conn:
+            x = np.concatenate([np.asarray(conn.execute("SELECT samples FROM morlet_read_interval(%s, %s, %s, %s)",
+                                                        ("public.demo_bearing", rid, s0, s0 + 32768)).fetchone()["samples"])
+                                for s0 in range(0, n, 32768)])
+        w = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(seg) / seg)
+        starts = range(0, n - seg + 1, seg // 2)
+        power = np.mean([np.abs(np.fft.rfft((x[a:a + seg] - x[a:a + seg].mean()) * w)) ** 2 for a in starts], axis=0)
+        edge = np.ones(len(power)); edge[[0, -1]] = 0.5           # DC and Nyquist are not doubled
+        want = {"amplitude": 2 * edge * np.sqrt(power) / w.sum(),
+                "psd": 2 * edge * power / (25600.0 * (w ** 2).sum())}
+        want["rms"] = np.where(edge < 1, want["amplitude"], want["amplitude"] / np.sqrt(2))
+        for scaling, ref in want.items():
+            got = viewer.api(self.db, "/api/spectrum", {**self.q, "recording": [rid], "end": [str(n)],
+                                                        "segment": [str(seg)], "scaling": [scaling]})["spectrum"]
+            self.assertEqual(got["segments_averaged"], len(starts))
+            np.testing.assert_allclose(got["spectrum"], ref, rtol=1e-9, atol=1e-15 * ref.max(), err_msg=scaling)
+
     def test_indicators_and_spectrogram(self):
         ind = {rid: viewer.api(self.db, "/api/indicators", {**self.q, "recording": [rid], "bands": ["10-1000,2000-5000"]})
                for rid in ("pump-7-de-2026-10-01", "pump-7-de-2026-10-15")}
