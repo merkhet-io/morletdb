@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The viewer is named MorletDB Studio** in the README, docs and site. Its code stays in `tools/viewer`, and commands,
+  paths and the Grafana link field are unchanged.
+
 ## 0.4.0-beta.8
 
 **The eighth beta.** SQL version 0.3.19, with an update script from 0.3.18: run `ALTER EXTENSION pg_morlet UPDATE`

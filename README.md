@@ -314,20 +314,20 @@ shown.
 
 ## Explore
 
-**Waveform analysis in the browser.** A local viewer on top of the database: waveforms with zoom and min/max per
+**MorletDB Studio: waveform analysis in the browser.** A local web app on top of the database: waveforms with zoom and min/max per
 pixel, context and label lanes, and an analysis workspace for the selection: spectrum, envelope spectrum,
 spectrogram, condition indicators (crest factor, kurtosis, band RMS), harmonic, sideband and bearing or gear
 fault-frequency cursors, comparison with the machine's own history and similar windows. Everything is computed on
 request from the stored samples (SQL 0.3.19); spectra state their segment, window, resolution and unit, and
 indicators state their unit and band segment. An
 optional assistant answers questions with Claude through read-only tools that never send stored samples.
-[Try it in one command](examples/studio/README.md) · [viewer](tools/viewer/README.md) ·
+[Try it in one command](examples/studio/README.md) · [Studio](tools/viewer/README.md) ·
 [spectral analysis](docs/spectral-analysis.md)
 
 ```sh
 cd examples/studio
 docker compose up -d --build        # synthetic spindle and pump-bearing data
-docker compose logs viewer          # the address to open, with its access token
+docker compose logs viewer          # the address of Studio, with its access token
 ```
 
 ![The envelope spectrum of a pump bearing with an outer-race defect: the outer-race frequency (88 Hz) and its harmonics are the highest peaks and sit on the fault-frequency markers computed from shaft speed and bearing geometry.](assets/screenshots/studio-envelope.jpg)
@@ -378,9 +378,9 @@ to that transform, and our evaluations have not shown a general advantage for it
 | [crates/morlet-core](crates/morlet-core) | portable Rust core: envelopes, features, checkpoints; re-exports the codec |
 | [crates/morlet-sqlite](crates/morlet-sqlite) · [crates/morlet-ffi](crates/morlet-ffi) | the [embedded edition](docs/embedded-edition.md) (experimental); a C chunk decoder for [compressed transfer](docs/compressed-transfer.md) |
 | [sdk/python](sdk/python) | the [Python SDK](docs/python-sdk.md) (beta) |
-| [tools](tools) | importers and the edge shipper, the [steward](tools/steward/README.md), the read-only [MCP server](docs/mcp.md), the [viewer and analysis workspace](tools/viewer/README.md), the [metric bridge](tools/bridge/README.md), independent numerical reference |
+| [tools](tools) | importers and the edge shipper, the [steward](tools/steward/README.md), the read-only [MCP server](docs/mcp.md), [MorletDB Studio](tools/viewer/README.md) (waveforms and analysis), the [metric bridge](tools/bridge/README.md), independent numerical reference |
 | [integrations/winccoa](integrations/winccoa) | WinCC OA companion and adapter (experimental) |
-| [examples](examples) | the [analysis workspace in Docker](examples/studio/README.md), agent and machine demos, InfluxDB and edge setups, sleep staging, notebooks |
+| [examples](examples) | [MorletDB Studio in Docker](examples/studio/README.md), agent and machine demos, InfluxDB and edge setups, sleep staging, notebooks |
 | [evaluation](evaluation) · [benchmarks](benchmarks) | frozen evaluations and workload benchmarks |
 | [research/paper](research/paper) | the paper, supplement and reproduction package |
 

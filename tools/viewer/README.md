@@ -1,4 +1,7 @@
-# MorletDB viewer (MorletDB Studio)
+# MorletDB Studio
+
+MorletDB Studio is the web app for recordings in MorletDB. Its code is `tools/viewer` (`viewer.py` serves it), so
+commands and paths still say "viewer"; in Docker with demo data: [examples/studio](../../examples/studio/README.md).
 
 ![The spectrum of a bearing with an outer-race defect: the comb of outer-race harmonics lines up with the fault-frequency markers computed from shaft speed and bearing geometry.](../../assets/screenshots/studio-spectrum.jpg)
 

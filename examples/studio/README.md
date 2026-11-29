@@ -1,6 +1,6 @@
 # MorletDB Studio in one command
 
-The viewer with its analysis workspace on synthetic demo data, in Docker:
+MorletDB Studio (waveforms, context, spectral analysis and the optional assistant) on synthetic demo data, in Docker:
 
 ```sh
 cd examples/studio
@@ -56,4 +56,4 @@ docker pull "$MORLET_IMAGE"
 docker compose up -d                # no --build: the database image is already there
 ```
 
-Synthetic data and demo credentials, for trying the viewer only.
+Synthetic data and demo credentials, for trying Studio only.

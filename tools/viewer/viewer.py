@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MorletDB viewer: a local, read-only web page for recordings, context and comparisons.
+"""MorletDB Studio (tools/viewer): a local, read-only web page for recordings, context and comparisons.
 
     DATABASE_URL=postgresql://... python tools/viewer/viewer.py [--port 8765]
 
@@ -504,7 +504,7 @@ def main():
     server = ThreadingHTTPServer((a.listen, a.port), Handler)
     mode = "labels can be added and retracted" if a.allow_labels else "read-only"
     url = f"http://127.0.0.1:{a.port}" + (f"/?access={Handler.access}" if Handler.access else "")
-    print(f"MorletDB viewer on {url} ({mode}; listening on {a.listen})", flush=True)
+    print(f"MorletDB Studio on {url} ({mode}; listening on {a.listen})", flush=True)
     server.serve_forever()
 
 

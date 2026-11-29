@@ -70,7 +70,7 @@ morlet_metric,asset=pump-A,calculation=interval-stats-v1,channel=vib-x minimum=-
 - Tags are asset, calculation and channel, plus any fixed tags of the sink (such as `site`), so the number of
   series does not grow with every recording.
   Recording, interval and ledger ID are fields: enough to open the original samples (for example from a Grafana
-  data link to the MorletDB viewer).
+  data link to MorletDB Studio).
 - Floats are written in their shortest round-trip form and parse back to the same float64. NaN and infinities have
   no line-protocol form: they are left out and named in the `nonfinite` field.
 - Timestamps are nanoseconds (Telegraf's and InfluxDB's default precision).

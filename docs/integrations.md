@@ -127,7 +127,7 @@ Verification levels:
 - **Verified:** CI (the Recording preview workflow executes the notebook twice against PostgreSQL, with
   assertions on raw values and reconstructed chunk boundaries, when notebook files change).
 
-### MorletDB viewer
+### MorletDB Studio
 - **What:** a local, read-only web page: waveform with zoom, context lanes, comparison with history and
   similarity search, and an analysis workspace (spectrum, envelope spectrum, spectrogram, indicators, harmonic and
   fault-frequency cursors; SQL 0.3.19); an optional assistant (Claude, read-only tools, never sends stored samples).

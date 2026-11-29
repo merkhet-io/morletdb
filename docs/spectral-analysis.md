@@ -3,8 +3,8 @@
 Spectra, spectrograms and condition indicators of stored recordings, computed on request (#661). They read the samples
 through `morlet_read_interval_raw`, so a caller sees exactly what that read allows: the same visibility (row security,
 table privileges), the same coverage checks and the same errors. Nothing is stored, resampled or interpolated, and the
-samples are used exactly as stored, signed zero included. The viewer builds on these functions
-([tools/viewer](../tools/viewer/README.md)).
+samples are used exactly as stored, signed zero included. [MorletDB Studio](../tools/viewer/README.md) builds on
+these functions.
 
 The functions need a collection with encoded chunks, as every collection created since SQL 0.2 has. On a legacy
 collection without them they refuse, with the raw read's message, rather than read it another way.
@@ -142,9 +142,9 @@ and the metric bridge's `interval-stats-v1` calculation are unchanged.
   shows up as a new revision. NULL means no revision could be established: no history, or history the caller cannot
   read completely. It is not revision 0, and it does not mean unchanged.
 - Not included yet: order tracking (it needs a tachometer channel), spectral masks against a baseline, and alarms. The
-  viewer exports a spectrum as CSV.
+  MorletDB Studio exports a spectrum as CSV.
 - The MCP server's `describe_interval` and `envelope_spectrum` compute their own, unaveraged spectra on other scales and
-  do not call these functions yet; the viewer's assistant does ([MCP: spectra](mcp.md#spectra-here-in-sql-and-in-the-viewer)).
+  do not call these functions yet; Studio's assistant does ([MCP: spectra](mcp.md#spectra-here-in-sql-and-in-morletdb-studio)).
 - Tests compare against independent values: tones centred on a bin in every window, a tone between bins in the flat-top
   window, Parseval and white-noise levels, the known equivalent noise bandwidths, closed-form indicators (a sine's crest
   factor √2 and kurtosis 1.5), the band RMS of two tones, and the modulation depth recovered by the envelope spectrum.

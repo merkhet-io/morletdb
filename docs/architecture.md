@@ -23,7 +23,7 @@ MorletDB has two editions that store the same samples bit for bit, with the same
 | Steward | `tools/steward` | Ships with the beta: unattended upkeep on edge machines without a DBA (phase 1 of #287; [design](steward-design.md)) |
 | MCP server | `tools/mcp` | Ships with the beta; read-only ([MCP](mcp.md)); `investigate_interval` is **experimental** |
 | Import, export, shipping | `tools/ingest` | Ships with the beta: file importers, the edge-to-central chunk shipper ([chunk shipping](chunk-shipping.md)), S3 import and export |
-| Recording viewer | `tools/viewer` | Local, read-only page |
+| MorletDB Studio (viewer and analysis) | `tools/viewer` | Local web app, read-only by default (`--allow-labels` adds label writes) |
 | WinCC OA integration | `integrations/winccoa` | **Experimental**, awaiting native acceptance in WinCC OA (#474) |
 | Numerical reference | `tools/reference-go` | Frozen; used only to maintain the numerical contract, not run |
 

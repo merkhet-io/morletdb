@@ -418,7 +418,7 @@ DATABASE_URL=... python tools/mcp/smoke_stdio.py public.r2 PB01.d14.0 7579648
 
 This starts the server over stdio as an MCP client would, lists its tools and runs the steps above.
 
-## Spectra here, in SQL and in the viewer
+## Spectra here, in SQL and in MorletDB Studio
 
 Three places compute spectra; their numbers are not interchangeable.
 
@@ -433,8 +433,8 @@ Three places compute spectra; their numbers are not interchangeable.
   and scaling, and report peak or RMS amplitude in the recording's unit or a PSD, with segment, resolution and
   interpretation revision ([spectral analysis](spectral-analysis.md)). The MCP server does not call them yet; an
   agent with SQL access can.
-- **The viewer's assistant** ([tools/viewer](../tools/viewer/README.md#assistant-optional)) is a separate agent inside
-  the viewer, not an MCP client. Its spectrum and indicator tools call the SQL functions above, and only at the
+- **Studio's assistant** ([MorletDB Studio](../tools/viewer/README.md#assistant-optional)) is a separate agent inside
+  Studio, not an MCP client. Its spectrum and indicator tools call the SQL functions above, and only at the
   "computed results" data access level; its other tools return metadata or compute fault frequencies from the
   geometry given. None reads or sends stored samples.
 
