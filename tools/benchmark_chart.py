@@ -18,7 +18,7 @@ summarize_m1.py): the smallest memory cap, of 256 MB, 512 MB, 1 GB, 2 GB and 4 G
 completes B3's D2 load with every read exact, over MorletDB's; caps are powers of two, so these ratios are coarse.
 > 1 = MorletDB better.
 
-  python3 tools/benchmark_chart.py           # rewrite the chart between its markers in docs/index.html
+  python3 tools/benchmark_chart.py           # rewrite the chart between its markers in docs/benchmarks.html
   python3 tools/benchmark_chart.py --check   # fail if the chart in the page differs
 """
 import math

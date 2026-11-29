@@ -37,9 +37,9 @@ context once, and every sample exactly as measured.
 | | |
 |---|---|
 | **01 · Record** — keep every sample | Lossless storage on the signal’s own value grid. Contiguous appends, safe retries, multi-channel acquisitions with their clocks. |
-| **02 · Context** — know the conditions | Program, tool, speed and load become segments. Units, calibration and time anchors travel with every result. |
-| **03 · Analyse** — compute in physical units | Spectra, envelope spectra, spectrograms, condition indicators and fault frequencies, straight from the stored samples. |
-| **04 · Recall** — find what happened before | Similarity search across years of recordings, compared within the same operating context, returning the original samples. |
+| **02 · Context** — know the conditions | Program, tool, speed and load become segments. Units, calibration and time anchors are stored with each recording. |
+| **03 · Analyse** — compute in physical units | Spectra, envelope spectra, spectrograms and condition indicators, straight from the stored samples, with fault-frequency markers from shaft speed and geometry. |
+| **04 · Recall** — find what happened before | Similarity search across years of recordings, filtered by metadata, returning the original samples. Compare a segment with the same operating context in its history. |
 
 ## MorletDB Studio
 
@@ -77,7 +77,7 @@ docker compose logs viewer          # the address of Studio, with its access tok
 **Agents that cite the waveform.** Connect Claude or any MCP client to your recordings. Typed, read-only tools do
 the signal processing in the database, and every answer points to a recording and sample range an engineer can open.
 
-`locate_time` · `trend` · `envelope_spectrum` · `search_similar` · `find_onsets` · `compare_intervals` ·
+`coverage` · `locate_time` · `trend` · `envelope_spectrum` · `search_similar` · `find_onsets` · `compare_intervals` ·
 `search_from_time` · `read_interval`
 
 > **A real session on the NASA/IMS bearing data** (condensed): *“Bearing 1 failed with an outer-race fault. Find when it first
