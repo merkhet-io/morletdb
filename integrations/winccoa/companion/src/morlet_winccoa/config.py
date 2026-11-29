@@ -8,6 +8,7 @@ as the comparison. The limits are starting values, not yet measured under load.
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import tomllib
 from dataclasses import dataclass, field, fields, replace
@@ -247,8 +248,8 @@ def validate(cfg: Config) -> Config:
             raise ConfigError(f"datapoint {d.dpe!r}: the observed-time basis is not allowed "
                               "(clock.allow_observed_time_basis)")
     nga = cfg.nga
-    if nga.ts_unit and nga.ts_unit not in _TS_UNITS:
-        raise ConfigError(f"nga: ts_unit must be one of {', '.join(_TS_UNITS)}")
+    if not isinstance(nga.ts_unit, str) or (nga.ts_unit and nga.ts_unit not in _TS_UNITS):
+        raise ConfigError(f"nga: ts_unit must be empty (off) or one of {', '.join(_TS_UNITS)}")
     if nga.enabled:
         if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", nga.dsn_env):
             raise ConfigError("nga: dsn_env must name an environment variable")
@@ -258,10 +259,15 @@ def validate(cfg: Config) -> Config:
             raise ConfigError("nga: name must be 1-64 letters, digits, '_' or '-'")
         if not isinstance(nga.invalid_status_mask, int) or nga.invalid_status_mask < 0:
             raise ConfigError("nga: invalid_status_mask must be a nonnegative integer")
+        durations = (nga.settle_s, nga.lookback_s, nga.checkpoint_s, nga.poll_interval_s)
+        if not all(math.isfinite(x) for x in durations):
+            raise ConfigError("nga: settle_s, lookback_s, checkpoint_s and poll_interval_s must be finite")
         if nga.settle_s < 0 or nga.lookback_s < 0 or nga.checkpoint_s <= 0 or nga.poll_interval_s <= 0:
             raise ConfigError("nga: settle_s and lookback_s >= 0, checkpoint_s and poll_interval_s > 0")
-        if nga.max_rows_per_poll < 1 or nga.statement_timeout_ms < 1:
-            raise ConfigError("nga: max_rows_per_poll and statement_timeout_ms must be at least 1")
+        for name in ("max_rows_per_poll", "statement_timeout_ms"):
+            v = getattr(nga, name)
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise ConfigError(f"nga: {name} must be an integer of at least 1")
         elements = [d.element for d in cfg.datapoints]
         if len(set(elements)) != len(elements):
             raise ConfigError("nga: archive elements must be unique")

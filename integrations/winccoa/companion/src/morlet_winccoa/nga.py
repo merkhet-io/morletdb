@@ -22,9 +22,14 @@ Per acquisition of a configured machine:
 - A `heartbeat` records how far the archive was read ("read through"). Its clock estimate is only the declared
   `clock.daq_bound_ms`: the bound between WinCC OA's source clock and the DAQ clock is declared by the operator,
   never measured here. It is written before the values of a read, so they are derived under it.
-- Every read goes back `lookback_s` behind the last heartbeat. A value already stored identically is skipped; the
-  same element, time and kind with another value is never overwritten, it is counted as a conflict. A value that
-  arrives after a later one was derived is stored and becomes `out_of_order` in the derivation.
+- Every read re-reads the `lookback_s` before the last heartbeat in full, then reads at most one page
+  (`max_rows_per_poll`) forward. A value already stored identically is skipped; the same element, time and kind with
+  another value is never overwritten, it is counted as a conflict. A value that arrives after a later one was derived
+  is stored, and the derivation records it as `out_of_order` (or `rejected` when it falls inside a state already
+  closed). A finished acquisition is re-read until `lookback_s` after its end has settled; values archived later than
+  that are not seen. The end closes the last state only once the archive was read through it (derive.py).
+- When an element's last archived time before the origin holds several different values, no snapshot is stored and
+  a conflict is counted: its state at the origin is unknown.
 - A value WinCC OA marks as corrected (`corrvalue_*` set) is stored as originally archived and counted.
 - A value that cannot be read as the configured type is stored with quality `unreadable`: it ends the previous state
   and starts none.
@@ -160,13 +165,39 @@ def _rows(archive, cfg: Config, elements: list[str], lo_ns: int, hi_ns: int, lim
     return [r for r in rows if lo_ns < int(r[1]) * f <= hi_ns]
 
 
-def _snapshots(archive, cfg: Config, elements: list[str], origin_ns: int) -> list[tuple]:
-    """The last value of each element archived at or before the origin."""
-    return archive.execute(sql.SQL(
-        "SELECT DISTINCT ON (element_name) element_name, ts, value_number, value_string, status, corrvalue_number, "
-        "corrvalue_string FROM {} WHERE element_name = ANY(%s) AND ts <= %s "
-        "ORDER BY element_name, ts DESC, value_number DESC, value_string DESC, status DESC").format(_view(cfg)),
+def _read_all(archive, cfg: Config, elements: list[str], lo_ns: int, hi_ns: int) -> list[tuple]:
+    """Every archived value with lo_ns < ts <= hi_ns, read in pages of max_rows_per_poll (the lookback re-read)."""
+    limit, f, out = cfg.nga.max_rows_per_poll, cfg.nga.ts_factor, []
+    while True:
+        rows = _rows(archive, cfg, elements, lo_ns, hi_ns, limit + 1)
+        if len(rows) <= limit:
+            return out + rows
+        cut = int(rows[limit][1]) * f
+        page = [r for r in rows if int(r[1]) * f < cut]
+        if not page:
+            raise NgaError(f"more than {limit} archived values at one time ({cut} ns); raise nga.max_rows_per_poll")
+        out += page
+        lo_ns = cut - 1
+
+
+def _snapshots(archive, cfg: Config, elements: list[str], origin_ns: int) -> tuple[list[tuple], list[str]]:
+    """The last value of each element archived at or before the origin, and the elements whose last time holds
+    several different values (no snapshot: their state at the origin is unknown)."""
+    rows = archive.execute(sql.SQL(
+        "SELECT v.element_name, v.ts, v.value_number, v.value_string, v.status, v.corrvalue_number, "
+        "v.corrvalue_string FROM {view} v WHERE v.element_name = ANY(%s) AND v.ts = (SELECT max(w.ts) FROM {view} w "
+        "WHERE w.element_name = v.element_name AND w.ts <= %s) ORDER BY v.element_name").format(view=_view(cfg)),
         (elements, origin_ns // cfg.nga.ts_factor)).fetchall()
+    by: dict[str, list[tuple]] = {}
+    for r in rows:
+        by.setdefault(r[0], []).append(r)
+    snaps, ambiguous = [], []
+    for element, rs in sorted(by.items()):
+        if len({(r[2], r[3], r[4]) for r in rs}) > 1:
+            ambiguous.append(element)
+        else:
+            snaps.append(rs[0])
+    return snaps, ambiguous
 
 
 def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now_ns: int | None = None) -> PollSummary:
@@ -195,22 +226,36 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                     "SELECT max(observed_ns) FROM {} WHERE adapter_session = %s AND collection = %s "
                     "AND acquisition_id = %s AND kind = 'heartbeat'").format(obs_t),
                     (sess, asset.collection, acq)).fetchone()[0]
+                lookback = int(nga.lookback_s * 1e9)
                 if end_abs is not None and progress is not None and progress >= end_abs:
-                    out.complete += 1
-                    continue
+                    if settled - lookback >= end_abs:
+                        out.complete += 1                  # read through its end, and past the late-row window
+                        continue
                 out.acquisitions += 1
                 through = settled if end_abs is None else min(settled, end_abs - 1)   # changes: ts < end
-                lo = origin if progress is None else max(origin, int(progress) - int(nga.lookback_s * 1e9))
-                rows = _rows(archive, cfg, elements, lo, through, nga.max_rows_per_poll + 1)
-                if len(rows) > nga.max_rows_per_poll:
-                    cut = int(rows[nga.max_rows_per_poll][1]) * nga.ts_factor
-                    rows = [r for r in rows if int(r[1]) * nga.ts_factor < cut]
-                    if not rows:
-                        raise NgaError(f"more than {nga.max_rows_per_poll} archived values at one time "
-                                       f"({cut} ns); raise nga.max_rows_per_poll")
-                    through = cut - 1
-                items = [("snapshot", r) for r in (_snapshots(archive, cfg, elements, origin) if progress is None
-                                                   else [])] + [("change", r) for r in rows]
+                rows = []
+                if progress is not None:                   # re-read the lookback window in full, page by page
+                    progress = int(progress)
+                    rows = _read_all(archive, cfg, elements, max(origin, progress - lookback), min(progress, through))
+                start = origin if progress is None else progress
+                if through > start:                        # then at most one page forward
+                    fwd = _rows(archive, cfg, elements, start, through, nga.max_rows_per_poll + 1)
+                    if len(fwd) > nga.max_rows_per_poll:
+                        cut = int(fwd[nga.max_rows_per_poll][1]) * nga.ts_factor
+                        fwd = [r for r in fwd if int(r[1]) * nga.ts_factor < cut]
+                        if not fwd:
+                            raise NgaError(f"more than {nga.max_rows_per_poll} archived values at one time "
+                                           f"({cut} ns); raise nga.max_rows_per_poll")
+                        through = cut - 1
+                    rows += fwd
+                snaps = []
+                if progress is None:
+                    snaps, ambiguous = _snapshots(archive, cfg, elements, origin)
+                    for element in ambiguous:
+                        out.conflicts += 1
+                        log.warning("%s has several different values at its last archived time before the origin of "
+                                    "%s; no state at the origin is recorded", element, acq)
+                items = [("snapshot", r) for r in snaps] + [("change", r) for r in rows]
                 existing = {}
                 if items:
                     for dpe, kind, source_ns, digest in conn.execute(sql.SQL(
@@ -252,13 +297,15 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                         continue
                     existing[(dp.dpe, kind, source_ns)] = digest
                     pending.append((raw, digest))
-                due = (progress is None or pending or (end_abs is not None and through >= end_abs - 1)
-                       or through - int(progress) >= int(nga.checkpoint_s * 1e9))
+                at_end = end_abs is not None and through >= end_abs - 1
+                done_before = end_abs is not None and progress is not None and progress >= end_abs
+                due = (progress is None or pending or (at_end and not done_before)
+                       or (not done_before and through - progress >= int(nga.checkpoint_s * 1e9)))
                 if not due:
                     continue
                 seq = conn.execute(sql.SQL("SELECT coalesce(max(seq), -1) + 1 FROM {} WHERE adapter_session = %s")
                                    .format(obs_t), (sess,)).fetchone()[0]
-                mark = through + 1 if end_abs is not None and through >= end_abs - 1 else through
+                mark = end_abs if at_end else through
                 hb = parse_observation(cfg, {"seq": seq, "kind": "heartbeat", "acquisition": acq,
                                              "asset": asset.name, "observed_ns": str(mark), "rtt_ns": "0"})
                 hb.digest = _digest("heartbeat", "", mark, "", "", None)

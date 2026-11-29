@@ -150,9 +150,46 @@ class Reading(Base):
         self.finish(plan)
         first = self.poll(origin + 60 * 10**9)
         rows = self.ctx(plan)
-        again = self.poll(origin + 120 * 10**9)
-        self.assertEqual((first.stored, again.stored, again.acquisitions, again.complete), (2, 0, 0, 1))
+        again = self.poll(origin + 120 * 10**9)            # still inside the late-row window after the end
+        self.assertEqual((first.stored, again.stored, again.acquisitions, again.complete), (2, 0, 1, 0))
+        last = self.poll(origin + 4000 * 10**9)            # the end plus lookback_s has settled
+        self.assertEqual((last.stored, last.acquisitions, last.complete), (0, 0, 1))
         self.assertEqual(self.ctx(plan), rows)
+        with self.env.writer() as w:                       # the first read reached the end: one heartbeat
+            self.assertEqual(w.execute(f"SELECT count(*) FROM {self.cfg.schema}.observation WHERE kind = 'heartbeat' "
+                                       "AND acquisition_id = %s", (plan.acquisition_id,)).fetchone()[0], 1)
+
+    def test_a_value_archived_late_after_the_end_is_still_read(self):
+        plan, origin = self.acquisition()
+        self.archive.add(SPEED, origin + 2_000_000_000, 1200)
+        self.finish(plan)
+        self.poll(origin + 60 * 10**9)
+        self.archive.add(SPEED, origin + 9_000_000_000, 1800)    # archived after the first read through the end
+        s = self.poll(origin + 90 * 10**9)
+        self.assertEqual(s.stored, 1)                             # stored as evidence, not silently missed
+        # The state was already closed at the end: the server refuses the overlapping interval, and that is recorded.
+        self.assertIn(("speed", "rejected", "1800"), self.reasons(plan))
+        self.assertEqual([r[1] for r in self.ctx(plan)], [1200])
+
+    def test_reading_in_pages_does_not_stall(self):
+        self.cfg = cfgmod.with_changes(self.cfg, nga=dataclasses.replace(self.cfg.nga, max_rows_per_poll=3))
+        plan, origin = self.acquisition()
+        for i in range(10):
+            self.archive.add(SPEED, origin + (i + 1) * 1_000_000_000, 1000 + i)
+        self.finish(plan)
+        stored = [self.poll(origin + (60 + k) * 10**9).stored for k in range(5)]
+        self.assertEqual(stored, [3, 3, 3, 1, 0])
+        self.assertEqual(len(self.ctx(plan)), 10)
+
+    def test_an_ambiguous_start_records_no_state(self):
+        plan, origin = self.acquisition()
+        self.archive.add(SPEED, origin - 1_000_000_000, 1800)
+        self.archive.add(SPEED, origin - 1_000_000_000, 1500)     # two values at the same archived time
+        self.archive.add(LOAD, origin - 1_000_000_000, string="full")
+        self.finish(plan)
+        s = self.poll(origin + 60 * 10**9)
+        self.assertEqual((s.stored, s.conflicts), (1, 1))
+        self.assertEqual([r[0] for r in self.ctx(plan)], ["load"])
 
     def test_nothing_newer_than_the_settle_window_is_read(self):
         plan, origin = self.acquisition()
@@ -227,7 +264,9 @@ class Refusals(Base):
             nga.connect_archive(self.cfg)
 
     def test_configuration_is_checked(self):
-        for bad in ({"ts_unit": "minutes"}, {"view": "x; drop"}, {"name": "a b"}):
+        for bad in ({"ts_unit": "minutes"}, {"ts_unit": 0}, {"view": "x; drop"}, {"name": "a b"},
+                    {"lookback_s": float("inf")}, {"settle_s": float("nan")}, {"max_rows_per_poll": 2.5},
+                    {"statement_timeout_ms": 10.5}):
             with self.assertRaises(cfgmod.ConfigError):
                 cfgmod.with_changes(self.cfg, nga=dataclasses.replace(self.cfg.nga, **bad))
         with self.assertRaises(cfgmod.ConfigError):

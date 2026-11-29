@@ -41,13 +41,19 @@ For each acquisition of a configured machine:
   `now − settle_s`, becomes a `change`. The default `settle_s` of 30 s matches the NGA's read-consistency timeout.
 - **Progress:** a `heartbeat` records how far the archive was read, at most every `checkpoint_s` while nothing
   changes. An acquisition is complete once it has been read through its end.
-- **Late rows:** each read goes back `lookback_s` (default an hour) behind the last checkpoint.
+- **Late rows:** each read re-reads the `lookback_s` (default an hour) before the last checkpoint in full, then at
+  most `max_rows_per_poll` values forward. The acquisition's end closes the last state only once the archive has been
+  read through the end. A finished acquisition is then re-read until `lookback_s` after its end has settled: a value
+  archived late in that window is stored, and its derivation records why it produced no context (`out_of_order`, or
+  `rejected` when it falls inside the state already closed at the end). Values archived later are not seen.
   - A value already stored identically is skipped.
   - The same element, time and kind with a different value is never overwritten: it is counted as a conflict and
     logged.
   - A value archived after a later one was derived is stored, and the derivation records it as `out_of_order`.
 - **Corrections:** a value WinCC OA marks as corrected (`corrvalue_*`) is stored as originally archived, and counted
   and logged.
+- **Ambiguous start:** when an element's last archived time before the origin holds several different values, no
+  state at the origin is recorded and a conflict is counted.
 - **Unreadable values:** a value that is not of the datapoint's `value_type` is stored with quality `unreadable`. It
   ends the previous state and starts none.
 
@@ -61,8 +67,8 @@ not measured, and a bound above `clock.bound_ms` stops derivation (`clock_exceed
 
 ### Setup
 
-1. **Archive role.** In the archive database, create a login role with `SELECT` on `view_events` and nothing else.
-   The reader also opens every session read-only.
+1. **Archive role.** In the archive database, create a login role with `USAGE` on the schema of `view_events` and
+   `SELECT` on the view, and nothing else. The reader also opens every session read-only.
 2. **Configuration.** Add `[nga]` to the companion configuration (see `companion.example.toml`), and give each
    datapoint its `value_type` and, when the archive name differs from `dpe`, its `archive_element`. Use the archive's
    `element_name` as it appears in `view_events`, for example `System1:Pump7.speed`.

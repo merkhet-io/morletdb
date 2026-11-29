@@ -16,7 +16,7 @@ import os
 import secrets
 import signal
 import sys
-import time
+import threading
 
 import psycopg
 
@@ -39,8 +39,8 @@ def _nga(cfg: config_mod.Config, once: bool) -> int:
     if not cfg.nga.enabled:
         print("configuration: [nga] ts_unit is not set, so the archive source is off", file=sys.stderr)
         return 2
-    stop = []
-    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
     archive = None
     while True:
         try:
@@ -65,10 +65,7 @@ def _nga(cfg: config_mod.Config, once: bool) -> int:
                 archive.close()
             if once:
                 return 1
-        if once or stop:
-            return 0
-        time.sleep(cfg.nga.poll_interval_s)
-        if stop:
+        if once or stop.is_set() or stop.wait(cfg.nga.poll_interval_s):
             return 0
 
 
