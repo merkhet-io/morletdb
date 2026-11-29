@@ -6,7 +6,8 @@
 integrations and installation. Every figure on it must come from a published result and link to
 `docs/benchmarks.html`, which keeps the measurements, their conditions, the comparisons, the agent sessions and the
 research in full. A plain-id anchor the product page does not have (the former homepage's `#benchmarks`,
-`#edge`, `#research`, `#capabilities` and the rest) redirects there.
+`#edge`, `#research`, `#capabilities` and the rest) redirects there. Both pages share one header, footer and
+type: the last `<style>` block in `benchmarks.html` copies those rules from `index.html`, so change them in both.
 
 ## GitHub Pages
 
