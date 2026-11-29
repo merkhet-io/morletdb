@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS {schema}.observation (
   CHECK ((source_ns IS NULL) = (source_status <> 'ok'))
 );
 CREATE INDEX IF NOT EXISTS observation_acquisition ON {schema}.observation (collection, acquisition_id, obs_id);
+-- The archive source (#668) finds what it stored by acquisition, datapoint and source time.
+CREATE INDEX IF NOT EXISTS observation_source ON {schema}.observation (adapter_session, acquisition_id, dpe, source_ns);
 CREATE TABLE IF NOT EXISTS {schema}.derivation (
   obs_id bigint PRIMARY KEY REFERENCES {schema}.observation (obs_id),
   collection text NOT NULL,

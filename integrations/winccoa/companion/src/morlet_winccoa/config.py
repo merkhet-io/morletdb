@@ -64,6 +64,38 @@ class Clock:
     allow_observed_time_basis: bool = False
 
 
+_TS_UNITS = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": 1_000_000_000}
+NGA_VALUE_TYPES = ("float", "int", "bool", "string")
+
+
+@dataclass(frozen=True)
+class Nga:
+    """The archive source (#668): datapoint values read from the NextGen Archiver's `view_events` instead of the
+    adapter. Unset (`ts_unit` empty) when the adapter is used."""
+    name: str = "archive"                 # the observation session is `nga:<name>`
+    dsn_env: str = "MORLET_WINCCOA_NGA_DSN"   # the environment variable holding the archive DSN (never stored)
+    view: str = "view_events"             # [schema.]view; the documented union of the event segments
+    # The unit of `ts`. WinCC OA does not document it, so it is never guessed: "ns", "us", "ms" or "s".
+    ts_unit: str = ""
+    # `status` bits that mark a value invalid. Undocumented too: 0 (the default) records no quality, so a datapoint
+    # needs accept_missing_quality = true to become context.
+    invalid_status_mask: int = 0
+    settle_s: float = 30.0                # read only up to now - settle (NGA timeoutForEventManReadConsistency)
+    lookback_s: float = 3600.0            # re-read this far behind the last checkpoint, to find late rows
+    checkpoint_s: float = 300.0           # record progress at least this often while an acquisition is idle
+    poll_interval_s: float = 10.0
+    max_rows_per_poll: int = 10_000
+    statement_timeout_ms: int = 10_000
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.ts_unit)
+
+    @property
+    def ts_factor(self) -> int:
+        return _TS_UNITS[self.ts_unit]
+
+
 @dataclass(frozen=True)
 class Asset:
     name: str
@@ -81,12 +113,19 @@ class Datapoint:
     # with quality_status 'missing' and derives no context (bad_quality); this keeps that as the default.
     # Decided 2026-11-14, docs/winccoa.md section Defaults (quality attribute names in the JavaScript API are open question 2).
     accept_missing_quality: bool = False
+    # The archive source only (#668): the archive's element_name (default: dpe) and how its value is read.
+    archive_element: str = ""
+    value_type: str = "float"             # float (value_number), int, bool (value_number 0/1), string (value_string)
+
+    @property
+    def element(self) -> str:
+        return self.archive_element or self.dpe
 
 
 @dataclass(frozen=True)
 class Config:
     dsn: str
-    token_file: str
+    token_file: str = ""                  # required by `serve` (the adapter's service), not by `nga`
     listen_host: str = "127.0.0.1"
     listen_port: int = 8770
     # Decision 1: option (a), decided 2026-11-14, docs/winccoa.md section Defaults.
@@ -98,6 +137,7 @@ class Config:
     derive_interval_s: float = 5.0
     limits: Limits = field(default_factory=Limits)
     clock: Clock = field(default_factory=Clock)
+    nga: Nga = field(default_factory=Nga)
     assets: tuple[Asset, ...] = ()
     datapoints: tuple[Datapoint, ...] = ()
 
@@ -206,6 +246,30 @@ def validate(cfg: Config) -> Config:
         if d.time_basis == "observed" and not cfg.clock.allow_observed_time_basis:
             raise ConfigError(f"datapoint {d.dpe!r}: the observed-time basis is not allowed "
                               "(clock.allow_observed_time_basis)")
+    nga = cfg.nga
+    if nga.ts_unit and nga.ts_unit not in _TS_UNITS:
+        raise ConfigError(f"nga: ts_unit must be one of {', '.join(_TS_UNITS)}")
+    if nga.enabled:
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", nga.dsn_env):
+            raise ConfigError("nga: dsn_env must name an environment variable")
+        if not re.match(r"^([a-z_][a-z0-9_]{0,62}\.)?[a-z_][a-z0-9_]{0,62}$", nga.view):
+            raise ConfigError("nga: view must be [schema.]name of plain lower-case identifiers")
+        if not re.match(r"^[A-Za-z0-9_-]{1,64}$", nga.name):
+            raise ConfigError("nga: name must be 1-64 letters, digits, '_' or '-'")
+        if not isinstance(nga.invalid_status_mask, int) or nga.invalid_status_mask < 0:
+            raise ConfigError("nga: invalid_status_mask must be a nonnegative integer")
+        if nga.settle_s < 0 or nga.lookback_s < 0 or nga.checkpoint_s <= 0 or nga.poll_interval_s <= 0:
+            raise ConfigError("nga: settle_s and lookback_s >= 0, checkpoint_s and poll_interval_s > 0")
+        if nga.max_rows_per_poll < 1 or nga.statement_timeout_ms < 1:
+            raise ConfigError("nga: max_rows_per_poll and statement_timeout_ms must be at least 1")
+        elements = [d.element for d in cfg.datapoints]
+        if len(set(elements)) != len(elements):
+            raise ConfigError("nga: archive elements must be unique")
+        for d in cfg.datapoints:
+            if d.value_type not in NGA_VALUE_TYPES:
+                raise ConfigError(f"datapoint {d.dpe!r}: value_type must be one of {', '.join(NGA_VALUE_TYPES)}")
+            if d.time_basis != "source":
+                raise ConfigError(f"datapoint {d.dpe!r}: the archive source has source times only")
     return cfg
 
 
@@ -214,6 +278,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
     service = dict(raw.pop("service", {}))
     limits = _section(Limits, raw.pop("limits", None), "limits")
     clock = _section(Clock, raw.pop("clock", None), "clock")
+    nga = _section(Nga, raw.pop("nga", None), "nga")
     viewer = dict(raw.pop("viewer", {}))
     try:
         assets = tuple(Asset(**a) for a in raw.pop("assets", []))
@@ -226,7 +291,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
     host, _, port = listen.rpartition(":")
     try:
         cfg = Config(listen_host=host, listen_port=int(port), viewer_base_url=viewer.pop("base_url", ""),
-                     limits=limits, clock=clock, assets=assets, datapoints=dps, **service)
+                     limits=limits, clock=clock, nga=nga, assets=assets, datapoints=dps, **service)
     except TypeError as exc:
         raise ConfigError(f"[service]: {exc}") from None
     if viewer:

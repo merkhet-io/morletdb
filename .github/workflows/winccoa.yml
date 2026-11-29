@@ -22,9 +22,9 @@ jobs:
         run: |
           pip install ./sdk/python
           pip install ./integrations/winccoa/companion
-      - name: Test the companion and the replay machine against the release image
+      - name: Test the companion, the archive reader (fixture of the documented view_events) and the replay machine
         working-directory: integrations/winccoa/companion/tests
-        run: python -m unittest -v test_offline test_machine test_context test_service test_rls
+        run: python -m unittest -v test_offline test_machine test_context test_service test_rls test_nga
   adapter:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
