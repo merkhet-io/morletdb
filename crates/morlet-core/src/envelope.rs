@@ -423,8 +423,8 @@ fn max_lagged_sum(a: &[f64], b: &[f64], first: usize, last: usize) -> f64 {
     best
 }
 
-/// In-place iterative radix-2 FFT; `inverse` includes the 1/n scaling.
-fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
+/// In-place iterative radix-2 FFT; `inverse` includes the 1/n scaling. Also used by `spectrum`.
+pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {

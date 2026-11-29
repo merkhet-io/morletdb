@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MorletDB Viewer</title>
+<title>MorletDB Studio</title>
 <meta name="morlet-write" content="">
 <style>
 :root {
@@ -14,6 +14,8 @@
   --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
   --pos: #e34948; --neg: #2a78d6;
   --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+  --bar: #11151c; --bar-ink: #e8eaee; --bar-muted: #9aa3b2; --bar-on: #2a78d6;
+  --seq-lo: #cde2fb; --seq-hi: #0d366b;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
@@ -23,17 +25,30 @@
     --series-1: #3987e5; --sel: rgba(57,135,229,0.20);
     --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
     --pos: #e66767; --neg: #3987e5;
+    --bar: #0a0c10; --bar-ink: #e8eaee; --bar-muted: #8a93a3; --bar-on: #3987e5;
+    --seq-lo: #0d366b; --seq-hi: #cde2fb;
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; gap: 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--ring); }
-header h1 { font-size: 15px; margin: 0; font-weight: 600; }
-header .ro { color: var(--muted); font-size: 12px; }
+header { display: flex; gap: 14px; align-items: center; padding: 0 16px; height: 48px; background: var(--bar); color: var(--bar-ink); }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: 0.01em; display: flex; align-items: center; gap: 8px; }
+header h1 svg { display: block; }
+header nav { display: flex; gap: 2px; margin-left: 10px; }
+header nav button { background: transparent; border: 0; color: var(--bar-muted); padding: 14px 12px 12px; border-radius: 0; border-bottom: 2px solid transparent; }
+header nav button:hover { background: rgba(255,255,255,0.06); color: var(--bar-ink); }
+header nav button.on { color: var(--bar-ink); border-bottom-color: var(--bar-on); }
+header select { background: rgba(255,255,255,0.08); color: var(--bar-ink); border-color: rgba(255,255,255,0.16); }
+header select option { color: initial; }
+header .ro { color: var(--bar-muted); font-size: 12px; margin-left: auto; display: flex; gap: 10px; align-items: center; }
+header .ro b { color: var(--bar-ink); font-weight: 600; }
+header .pill { border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 2px 8px; }
 select, input, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring); border-radius: 6px; padding: 4px 8px; }
 button { cursor: pointer; } button:hover { background: var(--wash); } button:disabled { color: var(--muted); cursor: default; }
-.layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 47px); }
-aside { border-right: 1px solid var(--ring); padding: 12px; overflow: auto; max-height: calc(100vh - 47px); }
+.layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 48px); }
+aside { border-right: 1px solid var(--ring); padding: 12px; overflow: auto; position: sticky; top: 0; align-self: start; height: calc(100vh - 48px); background: var(--surface); }
+aside h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 4px 0 8px; font-weight: 600; }
 aside input { width: 100%; margin-bottom: 8px; }
 .rec { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
 .rec:hover { background: var(--wash); } .rec.on { background: var(--sel); }
@@ -68,17 +83,53 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
   border-radius: 8px; padding: 8px 12px; display: none; max-width: 420px; z-index: 20; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); font-size: 12px; margin: 2px 0 6px; }
 .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--c); vertical-align: -1px; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--ring); margin: -8px -8px 10px; padding: 0 8px; }
+.tabs button { border: 0; border-radius: 0; background: transparent; color: var(--ink-2); padding: 10px 12px 8px; border-bottom: 2px solid transparent; }
+.tabs button.on { color: var(--ink); border-bottom-color: var(--series-1); font-weight: 600; }
+.tabs button:hover { background: var(--wash); }
+.tabs .scope { margin-left: auto; align-self: center; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 8px; color: var(--ink-2); font-size: 12px; }
+.controls label { display: inline-flex; gap: 6px; align-items: center; }
+.controls .grp { display: inline-flex; gap: 0; }
+.controls .grp button { border-radius: 0; margin-left: -1px; }
+.controls .grp button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.controls .grp button:last-child { border-radius: 0 6px 6px 0; }
+.controls .grp button.on { background: var(--sel); color: var(--ink); }
+.controls input[type=number] { width: 84px; }
+.readout { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 6px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; }
+.side h2 { margin-top: 2px; }
+.side .row { display: grid; grid-template-columns: 1fr 96px; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 12px; color: var(--ink-2); }
+.side .row input { width: 100%; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chip { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; border: 1px solid var(--ring); border-radius: 999px; padding: 2px 8px; cursor: pointer; user-select: none; }
+.chip::before { content: ""; width: 10px; height: 3px; border-radius: 2px; background: var(--c); }
+.chip.off { color: var(--muted); } .chip.off::before { background: var(--grid); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.kpi { background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 10px 12px; }
+.kpi .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.kpi .l { color: var(--muted); font-size: 12px; }
+.kpi .u { color: var(--ink-2); font-size: 13px; font-weight: 500; margin-left: 3px; }
+.scale { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; margin-top: 6px; }
+.scale i { display: block; width: 160px; height: 8px; border-radius: 2px; background: linear-gradient(90deg, var(--seq-lo), var(--seq-hi)); }
+.note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+#fleet { padding: 16px; }
+#fleet table td, #fleet table th { padding: 8px 10px; }
+@media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } aside { max-height: 240px; border-right: 0; border-bottom: 1px solid var(--ring); } .panels { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>MorletDB viewer</h1>
+  <h1><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10h3l2-6 3 12 3-9 2 5 2-2h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>MorletDB Studio</h1>
+  <nav aria-label="Views"><button id="navExplore" class="on">Explore</button><button id="navFleet">Fleet</button></nav>
   <select id="coll" aria-label="Collection"></select>
-  <span class="ro">read-only · local</span>
+  <span class="ro"><span id="sqlver"></span><span class="pill">read-only · local</span></span>
 </header>
-<div class="layout">
+<section id="fleet" hidden></section>
+<div class="layout" id="explore">
   <aside>
+    <h3>Recordings</h3>
     <input id="filter" placeholder="Filter recordings" aria-label="Filter recordings">
     <div id="recs"></div>
   </aside>
@@ -96,12 +147,62 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
     <div class="card"><canvas id="wave" height="220" aria-label="Waveform"></canvas><div id="siblings"></div></div>
     <div id="labelform" class="card" hidden></div>
     <div class="card"><div id="legend" class="legend"></div><canvas id="lanes" height="60" aria-label="Context, segments and labels"></canvas></div>
-    <div class="panels">
-      <div class="card"><h2>Compare segment with history</h2><div style="display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--ink-2);font-size:12px;margin:-4px 0 8px">
+    <div class="card" id="analysis">
+      <div class="tabs" role="tablist">
+        <button data-tab="spectrum" class="on" role="tab">Spectrum</button><button data-tab="spectrogram" role="tab">Spectrogram</button>
+        <button data-tab="indicators" role="tab">Indicators</button><button data-tab="compare" role="tab">Compare with history</button>
+        <button data-tab="similar" role="tab">Similar windows</button><span class="scope" id="scope"></span>
+      </div>
+      <div data-pane="spectrum">
+        <div class="controls">
+          <label>Lines <select id="spLines"><option value="">auto (≤1 Hz)</option><option>400</option><option>800</option><option>1600</option><option>3200</option><option>6400</option><option>12800</option><option>25600</option></select></label>
+          <label>Window <select id="spWindow"><option value="hann">Hann</option><option value="flattop">Flat top (amplitude)</option><option value="hamming">Hamming</option><option value="blackman-harris">Blackman-Harris</option><option value="rectangular">Rectangular</option></select></label>
+          <label>Values <select id="spScaling"><option value="amplitude">peak amplitude</option><option value="rms">RMS amplitude</option><option value="psd">power density</option></select></label>
+          <label title="Envelope (demodulation) spectrum of a band: for bearing and gear impacts that ring a resonance"><input type="checkbox" id="spEnv" style="padding:0;vertical-align:-2px"> Envelope of</label>
+          <input id="spBand" size="11" value="2000-5000" title="band low-high in Hz" aria-label="Envelope band in Hz">
+          <span class="grp" id="spY"><button data-y="lin" class="on">linear</button><button data-y="db">dB</button></span>
+          <span class="grp" id="spMode"><button data-m="" class="on" title="Hover only">Inspect</button><button data-m="harmonic" title="Click a peak: its harmonics">Harmonics</button><button data-m="sideband" title="Click a carrier: sidebands at the spacing below">Sidebands</button></span>
+          <label title="Sideband spacing">Δf <input id="spSpacing" type="number" min="0" step="0.1" placeholder="Hz"></label>
+          <button id="spClear" title="Remove cursors">Clear cursors</button>
+          <button id="spCsv" title="Download this spectrum as CSV (frequency, value), with its parameters in the header">CSV</button>
+        </div>
+        <div class="split">
+          <div><canvas id="spec" height="260" aria-label="Spectrum"></canvas><div class="chips" id="spChips"></div><div class="readout" id="spInfo"></div><div id="spTable"></div></div>
+          <div class="side">
+            <h2>Fault frequencies</h2>
+            <div class="row"><span>Shaft speed</span><input id="ffSpeed" type="number" min="0" step="0.1" placeholder="rpm"></div>
+            <div class="row"><span>Rolling elements</span><input id="ffBalls" type="number" min="1" step="1" placeholder="count"></div>
+            <div class="row"><span>Element diameter (mm)</span><input id="ffBd" type="number" min="0" step="0.01"></div>
+            <div class="row"><span>Pitch diameter (mm)</span><input id="ffPd" type="number" min="0" step="0.01"></div>
+            <div class="row"><span>Contact angle (°)</span><input id="ffAngle" type="number" min="0" max="89" step="0.5" value="0"></div>
+            <div class="row"><span>Gear teeth</span><input id="ffTeeth" type="number" min="1" step="1" placeholder="optional"></div>
+            <div class="row"><span>Harmonics</span><input id="ffHarm" type="number" min="1" max="10" step="1" value="3"></div>
+            <div id="ffOut" class="note">Enter the shaft speed and the bearing geometry to mark its fault frequencies on the spectrum. Kept in this page only.</div>
+          </div>
+        </div>
+      </div>
+      <div data-pane="spectrogram" hidden>
+        <div class="controls">
+          <label>Lines <select id="sgLines"><option value="">auto</option><option>200</option><option>400</option><option selected>800</option><option>1600</option><option>3200</option></select></label>
+          <label>Window <select id="sgWindow"><option value="hann">Hann</option><option value="blackman-harris">Blackman-Harris</option><option value="hamming">Hamming</option></select></label>
+          <span class="grp" id="sgY"><button data-y="db" class="on">dB</button><button data-y="lin">linear</button></span>
+          <label>Range <select id="sgRange"><option value="40">40 dB</option><option value="60" selected>60 dB</option><option value="80">80 dB</option></select></label>
+        </div>
+        <canvas id="sgram" height="300" aria-label="Spectrogram"></canvas>
+        <div class="scale"><span id="sgLo"></span><i></i><span id="sgHi"></span></div>
+        <div class="readout" id="sgInfo"></div>
+      </div>
+      <div data-pane="indicators" hidden>
+        <div class="controls"><label>Bands (Hz) <input id="indBands" size="38" value="10-1000, 1000-5000" title="low-high pairs, comma separated"></label><button id="indGo">Update</button></div>
+        <div id="indOut"><span class="empty">Select a recording.</span></div>
+      </div>
+      <div data-pane="compare" hidden>
+        <div style="display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--ink-2);font-size:12px;margin:0 0 8px">
 <label><input type="checkbox" id="exl" checked style="padding:0;vertical-align:-2px"> exclude labelled segments from history</label>
 <label title="Only segments that started earlier (needs acquisitions with a UTC origin)"><input type="checkbox" id="bef" style="padding:0;vertical-align:-2px"> history before this point only</label>
-<label title="Add the level (p75) to the score: for level signals such as motor current"><input type="checkbox" id="lvl" style="padding:0;vertical-align:-2px"> include level (p75) in score</label></div><div id="compare"><span class="empty">Click a segment in the segments lane.</span></div></div>
-      <div class="card"><h2>Similar windows</h2><div id="similarOut"><span class="empty">Drag over the waveform to select at least 512 samples, then “Find similar”.</span></div></div>
+<label title="Add the level (p75) to the score: for level signals such as motor current"><input type="checkbox" id="lvl" style="padding:0;vertical-align:-2px"> include level (p75) in score</label></div><div id="compare"><span class="empty">Click a segment in the segments lane.</span></div>
+      </div>
+      <div data-pane="similar" hidden><div id="similarOut"><span class="empty">Drag over the waveform to select at least 512 samples, then “Find similar”.</span></div></div>
     </div>
   </main>
 </div>
@@ -121,13 +222,16 @@ async function get(path, params) {
 }
 function fail(e) { const el = $("err"); el.textContent = e.message || String(e); el.style.display = "block"; setTimeout(() => el.style.display = "none", 6000); }
 const fmt = (v, d = 3) => v === null || v === undefined ? "—" : (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(2) : (+v).toFixed(d));
+const fmtHz = (v) => v == null ? "—" : v >= 1000 ? `${+(v / 1000).toFixed(v % 1000 ? 2 : 0)} kHz` : `${+(+v).toFixed(v < 10 ? 2 : 1)} Hz`;
 const secs = (s) => st.rec ? (s / st.rec.sample_rate_hz) : 0;
 const fmtT = (s) => { const t = secs(s); return t >= 100 ? t.toFixed(1) + " s" : t >= 1 ? t.toFixed(3) + " s" : (t * 1000).toFixed(2) + " ms"; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const valText = (v) => typeof v === "string" ? v : JSON.stringify(v);
 
 async function loadCollections() {
-  st.colls = (await get("/api/collections", {})).collections;
+  const cr = await get("/api/collections", {});
+  st.colls = cr.collections; st.spectral = cr.spectral; st.sqlver = cr.sql_version;
+  $("sqlver").innerHTML = cr.sql_version ? `pg_morlet SQL <b>${esc(cr.sql_version)}</b>` : "";
   $("coll").innerHTML = st.colls.map((c) => `<option>${esc(c.name)}</option>`).join("") || "<option>(no collections)</option>";
   // Deep link: ?collection=…&recording=…&start=…&end=… (sample offsets), e.g. from a Grafana table.
   const q = new URLSearchParams(location.search), want = q.get("collection");
@@ -159,10 +263,10 @@ async function selectRecording(id, range) {
   st.acq = acq;
   renderRecs();
   const r = st.rec;
-  $("meta").innerHTML = `<span><b>${esc(r.recording_id)}</b></span><span>${esc(r.channel)} · ${esc(r.unit)}</span><span>${fmt(r.sample_rate_hz, 1)} Hz</span>` +
+  $("meta").innerHTML = `<span><b>${esc(r.recording_id)}</b></span><span>${esc(r.channel)} · ${esc(r.unit)}</span><span>${fmtHz(r.sample_rate_hz)}</span>` +
     `<span>${r.samples.toLocaleString()} samples (${fmtT(r.samples)})</span><span>metadata ${esc(JSON.stringify(r.metadata))}</span>` +
     (st.acq.acquisition ? `<span>acquisition <b>${esc(st.acq.acquisition.acquisition_id)}</b>${st.acq.acquisition.origin_utc ? " · " + esc(st.acq.acquisition.origin_utc) : ""} · ` +
-      st.acq.channels.map((c) => `${esc(c.role)} ${fmt(c.sample_rate_hz, 0)} Hz ${esc(c.clock_source)}${c.offset_ns ? ` +${(c.offset_ns / 1e6).toFixed(1)} ms` : ""}${c.offset_uncertainty_ns ? ` ±${(c.offset_uncertainty_ns / 1e6).toFixed(1)} ms` : ""}`).join(", ") + "</span>" : "");
+      st.acq.channels.map((c) => `${esc(c.role)} ${fmtHz(c.sample_rate_hz)} ${esc(c.clock_source)}${c.offset_ns ? ` +${(c.offset_ns / 1e6).toFixed(1)} ms` : ""}${c.offset_uncertainty_ns ? ` ±${(c.offset_uncertainty_ns / 1e6).toFixed(1)} ms` : ""}`).join(", ") + "</span>" : "");
   $("compare").innerHTML = '<span class="empty">Click a segment in the segments lane.</span>';
   st.view = range ? [Math.max(0, range[0]), Math.min(r.samples, range[1])] : [0, Math.min(r.samples, 1 << 20)];
   await refresh();
@@ -181,6 +285,7 @@ async function refresh() {
     if (req !== st.req) return;
   } catch (e) { if (req === st.req) fail(e); }
   draw();
+  scheduleAnalysis();
 }
 
 function setup(canvas, h) {
@@ -215,7 +320,7 @@ function drawSiblings() {
   st.sib.forEach((sb, k) => {
     const [g, w, h] = setup(box.children[k], 90), top = 14, bot = h - 4;
     g.clearRect(0, 0, w, h); g.font = "11px system-ui"; g.fillStyle = css("--ink-2");
-    g.fillText(`${sb.c.role} · ${sb.c.channel} (${sb.c.unit}) · ${fmt(sb.c.sample_rate_hz, 0)} Hz`, PAD_L, 10);
+    g.fillText(`${sb.c.role} · ${sb.c.channel} (${sb.c.unit}) · ${fmtHz(sb.c.sample_rate_hz)}`, PAD_L, 10);
     if (sb.error) { g.fillStyle = css("--muted"); g.fillText(sb.error, PAD_L, 40); return; }
     const d = sb.d, lo = d.raw || d.min, hi = d.raw || d.max;
     let mn = Math.min(...lo), mx = Math.max(...hi); if (mn === mx) { mn -= 1; mx += 1; }
@@ -262,6 +367,7 @@ function lanesModel() {
 }
 const ROW = 22;
 function drawLanes() {
+  $("lanes").closest(".card").hidden = !(st.coll && st.coll.context);   // no context, no lanes
   const rows = lanesModel(), h = Math.max(1, rows.length) * ROW + 6;
   const [g, w] = setup($("lanes"), h);
   $("legend").innerHTML = rows.filter((r) => r.items).map((r) => `<span style="--c:${r.color}">${esc(r.name)}</span>`).join("");
@@ -309,7 +415,7 @@ $("lanes").addEventListener("mousemove", (ev) => {
 $("lanes").addEventListener("mouseleave", (ev) => tip(ev, null));
 $("lanes").addEventListener("click", async (ev) => { if (!st.ctx || st.ctx.recording.recording_id !== st.rec.recording_id) return;
   const h = laneHit(ev); if (!h) return;
-  if (h.row.segments) { st.seg = h.hit.segment_id; draw(); compare(h.hit); }
+  if (h.row.segments) { st.seg = h.hit.segment_id; draw(); showTab("compare"); compare(h.hit); }
   else if (h.row.labels && TOKEN) offerRetract(h.hit); });
 
 const wave = $("wave");
@@ -325,9 +431,9 @@ wave.addEventListener("mousemove", (ev) => {
     (st.sel ? `<br><span class="k">selection ${(st.sel[1] - st.sel[0]).toLocaleString()} samples</span>` : ""));
 });
 wave.addEventListener("mousedown", (ev) => { const rect = wave.getBoundingClientRect(); st.drag = Math.round(sOf(ev.clientX - rect.left, rect.width)); st.sel = null; });
-addEventListener("mouseup", () => { if (st.drag !== null) { st.drag = null; if (st.sel && st.sel[1] - st.sel[0] < 2) st.sel = null; draw(); } });
+addEventListener("mouseup", () => { if (st.drag !== null) { st.drag = null; if (st.sel && st.sel[1] - st.sel[0] < 2) st.sel = null; draw(); scheduleAnalysis(); } });
 wave.addEventListener("mouseleave", (ev) => tip(ev, null));
-wave.addEventListener("dblclick", () => { st.sel = null; draw(); });
+wave.addEventListener("dblclick", () => { st.sel = null; draw(); scheduleAnalysis(); });
 
 function setView(a, b) {
   const n = st.rec.samples, len = Math.max(64, Math.min(b - a, n, 1 << 22));
@@ -343,7 +449,7 @@ $("full").onclick = () => setView(0, 1 << 20);
 $("filter").oninput = renderRecs;
 $("recs").onclick = (ev) => { const el = ev.target.closest(".rec"); if (el) selectRecording(el.dataset.id).catch(fail); };
 $("coll").onchange = (ev) => selectCollection(ev.target.value).catch(fail);
-addEventListener("resize", () => draw());
+addEventListener("resize", () => { draw(); if (AN.spec) drawSpectrum(); if (AN.sgram) drawSpectrogram(); });
 
 // The leave-one-out quantile is coarse with few history segments: exceeding all of 7 happens by
 // chance one time in eight. Status badges therefore need at least MIN_CAL history segments.
@@ -404,6 +510,7 @@ async function compare(seg) {
 }
 $("similar").onclick = async () => {
   if (!st.sel) return;
+  showTab("similar");
   $("similarOut").innerHTML = '<span class="empty">Searching…</span>';
   try {
     const r = await get("/api/similar", { collection: st.coll.name, recording: st.rec.recording_id, start: st.sel[0], end: st.sel[1] });
@@ -452,6 +559,279 @@ function offerRetract(l) {
   $("lcancel").onclick = () => { f.hidden = true; };
   $("lretract").onclick = async () => { try { await post("/api/retract_label", { collection: st.coll.name, label_id: l.label_id }); f.hidden = true; await refresh(); } catch (e) { fail(e); } };
 }
+
+// ---- Analysis (#661): spectrum, spectrogram and indicators of the selection, or of the visible range without one.
+const AN = { tab: "spectrum", spec: null, sgram: null, cursor: { mode: "", f0: null, carrier: null }, fzoom: null, ydb: false, sgdb: true, timer: null, req: 0 };
+// Round tick values (1, 2 or 5 times a power of ten) covering [lo, hi], about n of them.
+function niceTicks(lo, hi, n) {
+  const raw = (hi - lo) / Math.max(1, n), p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  const step = (m <= 1.05 ? 1 : m <= 2.05 ? 2 : m <= 5.05 ? 5 : 10) * p, out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toPrecision(12));
+  return out;
+}
+const fmtF = (f) => f >= 1000 ? `${+(f / 1000).toPrecision(4)} kHz` : `${+f.toPrecision(4)} Hz`;
+const dB = (v) => `${Math.round(v) || 0} dB`;
+const useSel = () => !!(st.sel && st.sel[1] - st.sel[0] >= 16);
+const scopeRange = () => useSel() ? st.sel : st.view;
+const scopeText = () => { const [a, b] = scopeRange(); return `${useSel() ? "selection" : "visible range"} · ${fmtT(a)} – ${fmtT(b)} · ${(b - a).toLocaleString()} samples`; };
+function needSpectral(el) { el.innerHTML = `<span class="empty">Spectral analysis needs pg_morlet SQL 0.3.19 or later (morlet_spectrum); this database has ${esc(st.sqlver || "an older version")}.</span>`; }
+function showTab(t) {
+  AN.tab = t;
+  document.querySelectorAll(".tabs button[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== t; });
+  scheduleAnalysis(0);
+}
+document.querySelector(".tabs").addEventListener("click", (ev) => { const b = ev.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
+function scheduleAnalysis(ms = 250) { clearTimeout(AN.timer); AN.timer = setTimeout(() => runAnalysis().catch(fail), ms); }
+async function runAnalysis() {
+  if (!st.rec) return;
+  $("scope").textContent = ["spectrum", "spectrogram", "indicators"].includes(AN.tab) ? scopeText() : "";
+  if (AN.tab === "spectrum") return loadSpectrum();
+  if (AN.tab === "spectrogram") return loadSpectrogram();
+  if (AN.tab === "indicators") return loadIndicators();
+}
+const params = () => ({ collection: st.coll.name, recording: st.rec.recording_id, start: scopeRange()[0], end: scopeRange()[1] });
+// A response counts only if it is the latest request and the page still shows the recording it was asked for.
+const current = (req, p) => req === AN.req && st.rec && st.coll && st.coll.name === p.collection && st.rec.recording_id === p.recording;
+
+// Fault frequencies of a rolling bearing and a gear mesh from shaft speed (Hz) and geometry: the usual kinematic
+// formulas (no slip). Returns [] when the inputs are incomplete.
+function faultFrequencies(g) {
+  const fr = g.rpm / 60, out = [];
+  if (!(fr > 0)) return out;
+  out.push({ key: "1x", name: "shaft speed (1×)", f: fr });
+  if (g.balls > 0 && g.bd > 0 && g.pd > g.bd) {
+    const r = g.bd / g.pd * Math.cos((g.angle || 0) * Math.PI / 180);
+    out.push({ key: "BPFO", name: "outer race (BPFO)", f: g.balls / 2 * fr * (1 - r) });
+    out.push({ key: "BPFI", name: "inner race (BPFI)", f: g.balls / 2 * fr * (1 + r) });
+    out.push({ key: "BSF", name: "rolling element (BSF)", f: g.pd / (2 * g.bd) * fr * (1 - r * r) });
+    out.push({ key: "FTF", name: "cage (FTF)", f: fr / 2 * (1 - r) });
+  }
+  if (g.teeth > 0) out.push({ key: "GMF", name: "gear mesh (GMF)", f: g.teeth * fr });
+  return out;
+}
+const FF_COLORS = { "1x": "--ink-2", BPFO: "--s2", BPFI: "--s3", BSF: "--s7", FTF: "--s4", GMF: "--s5" };
+const ffOff = new Set();
+function geometry() { const n = (id) => parseFloat($(id).value); return { rpm: n("ffSpeed"), balls: n("ffBalls"), bd: n("ffBd"), pd: n("ffPd"), angle: n("ffAngle") || 0, teeth: n("ffTeeth"), harmonics: Math.max(1, Math.min(10, Math.round(n("ffHarm") || 3))) }; }
+["ffSpeed", "ffBalls", "ffBd", "ffPd", "ffAngle", "ffTeeth", "ffHarm", "spSpacing"].forEach((id) => $(id).addEventListener("input", () => drawSpectrum()));
+
+async function loadSpectrum() {
+  if (!st.spectral) return needSpectral($("spInfo"));
+  const req = ++AN.req, p = { ...params(), window: $("spWindow").value, scaling: $("spScaling").value };
+  if ($("spLines").value) p.lines = $("spLines").value;
+  if ($("spEnv").checked) p.envelope = $("spBand").value;
+  $("spInfo").textContent = "Computing…";
+  try { const r = await get("/api/spectrum", p); if (!current(req, p)) return;
+    if (!AN.spec || AN.spec.rid !== st.rec.recording_id) AN.fzoom = null;
+    AN.spec = r.spectrum; AN.spec.range = [r.start, r.end]; AN.spec.rid = st.rec.recording_id; }
+  catch (e) { if (current(req, p)) { AN.spec = null; $("spInfo").textContent = e.message; drawSpectrum(); } return; }
+  drawSpectrum();
+}
+const unitOf = (s) => s.value_scaling === "psd" ? `${s.unit}²/Hz` : s.unit;
+const toDb = (v, scaling) => v > 0 ? (scaling === "psd" ? 10 : 20) * Math.log10(v) : -Infinity;
+function peakNear(s, f) {   // the local maximum within ±3 bins of a frequency
+  const k0 = Math.round(f / s.bin_width_hz); let best = -1, bk = k0;
+  for (let k = Math.max(0, k0 - 3); k <= Math.min(s.spectrum.length - 1, k0 + 3); k++) if (s.spectrum[k] > best) { best = s.spectrum[k]; bk = k; }
+  return { k: bk, f: bk * s.bin_width_hz, v: best };
+}
+function markers(s) {
+  const fmax = (s.spectrum.length - 1) * s.bin_width_hz, out = [];
+  if (AN.cursor.f0) for (let h = 1; h * AN.cursor.f0 <= fmax && h <= 20; h++) out.push({ f: h * AN.cursor.f0, label: `${h}×`, color: css("--s2"), group: "harmonics" });
+  const df = parseFloat($("spSpacing").value);
+  if (AN.cursor.carrier && df > 0) for (let k = -5; k <= 5; k++) { const f = AN.cursor.carrier + k * df; if (f >= 0 && f <= fmax) out.push({ f, label: k === 0 ? "fc" : (k > 0 ? "+" : "") + k, color: css("--s3"), group: "sidebands" }); }
+  const g = geometry();
+  for (const ff of faultFrequencies(g)) { if (ffOff.has(ff.key)) continue;
+    for (let h = 1; h <= g.harmonics && h * ff.f <= fmax; h++) out.push({ f: h * ff.f, label: h === 1 ? ff.key : `${h}×${ff.key}`, color: css(FF_COLORS[ff.key]), group: ff.key }); }
+  return out;
+}
+const SP_L = 64, SP_R = 12, SP_T = 18, SP_B = 26;
+function specGeom(w, h, s) {
+  const n = s.spectrum.length, fmax = (n - 1) * s.bin_width_hz, [f0, f1] = AN.fzoom || [0, fmax];
+  const vals = s.spectrum.map((v) => AN.ydb ? toDb(v, s.value_scaling) : v);
+  const vis = vals.filter((v, k) => k * s.bin_width_hz >= f0 && k * s.bin_width_hz <= f1 && isFinite(v));
+  let hi = Math.max(...vis), lo = AN.ydb ? Math.max(Math.min(...vis), hi - 100) : 0; if (!(hi > lo)) hi = lo + 1;
+  const x = (f) => SP_L + (f - f0) / (f1 - f0) * (w - SP_L - SP_R), y = (v) => h - SP_B - (Math.max(lo, v) - lo) / (hi - lo) * (h - SP_T - SP_B);
+  return { n, fmax, f0, f1, vals, lo, hi, x, y, fOf: (px) => f0 + (px - SP_L) / (w - SP_L - SP_R) * (f1 - f0) };
+}
+function drawSpectrum() {
+  const [g, w, h] = setup($("spec"), 260); g.clearRect(0, 0, w, h);
+  const s = AN.spec; if (!s) { $("spChips").innerHTML = ""; $("spTable").innerHTML = ""; return; }
+  const G = specGeom(w, h, s);
+  g.font = "11px system-ui"; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const v = G.lo + (G.hi - G.lo) * i / 4, yy = Math.round(G.y(v)) + 0.5;
+    g.strokeStyle = css("--grid"); g.beginPath(); g.moveTo(SP_L, yy); g.lineTo(w - SP_R, yy); g.stroke();
+    g.fillStyle = css("--muted"); g.fillText(AN.ydb ? dB(v) : fmt(v, 3), 4, yy + 4); }
+  g.textAlign = "center"; niceTicks(G.f0, G.f1, 8).forEach((f) => { g.fillStyle = css("--muted"); g.fillText(fmtF(f), Math.max(SP_L + 16, Math.min(G.x(f), w - 30)), h - 8); }); g.textAlign = "left";
+  g.fillStyle = css("--muted"); g.fillText(`${AN.ydb ? "dB re 1 " : ""}${unitOf(s)}`, 4, 11);
+  const mk = markers(s), lastX = [-1e9, -1e9, -1e9];   // labels in three rows; one without room is left to the table
+  mk.slice().sort((p, q) => p.f - q.f).forEach((m) => { if (m.f < G.f0 || m.f > G.f1) return; const xx = Math.round(G.x(m.f)) + 0.5;
+    g.strokeStyle = m.color; g.setLineDash([3, 3]); g.lineWidth = 1.5; g.beginPath(); g.moveTo(xx, SP_T); g.lineTo(xx, h - SP_B); g.stroke(); g.setLineDash([]);
+    const tw = g.measureText(m.label).width + 6, row = lastX.findIndex((lx) => xx - lx >= 0);
+    if (row >= 0 && xx + tw < w - SP_R) { g.fillStyle = css("--ink-2"); g.fillText(m.label, xx + 3, SP_T + 2 + row * 11); lastX[row] = xx + tw; } });
+  g.save(); g.beginPath(); g.rect(SP_L, SP_T - 2, w - SP_L - SP_R, h - SP_T - SP_B + 4); g.clip();
+  g.strokeStyle = css("--series-1"); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  const k0 = Math.max(0, Math.floor(G.f0 / s.bin_width_hz)), k1 = Math.min(G.n - 1, Math.ceil(G.f1 / s.bin_width_hz)), px = w - SP_L - SP_R;
+  if (k1 - k0 > px * 2) {   // more bins than pixels: the maximum per pixel column, so no peak disappears
+    for (let c = 0; c < px; c++) { const a = k0 + Math.floor((k1 - k0) * c / px), b = k0 + Math.floor((k1 - k0) * (c + 1) / px);
+      let m = -Infinity; for (let k = a; k <= b; k++) m = Math.max(m, G.vals[k]); const xx = SP_L + c + 0.5;
+      c ? g.lineTo(xx, G.y(m)) : g.moveTo(xx, G.y(m)); }
+  } else for (let k = k0; k <= k1; k++) { const xx = G.x(k * s.bin_width_hz), yy = G.y(G.vals[k]); k === k0 ? g.moveTo(xx, yy) : g.lineTo(xx, yy); }
+  g.stroke();
+  if (AN.drag && AN.drag.b !== undefined) { g.fillStyle = css("--sel"); const a = Math.min(AN.drag.a, AN.drag.b), b = Math.max(AN.drag.a, AN.drag.b); g.fillRect(a, SP_T, b - a, h - SP_T - SP_B); }
+  g.restore();
+  $("spInfo").textContent = (s.envelope_band ? `envelope of ${fmtF(s.envelope_band[0])} – ${fmtF(s.envelope_band[1])} · ` : "") + `${s.segment_samples.toLocaleString()}-sample segments (${(s.segment_samples / 2.56).toFixed(0)} lines) · ${s.segments_averaged} averaged, ${Math.round(s.overlap_fraction * 100)} % overlap · ${s.window_function} window · resolution ${fmt(s.bin_width_hz, 3)} Hz (ENBW ${fmt(s.enbw_hz, 3)} Hz) · ${s.value_scaling} in ${unitOf(s)}` +
+    (s.interpretation_revision != null ? ` · interpretation revision ${s.interpretation_revision}` : "") + " · drag to zoom, double-click to reset";
+  const ffs = faultFrequencies(geometry());
+  $("spChips").innerHTML = ffs.map((f) => `<span class="chip${ffOff.has(f.key) ? " off" : ""}" data-k="${f.key}" style="--c:${css(FF_COLORS[f.key])}">${esc(f.name)} ${fmt(f.f, 2)} Hz</span>`).join("") +
+    (AN.cursor.f0 ? `<span class="chip" style="--c:${css("--s2")}">harmonics of ${fmt(AN.cursor.f0, 2)} Hz</span>` : "") +
+    (AN.cursor.carrier ? `<span class="chip" style="--c:${css("--s3")}">sidebands around ${fmt(AN.cursor.carrier, 2)} Hz</span>` : "");
+  const rows = mk.filter((m) => m.f <= G.fmax).sort((p, q) => p.f - q.f).slice(0, 40).map((m) => { const p = peakNear(s, m.f); return { ...m, p }; });
+  $("spTable").innerHTML = rows.length ? `<table style="margin-top:8px"><thead><tr><th>marker</th><th>frequency</th><th>nearest peak</th><th>value</th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${esc(r.label)}</td><td>${fmt(r.f, 2)} Hz</td><td>${fmt(r.p.f, 2)} Hz</td><td>${fmt(r.p.v, 4)} ${esc(unitOf(s))}</td></tr>`).join("") + "</tbody></table>" : "";
+  $("ffOut").innerHTML = ffs.length ? ffs.map((f) => `<div>${esc(f.name)}: <b>${fmt(f.f, 3)} Hz</b></div>`).join("") + '<div class="note">Kinematic frequencies without slip; kept in this page only.</div>'
+    : "Enter the shaft speed and the bearing geometry to mark its fault frequencies on the spectrum. Kept in this page only.";
+}
+$("spChips").addEventListener("click", (ev) => { const c = ev.target.closest(".chip[data-k]"); if (!c) return; ffOff.has(c.dataset.k) ? ffOff.delete(c.dataset.k) : ffOff.add(c.dataset.k); drawSpectrum(); });
+const spec = $("spec");
+spec.addEventListener("mousedown", (ev) => { if (!AN.spec) return; AN.drag = { a: ev.clientX - spec.getBoundingClientRect().left }; });
+spec.addEventListener("mousemove", (ev) => {
+  const s = AN.spec; if (!s) return; const rect = spec.getBoundingClientRect(), x = ev.clientX - rect.left;
+  if (AN.drag) { AN.drag.b = x; drawSpectrum(); }
+  const G = specGeom(rect.width, 260, s); if (x < SP_L) return tip(ev, null);
+  const p = peakNear(s, G.fOf(x)), db = toDb(p.v, s.value_scaling);
+  tip(ev, `${fmt(G.fOf(x), 2)} Hz<br>peak nearby <b>${fmt(p.f, 2)} Hz</b>: ${fmt(p.v, 4)} ${esc(unitOf(s))} <span class="k">(${isFinite(db) ? db.toFixed(1) : "−∞"} dB)</span>` +
+    (AN.cursor.mode ? `<br><span class="k">click to set the ${AN.cursor.mode === "harmonic" ? "fundamental" : "carrier"}</span>` : ""));
+});
+spec.addEventListener("mouseleave", (ev) => tip(ev, null));
+addEventListener("mouseup", (ev) => {
+  if (!AN.drag) return; const d = AN.drag; AN.drag = null; const s = AN.spec; if (!s) return;
+  const w = spec.getBoundingClientRect().width, G = specGeom(w, 260, s);
+  if (d.b !== undefined && Math.abs(d.b - d.a) > 6) { const f0 = G.fOf(Math.min(d.a, d.b)), f1 = G.fOf(Math.max(d.a, d.b)); AN.fzoom = [Math.max(0, f0), Math.min(G.fmax, f1)]; }
+  else if (AN.cursor.mode) { const p = peakNear(s, G.fOf(d.a)); if (AN.cursor.mode === "harmonic") AN.cursor.f0 = p.f; else AN.cursor.carrier = p.f; }
+  drawSpectrum();
+});
+spec.addEventListener("dblclick", () => { AN.fzoom = null; drawSpectrum(); });
+const group = (id, on) => $(id).addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (!b) return; $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); on(b); });
+group("spY", (b) => { AN.ydb = b.dataset.y === "db"; drawSpectrum(); });
+group("spMode", (b) => { AN.cursor.mode = b.dataset.m; spec.style.cursor = AN.cursor.mode ? "crosshair" : "default"; });
+group("sgY", (b) => { AN.sgdb = b.dataset.y === "db"; drawSpectrogram(); });
+$("spClear").onclick = () => { AN.cursor.f0 = null; AN.cursor.carrier = null; drawSpectrum(); };
+// The spectrum as CSV, made in the page: the parameters it was computed with as comment lines, then one row per bin.
+function spectrumCsv(s, rec, coll) {
+  const head = [`# MorletDB ${s.envelope_band ? `envelope spectrum (band ${s.envelope_band[0]}-${s.envelope_band[1]} Hz)` : "spectrum"} of ${coll} / ${rec.recording_id}, samples [${s.range[0]}, ${s.range[1]})`,
+    `# sample_rate_hz=${s.sample_rate_hz} segment=${s.segment_samples} segments_averaged=${s.segments_averaged} overlap=${s.overlap_fraction}`,
+    `# window=${s.window_function} scaling=${s.value_scaling} detrend=${s.trend_removal} bin_width_hz=${s.bin_width_hz} enbw_hz=${s.enbw_hz}`,
+    `# unit=${unitOf(s)} interpretation_revision=${s.interpretation_revision ?? ""}`, "frequency_hz,value"];
+  return head.concat(s.spectrum.map((v, k) => `${k * s.bin_width_hz},${v}`)).join("\n") + "\n";
+}
+$("spCsv").onclick = () => {
+  const s = AN.spec; if (!s) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([spectrumCsv(s, st.rec, st.coll.name)], { type: "text/csv" }));
+  a.download = `${st.rec.recording_id}_${s.range[0]}-${s.range[1]}_spectrum.csv`.replace(/[^\w.-]+/g, "_");
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+["spLines", "spWindow", "spScaling", "spEnv"].forEach((id) => $(id).addEventListener("change", () => loadSpectrum().catch(fail)));
+$("spBand").addEventListener("change", () => { if ($("spEnv").checked) loadSpectrum().catch(fail); });
+["sgLines", "sgWindow"].forEach((id) => $(id).addEventListener("change", () => loadSpectrogram().catch(fail)));
+$("sgRange").addEventListener("change", () => drawSpectrogram());
+
+async function loadSpectrogram() {
+  if (!st.spectral) return needSpectral($("sgInfo"));
+  const req = ++AN.req, c = $("sgram"), p = { ...params(), window: $("sgWindow").value, scaling: "rms",
+    columns: Math.max(50, Math.min(2000, Math.round(c.clientWidth - SP_L - SP_R))), bins: 300 };
+  if ($("sgLines").value) p.lines = $("sgLines").value;
+  $("sgInfo").textContent = "Computing…";
+  try { const r = await get("/api/spectrogram", p); if (!current(req, p)) return; AN.sgram = { ...r, window: p.window }; }
+  catch (e) { if (current(req, p)) { AN.sgram = null; $("sgInfo").textContent = e.message; drawSpectrogram(); } return; }
+  drawSpectrogram();
+}
+function seqColor(t) {   // the sequential ramp from --seq-lo (low) to --seq-hi (high), in the page's theme
+  const a = css("--seq-lo"), b = css("--seq-hi"), p = (h, i) => parseInt(h.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return `rgb(${[0, 1, 2].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t)).join(",")})`;
+}
+function drawSpectrogram() {
+  const [g, w, h] = setup($("sgram"), 300); g.clearRect(0, 0, w, h);
+  const r = AN.sgram; if (!r || !r.columns.length) return;
+  const cols = r.columns, nb = cols[0].spectrum.length, bw = cols[0].bin_width_hz, fmax = nb * bw, top = 8, bot = h - 24;
+  const t0 = cols[0].start_sample, t1 = cols[cols.length - 1].end_sample, x = (sm) => SP_L + (sm - t0) / (t1 - t0) * (w - SP_L - SP_R);
+  const conv = (v) => AN.sgdb ? (v > 0 ? 20 * Math.log10(v) : -Infinity) : v;
+  let hi = -Infinity; cols.forEach((c) => c.spectrum.forEach((v) => { hi = Math.max(hi, conv(v)); }));
+  if (!isFinite(hi)) hi = AN.sgdb ? 0 : 1;          // an all-zero interval (constant samples, mean removed)
+  const lo = AN.sgdb ? hi - parseFloat($("sgRange").value) : 0;
+  const img = g.createImageData(Math.max(1, Math.round(w - SP_L - SP_R)), Math.max(1, bot - top));
+  const lut = Array.from({ length: 256 }, (_, i) => seqColor(i / 255).match(/\d+/g).map(Number));
+  for (let px = 0; px < img.width; px++) {
+    const sm = t0 + (px + 0.5) / img.width * (t1 - t0); let ci = cols.findIndex((c) => c.end_sample > sm); if (ci < 0) ci = cols.length - 1;
+    const sp = cols[ci].spectrum;
+    for (let py = 0; py < img.height; py++) {
+      const k = Math.min(nb - 1, Math.floor((1 - (py + 0.5) / img.height) * nb)), t = Math.max(0, Math.min(1, ((conv(sp[k]) - lo) / (hi - lo || 1)) || 0));
+      const c = lut[Math.round(t * 255)], o = 4 * (py * img.width + px); img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+    }
+  }
+  // putImageData ignores the canvas transform: scale the image through an offscreen canvas
+  const off = document.createElement("canvas"); off.width = img.width; off.height = img.height; off.getContext("2d").putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = false; g.drawImage(off, SP_L, top, w - SP_L - SP_R, bot - top);
+  g.font = "11px system-ui"; g.fillStyle = css("--muted");
+  niceTicks(0, fmax, 5).forEach((f) => { const yy = bot - (bot - top) * f / fmax; g.fillText(fmtF(f), 4, yy + 4); });
+  const rate = st.rec.sample_rate_hz; g.textAlign = "center";
+  niceTicks(t0 / rate, t1 / rate, 6).forEach((sec) => g.fillText(fmtT(sec * rate), Math.max(SP_L + 16, Math.min(x(sec * rate), w - 30)), h - 8));
+  g.textAlign = "left";
+  $("sgLo").textContent = AN.sgdb ? dB(lo) : "0"; $("sgHi").textContent = AN.sgdb ? `${dB(hi)} re 1 ${cols[0].unit}` : `${fmt(hi, 3)} ${cols[0].unit}`;
+  const c0 = cols[0];
+  const per = [...new Set(cols.map((c) => c.segments_averaged))].sort((p, q) => p - q), avg = per.length > 1 ? `${per[0]}–${per[per.length - 1]}` : `${per[0]}`;
+  $("sgInfo").textContent = `${cols.length} columns · ${avg} averaged ${c0.segment_samples.toLocaleString()}-sample segment${per[per.length - 1] > 1 ? "s" : ""} each · ${fmt(bw, 2)} Hz per row` +
+    (c0.bin_factor > 1 ? ` (${c0.bin_factor} bins summed in power; the top row may cover fewer)` : "") + ` · ${r.window} window · RMS amplitude in ${c0.unit}` + (c0.interpretation_revision != null ? ` · interpretation revision ${c0.interpretation_revision}` : "");
+}
+$("sgram").addEventListener("mousemove", (ev) => {
+  const r = AN.sgram; if (!r || !r.columns.length) return; const rect = $("sgram").getBoundingClientRect(), xx = ev.clientX - rect.left, yy = ev.clientY - rect.top;
+  const cols = r.columns, t0 = cols[0].start_sample, t1 = cols[cols.length - 1].end_sample, top = 8, bot = 300 - 24;
+  if (xx < SP_L || yy < top || yy > bot) return tip(ev, null);
+  const sm = t0 + (xx - SP_L) / (rect.width - SP_L - SP_R) * (t1 - t0); let ci = cols.findIndex((c) => c.end_sample > sm); if (ci < 0) ci = cols.length - 1;
+  const nb = cols[ci].spectrum.length, k = Math.min(nb - 1, Math.floor((bot - yy) / (bot - top) * nb)), v = cols[ci].spectrum[k];
+  const nyq = cols[ci].sample_rate_hz / 2;
+  tip(ev, `${fmtT(cols[ci].start_sample)} – ${fmtT(cols[ci].end_sample)}<br>${fmt(k * cols[ci].bin_width_hz, 1)} – ${fmt(Math.min((k + 1) * cols[ci].bin_width_hz, nyq), 1)} Hz<br><b>${fmt(v, 4)} ${esc(cols[ci].unit)}</b> <span class="k">(${v > 0 ? (20 * Math.log10(v)).toFixed(1) : "−∞"} dB)</span>`);
+});
+$("sgram").addEventListener("mouseleave", (ev) => tip(ev, null));
+
+async function loadIndicators() {
+  if (!st.spectral) return needSpectral($("indOut"));
+  const req = ++AN.req, p = { ...params(), bands: $("indBands").value }; $("indOut").innerHTML = '<span class="empty">Computing…</span>';
+  try {
+    const r = await get("/api/indicators", p); if (!current(req, p)) return;
+    const i = r.indicators, u = esc(i.unit);
+    const kpi = (v, l, unit = "") => `<div class="kpi"><div class="v">${fmt(v, 4)}${unit ? `<span class="u">${unit}</span>` : ""}</div><div class="l">${l}</div></div>`;
+    $("indOut").innerHTML = `<div class="kpis">${kpi(i.rms, "RMS", u)}${kpi(i.peak, "peak", u)}${kpi(i.peak_to_peak, "peak-to-peak", u)}${kpi(i.crest_factor, "crest factor (peak / RMS)")}` +
+      `${kpi(i.kurtosis, "kurtosis (3 for Gaussian noise)")}${kpi(i.skewness, "skewness")}${kpi(i.mean, "mean", u)}</div>` +
+      (r.bands.length ? `<h2>Band RMS</h2><table><thead><tr><th>band</th><th>RMS</th><th>share of total power</th></tr></thead><tbody>` +
+        r.bands.map((b, k) => { const v = i.band_rms[k]; return `<tr><td>${b[0]} – ${b[1]} Hz</td><td>${fmt(v, 4)} ${u}</td><td>${v == null || !i.rms ? "—" : (100 * (v * v) / (i.rms * i.rms - i.mean * i.mean || 1)).toFixed(1) + " %"}</td></tr>`; }).join("") +
+        `</tbody></table><div class="note">From the Welch power density (Hann, half overlap, mean removed, ${i.band_segment.toLocaleString()}-sample segments). A band with no bin below half the sample rate shows —.</div>` : "") +
+      `<div class="note">${i.sample_count.toLocaleString()} samples · computed from the stored samples on request${i.interpretation_revision != null ? ` · interpretation revision ${i.interpretation_revision}` : ""}.</div>`;
+  } catch (e) { if (current(req, p)) $("indOut").innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+}
+$("indGo").onclick = () => loadIndicators().catch(fail);
+$("indBands").addEventListener("keydown", (ev) => { if (ev.key === "Enter") loadIndicators().catch(fail); });
+
+// ---- Fleet view: every visible collection at a glance.
+async function showView(v) {
+  $("navExplore").classList.toggle("on", v === "explore"); $("navFleet").classList.toggle("on", v === "fleet");
+  $("explore").hidden = v !== "explore"; $("fleet").hidden = v !== "fleet";
+  if (v !== "fleet") return draw();
+  $("fleet").innerHTML = '<span class="empty">Loading…</span>';
+  try {
+    const r = await get("/api/fleet", {}), cs = r.collections;
+    const sum = (k) => cs.reduce((a, c) => a + Number(c[k] || 0), 0), hours = sum("seconds") / 3600;
+    const kpi = (v, l, u = "") => `<div class="kpi"><div class="v">${v}${u ? `<span class="u">${u}</span>` : ""}</div><div class="l">${l}</div></div>`;
+    $("fleet").innerHTML = `<div class="kpis">${kpi(cs.length, "collections")}${kpi(sum("recordings").toLocaleString(), "recordings")}${kpi(hours >= 10 ? hours.toFixed(0) : hours.toFixed(2), "hours of waveform", "h")}` +
+      `${kpi((sum("samples") / 1e6).toFixed(1), "samples, lossless", "M")}${kpi(fmtHz(Math.max(0, ...cs.map((c) => c.max_rate_hz || 0))), "highest sample rate")}</div>` +
+      `<div class="card"><h2>Collections</h2><table><thead><tr><th>collection</th><th>recordings</th><th>channels</th><th>duration</th><th>highest rate</th><th>context</th><th>envelopes</th><th>acquisitions</th></tr></thead><tbody>` +
+      cs.map((c) => `<tr class="hit" data-c="${esc(c.name)}"><td>${esc(c.name)}</td><td>${Number(c.recordings).toLocaleString()}</td><td>${c.channels}</td><td>${(c.seconds / 3600).toFixed(2)} h</td><td>${fmtHz(c.max_rate_hz)}</td><td>${c.context ? "yes" : "—"}</td><td>${c.envelopes ? "yes" : "—"}</td><td>${c.acquisitions ? "yes" : "—"}</td></tr>`).join("") +
+      `</tbody></table><div class="note">Click a collection to explore it. Counts come from the recordings this role can read.</div></div>`;
+  } catch (e) { $("fleet").innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+}
+$("navExplore").onclick = () => showView("explore");
+$("navFleet").onclick = () => showView("fleet");
+$("fleet").addEventListener("click", (ev) => { const tr = ev.target.closest("tr[data-c]"); if (!tr) return; $("coll").value = tr.dataset.c; showView("explore"); selectCollection(tr.dataset.c).catch(fail); });
 
 loadCollections().catch(fail);
 </script>

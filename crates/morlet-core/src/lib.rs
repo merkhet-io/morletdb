@@ -10,6 +10,7 @@ pub mod morlet;
 /// this name so every `morlet_core::rawcodec::...` path still compiles.
 pub use grizzbit as rawcodec;
 pub mod segments;
+pub mod spectrum;
 pub mod transfer;
 pub mod values;
 use std::fmt;

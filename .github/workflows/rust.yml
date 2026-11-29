@@ -223,6 +223,17 @@ jobs:
         run: |
           cargo pgrx install --release --pg-config "$PG_CONFIG"
           cargo pgrx start pg17
+      - name: Test the viewer against the demo (spectral analysis included)
+        if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
+        env:
+          MORLET_VIEWER_TEST_DSN: host=localhost port=28817 dbname=viewer_demo user=runner
+        run: |
+          python -c 'import psycopg; c=psycopg.connect("host=localhost port=28817 dbname=postgres user=runner",autocommit=True); c.execute("DROP DATABASE IF EXISTS viewer_demo"); c.execute("CREATE DATABASE viewer_demo"); c.close()'
+          python -c 'import os,psycopg; c=psycopg.connect(os.environ["MORLET_VIEWER_TEST_DSN"],autocommit=True); c.execute("CREATE EXTENSION pg_morlet"); c.close()'
+          DATABASE_URL="$MORLET_VIEWER_TEST_DSN" python tools/viewer/demo.py
+          python -m unittest discover -v -s tools/viewer -p 'test_*.py' 2>&1 | tee viewer.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -q "skipped" viewer.log; then echo "::error::viewer tests were skipped"; exit 1; fi
       - name: Test the Shelly collector against the database (fake plug)
         if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
         env:
@@ -325,6 +336,7 @@ jobs:
           git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.4:refs/tags/v0.4.0-beta.4
           git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.5:refs/tags/v0.4.0-beta.5
           git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.6:refs/tags/v0.4.0-beta.6
+          git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.7:refs/tags/v0.4.0-beta.7
       - name: PostgreSQL 17.12
         id: pg
         uses: ./.github/actions/pgrx-postgres
@@ -363,11 +375,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/upgrade-releases
           key: upgrade-releases-${{ runner.os }}-${{ runner.arch }}-pg17.12-pgrx-${{ steps.pg.outputs.pgrx }}-${{ hashFiles('extensions/pg_morlet/tests/ci_local.sh') }}
-      - name: The 0.3.17 -> 0.3.18 update script is generated from the current sources
-        if: hashFiles('extensions/pg_morlet/sql/pg_morlet--0.3.17--0.3.18.sql') != ''
+      - name: The 0.3.18 -> 0.3.19 update script is generated from the current sources
+        if: hashFiles('extensions/pg_morlet/sql/pg_morlet--0.3.18--0.3.19.sql') != ''
         working-directory: extensions/pg_morlet
         run: |
-          if grep -q "^default_version = '0.3.18'" pg_morlet.control; then
+          if grep -q "^default_version = '0.3.19'" pg_morlet.control; then
             cargo pgrx schema pg17 --pg-config "$PG_CONFIG" -o "$RUNNER_TEMP/new.sql"
             python3 tests/gen_upgrade.py "$RUNNER_TEMP/new.sql" --check
           fi

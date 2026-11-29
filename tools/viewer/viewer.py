@@ -3,8 +3,9 @@
 
     DATABASE_URL=postgresql://... python tools/viewer/viewer.py [--port 8765]
 
-Binds to 127.0.0.1 only and answers only requests addressed to 127.0.0.1/localhost on its port
-(DNS-rebinding guard). Reads use read-only sessions (default_transaction_read_only) with a
+Binds to 127.0.0.1 by default and answers only requests addressed to 127.0.0.1/localhost on its
+port (DNS-rebinding guard). With --listen on another address (a container) every request also
+needs an access token, given once in the printed address and then kept as a cookie. Reads use read-only sessions (default_transaction_read_only) with a
 statement timeout. With --allow-labels it also accepts two writes, adding and retracting
 labels, on a separate connection; each write needs this run's random token (only the served
 page has it, sent as a custom header), a JSON body and, if the browser sends one, this
@@ -18,11 +19,13 @@ import argparse
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from http.cookies import SimpleCookie
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import numpy as np
 import psycopg
@@ -37,6 +40,47 @@ ENVELOPE_WINDOWS = (512, 1024, 2048, 4096, 8192, 16384, 32768)
 PUBLIC = ("name", "context", "envelopes", "acquisitions")
 SCORE_VALUES = ["duration_s", "std", "crest", "kurtosis"]   # evaluated default (C2, C3)
 LEVEL_VALUES = ["p75"]                                      # level signals such as current (C1)
+SPECTRUM_SPAN = 1 << 22     # samples per spectrum or indicator request (the SQL functions' limit)
+SPECTROGRAM_SPAN = 1 << 26  # samples per spectrogram request
+WINDOWS = ("hann", "hamming", "blackman-harris", "flattop", "rectangular")
+SCALINGS = ("amplitude", "rms", "psd")
+
+
+def spectral_args(q: dict, arg):
+    """The optional spectrum arguments of a request, validated before they reach SQL."""
+    out = {}
+    for k, cast in (("segment", int), ("lines", int), ("resolution_hz", float)):
+        v = q.get(k, [None])[0]
+        if v not in (None, ""):
+            out[k] = cast(v)
+    if len(out) > 1:
+        raise ValueError("give at most one of segment, lines and resolution_hz")
+    window, scaling = arg("window", str, "hann"), arg("scaling", str, "amplitude")
+    if window not in WINDOWS or scaling not in SCALINGS:
+        raise ValueError("unknown window or scaling")
+    overlap = arg("overlap", float, "0.5")
+    if not 0 <= overlap < 1:
+        raise ValueError("overlap must be in [0, 1)")
+    return out, window, scaling, overlap
+
+
+def parse_bands(text: str):
+    """Bands as "lo-hi,lo-hi" in Hz, for example "10-1000,1000-5000"."""
+    bands = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, sep, hi = part.partition("-")
+        if not sep:
+            raise ValueError(f"band {part!r}: use low-high in Hz")
+        lo, hi = float(lo), float(hi)
+        if not 0 <= lo < hi:
+            raise ValueError(f"band {part!r}: need 0 <= low < high")
+        bands.append([lo, hi])
+    if len(bands) > 32:
+        raise ValueError("at most 32 bands")
+    return bands
 
 
 def min_max_buckets(samples: np.ndarray, buckets: int):
@@ -109,7 +153,21 @@ def api(db: Database, path: str, q: dict):
 
     with db.connect() as conn:
         if path == "/api/collections":
-            return {"collections": [{k: c[k] for k in PUBLIC} for c in db.collections(conn)]}
+            spectral = conn.execute("SELECT to_regprocedure('public.morlet_spectrum(regclass,text,bigint,bigint,"
+                                    "integer,double precision,integer,double precision,text,text,text)') IS NOT NULL AS ok"
+                                    ).fetchone()["ok"]
+            version = conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'pg_morlet'").fetchone()
+            return {"collections": [{k: c[k] for k in PUBLIC} for c in db.collections(conn)],
+                    "spectral": spectral, "sql_version": version and version["extversion"]}
+        if path == "/api/fleet":
+            out = []
+            for c in db.collections(conn):
+                r = conn.execute(f"""SELECT count(*) AS recordings, count(DISTINCT channel) AS channels,
+                        coalesce(sum((checkpoint->>'end')::bigint), 0) AS samples,
+                        coalesce(sum((checkpoint->>'end')::bigint / sample_rate_hz), 0) AS seconds,
+                        max(sample_rate_hz) AS max_rate_hz FROM {c['name']}""").fetchone()
+                out.append({**{k: c[k] for k in PUBLIC}, **r})
+            return {"collections": out}
         coll = db.collection(conn, arg("collection"))
         name = coll["name"]
         if path == "/api/recordings":
@@ -208,6 +266,41 @@ def api(db: Database, path: str, q: dict):
                 WHERE recording_id = %s AND NOT retracted AND start_sample < %s AND end_sample > %s
                 ORDER BY start_sample LIMIT 5000""", (rec, end, start)).fetchall()
             return out
+        if path in ("/api/spectrum", "/api/spectrogram", "/api/indicators"):
+            start, end = max(0, arg("start", int)), min(meta["samples"], arg("end", int))
+            if end <= start:
+                raise ValueError("empty interval")
+            limit = SPECTROGRAM_SPAN if path == "/api/spectrogram" else SPECTRUM_SPAN
+            if end - start > limit:
+                raise ValueError(f"interval longer than {limit} samples; zoom in")
+            if path == "/api/indicators":
+                bands = parse_bands(arg("bands", str, ""))
+                row = conn.execute("SELECT * FROM morlet_interval_indicators(%s, %s, %s, %s, %s)",
+                                   (name, rec, start, end, bands or None)).fetchone()
+                return {"start": start, "end": end, "bands": bands, "indicators": row}
+            extra, window, scaling, overlap = spectral_args(q, arg)
+            named = "".join(f", {k} => %s" for k in extra)
+            common = (name, rec, start, end, *extra.values(), overlap, window, scaling)
+            if path == "/api/spectrum":
+                band = parse_bands(arg("envelope", str, ""))
+                if len(band) > 1:
+                    raise ValueError("give one envelope band, low-high in Hz")
+                if band:
+                    row = conn.execute(f"""SELECT * FROM morlet_envelope_spectrum(%s, %s, %s, %s, %s, %s{named},
+                                             overlap => %s, "window" => %s, scaling => %s)""",
+                                       (name, rec, start, end, *band[0], *extra.values(), overlap, window, scaling)
+                                       ).fetchone()
+                    row = {**row, "trend_removal": "mean", "envelope_band": band[0]}
+                else:
+                    row = conn.execute(f"""SELECT * FROM morlet_spectrum(%s, %s, %s, %s{named}, overlap => %s,
+                                             "window" => %s, scaling => %s)""", common).fetchone()
+                return {"start": start, "end": end, "spectrum": row}
+            columns = max(1, min(arg("columns", int, "600"), 2000))
+            bins = max(16, min(arg("bins", int, "256"), 2048))
+            rows = conn.execute(f"""SELECT * FROM morlet_spectrogram(%s, %s, %s, %s{named}, overlap => %s,
+                                      "window" => %s, scaling => %s, max_columns => %s, max_bins => %s)""",
+                                (*common, columns, bins)).fetchall()
+            return {"start": start, "end": end, "columns": rows}
         if path == "/api/similar":
             if not coll["envelopes"]:
                 raise ValueError("envelopes are not enabled for this collection (morlet_enable_envelopes)")
@@ -245,9 +338,18 @@ class Handler(BaseHTTPRequestHandler):
     db: Database = None
     port: int = 0
     token: str = None   # set only with --allow-labels
+    access: str = None  # set when listening beyond loopback: every request needs this token (cookie)
 
     def host_ok(self):
         return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+
+    def access_ok(self):
+        """Loopback-only servers rely on the Host check; a server reachable from other hosts (--listen 0.0.0.0, a
+        container) additionally needs the access token, which a Host header cannot fake."""
+        if not self.access:
+            return True
+        cookie = SimpleCookie(self.headers.get("Cookie") or "").get("morlet_access")
+        return cookie is not None and hmac.compare_digest(cookie.value, self.access)
 
     def log_message(self, fmt, *args):  # quiet; errors are returned to the page
         pass
@@ -267,6 +369,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():
             return self.send(421, b"misdirected request", "text/plain")
         url = urlparse(self.path)
+        if self.access:
+            q = parse_qs(url.query)
+            given = q.pop("access", [""])[0]
+            if given and hmac.compare_digest(given, self.access):   # the printed address: set the cookie, drop it
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"morlet_access={self.access}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Location", "/" + ("?" + urlencode(q, doseq=True) if q else ""))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if not self.access_ok():
+                return self.send(401, b"open the address the viewer printed at startup (it carries ?access=...)",
+                                 "text/plain")
         if url.path in ("/", "/index.html"):
             page = (HERE / "index.html").read_text().replace('<meta name="morlet-write" content="">',
                                                              f'<meta name="morlet-write" content="{self.token or ""}">')
@@ -284,6 +399,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if not self.access_ok():
+            return self.send(401, b'{"error": "missing access token"}', "application/json")
         origin = self.headers.get("Origin")
         allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
         if (not self.token or not self.host_ok() or (origin is not None and origin not in allowed)
@@ -306,6 +423,9 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--listen", default="127.0.0.1",
+                   help="address to bind (default 127.0.0.1). Any other address (a container: 0.0.0.0) also requires "
+                        "an access token: MORLET_VIEWER_ACCESS_TOKEN or a random one, printed in the address to open")
     p.add_argument("--dsn", default=os.environ.get("DATABASE_URL"))
     p.add_argument("--allow-labels", action="store_true",
                    help="allow adding and retracting labels from the page (the only writes)")
@@ -315,11 +435,18 @@ def main():
     Handler.db = Database(a.dsn)
     Handler.port = a.port
     Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
+    loopback = a.listen in ("127.0.0.1", "localhost", "::1")
+    configured = os.environ.get("MORLET_VIEWER_ACCESS_TOKEN") or ""
+    if configured and not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", configured):
+        p.error("MORLET_VIEWER_ACCESS_TOKEN must be 16 to 256 characters of A-Z, a-z, 0-9, '_' or '-' "
+                "(it goes into a URL and a cookie)")
+    Handler.access = None if loopback else (configured or secrets.token_urlsafe(24))
     with Handler.db.connect() as conn:
         conn.execute("SELECT morlet_version()")
-    server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    server = ThreadingHTTPServer((a.listen, a.port), Handler)
     mode = "labels can be added and retracted" if a.allow_labels else "read-only"
-    print(f"MorletDB viewer on http://127.0.0.1:{a.port} ({mode})", flush=True)
+    url = f"http://127.0.0.1:{a.port}" + (f"/?access={Handler.access}" if Handler.access else "")
+    print(f"MorletDB viewer on {url} ({mode}; listening on {a.listen})", flush=True)
     server.serve_forever()
 
 

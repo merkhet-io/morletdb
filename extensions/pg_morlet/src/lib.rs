@@ -776,6 +776,220 @@ fn morlet_envelope_distance(
         .unwrap_or_else(|_| pgrx::error!("envelope lengths differ or max_lag is too large"))
 }
 
+fn spectral_samples(raw: &[u8]) -> Vec<f64> {
+    if !raw.len().is_multiple_of(8) {
+        pgrx::error!("samples must be little-endian float64 bytes");
+    }
+    if raw.len() / 8 > morlet_core::spectrum::MAX_SPECTRUM_SAMPLES {
+        // refused before anything is allocated: these helpers can be called directly
+        pgrx::error!(
+            "{}",
+            morlet_core::spectrum::SpectrumError::TooManySamples(raw.len() / 8)
+        );
+    }
+    raw.chunks_exact(8)
+        .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+        .collect()
+}
+
+fn spectral_params(
+    segment: i32,
+    overlap: f64,
+    window: &str,
+    scaling: &str,
+    detrend: &str,
+) -> morlet_core::spectrum::Params {
+    use morlet_core::spectrum::{Detrend, Params, Scaling, Window};
+    let fail = |e: morlet_core::spectrum::SpectrumError| -> ! { pgrx::error!("{}", e) };
+    Params {
+        segment: usize::try_from(segment).unwrap_or(0),
+        overlap,
+        window: Window::parse(window).unwrap_or_else(|e| fail(e)),
+        scaling: Scaling::parse(scaling).unwrap_or_else(|e| fail(e)),
+        detrend: Detrend::parse(detrend).unwrap_or_else(|e| fail(e)),
+    }
+}
+
+/// The segment a spectrum of `samples` samples uses (#661): `segment` if given, else the one for `resolution_hz`, else
+/// the one for `lines` analysis lines (2.56 samples per line), else the default (the smallest power of two resolving
+/// 1 Hz or finer, no longer than the interval). At most one of the three may be given.
+#[pg_extern(immutable, parallel_safe)]
+fn morlet_spectrum_segment(
+    sample_rate_hz: f64,
+    samples: i64,
+    segment: Option<i32>,
+    resolution_hz: Option<f64>,
+    lines: Option<i32>,
+) -> i32 {
+    use morlet_core::spectrum as sp;
+    let given = [segment.is_some(), resolution_hz.is_some(), lines.is_some()]
+        .iter()
+        .filter(|b| **b)
+        .count();
+    if given > 1 {
+        pgrx::error!("give at most one of segment, resolution_hz and lines");
+    }
+    if !(sample_rate_hz.is_finite() && sample_rate_hz > 0.0) {
+        pgrx::error!("{}", sp::SpectrumError::SampleRate);
+    }
+    let n = if let Some(s) = segment {
+        s.max(0) as usize
+    } else if let Some(r) = resolution_hz {
+        sp::segment_for_resolution(sample_rate_hz, r).unwrap_or_else(|e| pgrx::error!("{}", e))
+    } else if let Some(l) = lines {
+        if l <= 0 {
+            pgrx::error!("lines must be positive");
+        }
+        sp::segment_for_lines(l as usize).unwrap_or_else(|e| pgrx::error!("{}", e))
+    } else {
+        sp::default_segment(
+            sample_rate_hz,
+            usize::try_from(samples.max(0)).unwrap_or(usize::MAX),
+        )
+    };
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// The distance in samples between the starts of consecutive segments (#661): `segment * (1 - overlap)`, rounded,
+/// at least 1, as the spectrum itself places them.
+#[pg_extern(immutable, parallel_safe, strict)]
+fn morlet_spectrum_step(segment: i32, overlap: f64) -> i32 {
+    if !(overlap.is_finite() && (0.0..1.0).contains(&overlap)) {
+        pgrx::error!("{}", morlet_core::spectrum::SpectrumError::Overlap);
+    }
+    let n = usize::try_from(segment).unwrap_or(0);
+    if !(morlet_core::spectrum::MIN_SEGMENT..=morlet_core::spectrum::MAX_SEGMENT).contains(&n)
+        || !n.is_power_of_two()
+    {
+        pgrx::error!("{}", morlet_core::spectrum::SpectrumError::Segment(n));
+    }
+    morlet_core::spectrum::segment_step(n, overlap) as i32
+}
+
+/// Welch spectrum of little-endian float64 samples (#661); `max_bins` > 0 sums power over adjacent bins until at most
+/// that many remain (`bin_factor` bins each). Used by `morlet_spectrum` and `morlet_spectrogram`.
+#[pg_extern(immutable, parallel_safe, strict)]
+#[allow(clippy::too_many_arguments)]
+fn morlet_spectrum_raw(
+    samples: &[u8],
+    sample_rate_hz: f64,
+    segment: i32,
+    overlap: f64,
+    window: &str,
+    scaling: &str,
+    detrend: &str,
+    max_bins: i32,
+) -> TableIterator<
+    'static,
+    (
+        name!(segments, i32),
+        name!(resolution_hz, f64),
+        name!(enbw_hz, f64),
+        name!(bin_factor, i32),
+        name!(values, Vec<f64>),
+    ),
+> {
+    let params = spectral_params(segment, overlap, window, scaling, detrend);
+    let x = spectral_samples(samples);
+    let s = morlet_core::spectrum::spectrum(&x, sample_rate_hz, params)
+        .unwrap_or_else(|e| pgrx::error!("{}", e));
+    let (values, factor) =
+        morlet_core::spectrum::reduce_bins(&s.values, params.scaling, max_bins.max(0) as usize);
+    TableIterator::once((
+        s.segments as i32,
+        s.resolution_hz,
+        s.enbw_hz,
+        factor as i32,
+        values,
+    ))
+}
+
+/// Envelope (demodulation) spectrum of little-endian float64 samples in the band [band_low_hz, band_high_hz) (#661).
+/// Used by `morlet_envelope_spectrum`.
+#[pg_extern(immutable, parallel_safe, strict)]
+#[allow(clippy::too_many_arguments)]
+fn morlet_envelope_spectrum_raw(
+    samples: &[u8],
+    sample_rate_hz: f64,
+    segment: i32,
+    overlap: f64,
+    window: &str,
+    scaling: &str,
+    band_low_hz: f64,
+    band_high_hz: f64,
+) -> TableIterator<
+    'static,
+    (
+        name!(segments, i32),
+        name!(resolution_hz, f64),
+        name!(enbw_hz, f64),
+        name!(values, Vec<f64>),
+    ),
+> {
+    let params = spectral_params(segment, overlap, window, scaling, "mean");
+    let s = morlet_core::spectrum::envelope_spectrum(
+        &spectral_samples(samples),
+        sample_rate_hz,
+        (band_low_hz, band_high_hz),
+        params,
+    )
+    .unwrap_or_else(|e| pgrx::error!("{}", e));
+    TableIterator::once((s.segments as i32, s.resolution_hz, s.enbw_hz, s.values))
+}
+
+/// Condition indicators of little-endian float64 samples (#661): sample count, mean, peak, peak-to-peak, RMS, crest
+/// factor, skewness and kurtosis (Pearson); NULL where undefined (crest factor of a zero interval, shape of a constant
+/// one).
+#[pg_extern(immutable, parallel_safe, strict)]
+fn morlet_indicators_raw(samples: &[u8]) -> Vec<Option<f64>> {
+    let i = morlet_core::spectrum::indicators(&spectral_samples(samples))
+        .unwrap_or_else(|e| pgrx::error!("{}", e));
+    [
+        i.sample_count as f64,
+        i.mean,
+        i.peak,
+        i.peak_to_peak,
+        i.rms,
+        i.crest_factor,
+        i.skewness,
+        i.kurtosis,
+    ]
+    .into_iter()
+    .map(|v| v.is_finite().then_some(v))
+    .collect()
+}
+
+/// RMS per frequency band [low, high) from the Welch PSD of little-endian float64 samples (#661); `bands` holds the
+/// pairs flattened. NULL for a band without a bin.
+#[pg_extern(immutable, parallel_safe, strict)]
+#[allow(clippy::too_many_arguments)]
+fn morlet_band_rms_raw(
+    samples: &[u8],
+    sample_rate_hz: f64,
+    segment: i32,
+    overlap: f64,
+    window: &str,
+    detrend: &str,
+    bands: Vec<Option<f64>>,
+) -> Vec<Option<f64>> {
+    let flat: Vec<f64> = bands
+        .into_iter()
+        .map(|v| v.unwrap_or_else(|| pgrx::error!("NULL band limits are unsupported")))
+        .collect();
+    if !flat.len().is_multiple_of(2) {
+        pgrx::error!("bands must be pairs [low, high)");
+    }
+    let pairs: Vec<(f64, f64)> = flat.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    let params = spectral_params(segment, overlap, window, "psd", detrend);
+    let s = morlet_core::spectrum::spectrum(&spectral_samples(samples), sample_rate_hz, params)
+        .unwrap_or_else(|e| pgrx::error!("{}", e));
+    morlet_core::spectrum::band_rms(&s, &pairs)
+        .unwrap_or_else(|e| pgrx::error!("{}", e))
+        .into_iter()
+        .map(|v| v.is_finite().then_some(v))
+        .collect()
+}
+
 /// Why `morlet_envelope_distance` gave its value for one pair (#573): the winning lag, the correlations and bounded
 /// contribution bins. A diagnostic of the similarity score, not of a fault's cause; search ranking never calls it.
 #[pg_extern(immutable, parallel_safe, strict)]
@@ -5291,6 +5505,246 @@ END $$"#).unwrap();
         // Enabling them again is a no-op.
         Spi::run("SELECT morlet_enable_chunk_summaries('sum_dflt')").unwrap();
     }
+    /// #661: the spectrum of a stored tone, through morlet_read_interval_raw: the right bin and amplitude, the
+    /// parameters used, the unit, and the ways of choosing a segment.
+    #[pg_test]
+    fn spectrum_of_a_stored_tone() {
+        Spi::run(
+            "CREATE FUNCTION pg_temp.spectral_error(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN ''; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+             SELECT morlet_create_stream_collection('public','spec'); SELECT morlet_start_recording('spec','A',5120,'vib','g');
+             SELECT morlet_append_chunks_raw('spec','A',0,morlet_float8_le_bytes(ARRAY(SELECT 0.7*sin(2*pi()*160*i/5120.0+0.3)
+               FROM generate_series(0,16383) i)),1000)",
+        )
+        .unwrap();
+        let row = Spi::get_one::<bool>(
+            "SELECT segment_samples=1024 AND segments_averaged=31 AND bin_width_hz=5 AND unit='g' AND window_function='hann'
+               AND value_scaling='amplitude' AND interpretation_revision IS NULL AND cardinality(spectrum)=513
+               AND abs(spectrum[33]-0.7)<1e-9 AND spectrum[33]=(SELECT max(v) FROM unnest(spectrum) v)
+             FROM morlet_spectrum('spec','A',0,16384,segment=>1024)",
+        )
+        .unwrap();
+        assert_eq!(row, Some(true));
+        // rms scaling and the derived segments: default (1 Hz or finer at 5120 Hz: 8192), by resolution, by lines
+        let sel = Spi::get_one::<bool>(
+            "SELECT (SELECT abs(spectrum[33]-0.7/sqrt(2))<1e-9 FROM morlet_spectrum('spec','A',0,16384,segment=>1024,scaling=>'rms'))
+               AND (SELECT segment_samples FROM morlet_spectrum('spec','A',0,16384))=8192
+               AND (SELECT segment_samples FROM morlet_spectrum('spec','A',0,4000))=2048
+               AND (SELECT segment_samples FROM morlet_spectrum('spec','A',0,16384,resolution_hz=>2.5))=2048
+               AND (SELECT segment_samples FROM morlet_spectrum('spec','A',0,16384,lines=>1600))=4096
+               AND (SELECT abs(sum(v)*min(bin_width_hz)-0.245)<0.01 FROM morlet_spectrum('spec','A',0,16384,segment=>1024,
+                      scaling=>'psd'), unnest(spectrum) v)",
+        )
+        .unwrap();
+        assert_eq!(sel, Some(true));
+        // a long zero recording for the spectrogram's per-column work limit
+        Spi::run(
+            "SELECT morlet_start_recording('spec','L',5120,'vib','g'); SELECT morlet_append_chunks_raw('spec','L',0,morlet_float8_le_bytes(array_fill(0::float8,ARRAY[120000])),1000)",
+        )
+        .unwrap();
+        for (q, msg) in [
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,16384,segment=>1024,lines=>100)",
+                "at most one",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,16384,segment=>1000)",
+                "power of two",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,16384,\"window\"=>'kaiser')",
+                "unknown window",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,500,segment=>1024)",
+                "fewer than one segment",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,20000)",
+                "exceeds recording length",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','B',0,100)",
+                "does not exist or is not visible",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,5000000)",
+                "1..4194304",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,16384,overlap=>1)",
+                "overlap",
+            ),
+            (
+                "SELECT * FROM morlet_spectrogram('spec','A',0,16384,segment=>1000,overlap=>0.99999)",
+                "power of two",
+            ),
+            ("SELECT morlet_spectrum_step(1000000000, 0.99999)", "power of two"),
+            (
+                // 118,977 segments of 1024 in one column: within the spectrogram's 2^28, over the column's 2^26
+                "SELECT * FROM morlet_spectrogram('spec','L',0,120000,segment=>1024,overlap=>0.9995,max_columns=>1)",
+                "a column of",
+            ),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,16384,segment=>8192,overlap=>0.9999)",
+                "work limit",
+            ),
+        ] {
+            let err =
+                Spi::get_one_with_args::<String>("SELECT pg_temp.spectral_error($1)", &[q.into()])
+                    .unwrap()
+                    .unwrap();
+            assert!(err.contains(msg), "{q}: {err}");
+        }
+    }
+
+    /// #661: the envelope spectrum of a stored amplitude-modulated carrier shows the modulation, not the carrier.
+    #[pg_test]
+    fn envelope_spectrum_of_a_modulated_carrier() {
+        Spi::run(
+            "CREATE FUNCTION pg_temp.spectral_error(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN ''; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+             SELECT morlet_create_stream_collection('public','envs'); SELECT morlet_start_recording('envs','A',16384,'vib','g');
+             SELECT morlet_append_chunks_raw('envs','A',k*16384,morlet_float8_le_bytes(ARRAY(SELECT (1+0.4*sin(2*pi()*90*i/16384.0))
+               *sin(2*pi()*3000*i/16384.0) FROM generate_series(k*16384,k*16384+16383) i)),16384) FROM generate_series(0,3) k",
+        )
+        .unwrap();
+        let row = Spi::get_one::<bool>(
+            "SELECT segment_samples=16384 AND bin_width_hz=1 AND band_from_hz=2000 AND band_to_hz=4000 AND unit='g'
+               AND abs(spectrum[91]-0.4)<2e-3 AND spectrum[91]=(SELECT max(v) FROM unnest(spectrum[3:]) v)
+             FROM morlet_envelope_spectrum('envs','A',0,65536,2000,4000,segment=>16384,\"window\"=>'flattop')",
+        )
+        .unwrap();
+        assert_eq!(row, Some(true));
+        let err = Spi::get_one::<String>(
+            "SELECT pg_temp.spectral_error($$SELECT * FROM morlet_envelope_spectrum('envs','A',0,65536,4000,9000)$$)",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(err.contains("envelope band"), "{err}");
+    }
+
+    /// #661: spectrogram columns average consecutive segments, reduce bins in power and are read one by one.
+    #[pg_test]
+    fn spectrogram_columns_average_segments() {
+        Spi::run(
+            "SELECT morlet_create_stream_collection('public','sg'); SELECT morlet_start_recording('sg','A',4096,'vib','g');
+             SELECT morlet_append_chunks_raw('sg','A',0,morlet_float8_le_bytes(ARRAY(SELECT CASE WHEN i<32768
+               THEN sin(2*pi()*100*i/4096.0) ELSE sin(2*pi()*1000*i/4096.0) END FROM generate_series(0,65535) i)),1000)",
+        )
+        .unwrap();
+        // 1024-sample segments at half overlap: 127 segments; 10 columns of 13 (the last 10); 513 bins kept whole
+        // (the default max_bins, 512, would sum them in pairs)
+        let shape = Spi::get_one::<bool>(
+            "SELECT count(*)=10 AND sum(segments_averaged)=127 AND min(start_sample)=0 AND max(end_sample)<=65536
+               AND bool_and(bin_factor=1 AND cardinality(spectrum)=513 AND bin_width_hz=4)
+             FROM morlet_spectrogram('sg','A',0,65536,segment=>1024,max_columns=>10,max_bins=>513)",
+        )
+        .unwrap();
+        assert_eq!(shape, Some(true));
+        // the tone moves from 100 Hz (bin 25) to 1000 Hz (bin 250) halfway
+        let moves = Spi::get_one::<bool>(
+            "SELECT (SELECT spectrum[26] FROM morlet_spectrogram('sg','A',0,65536,segment=>1024,max_columns=>10,max_bins=>513) WHERE column_index=0)>0.99
+               AND (SELECT spectrum[251] FROM morlet_spectrogram('sg','A',0,65536,segment=>1024,max_columns=>10,max_bins=>513) WHERE column_index=9)>0.99",
+        )
+        .unwrap();
+        assert_eq!(moves, Some(true));
+        // fewer bins: power summed over runs of 9 (513 -> 57), and the column equals the spectrum of its own samples
+        let reduced = Spi::get_one::<bool>(
+            "SELECT bool_and(bin_factor=9 AND cardinality(spectrum)=57 AND bin_width_hz=36)
+             FROM morlet_spectrogram('sg','A',0,65536,segment=>1024,max_columns=>10,max_bins=>60)",
+        )
+        .unwrap();
+        assert_eq!(reduced, Some(true));
+        let same = Spi::get_one::<bool>(
+            "SELECT g.spectrum=s.spectrum AND g.segments_averaged=s.segments_averaged
+             FROM morlet_spectrogram('sg','A',0,65536,segment=>1024,max_columns=>10,max_bins=>513) g,
+               LATERAL morlet_spectrum('sg','A',g.start_sample,g.end_sample,segment=>1024) s WHERE g.column_index=3",
+        )
+        .unwrap();
+        assert_eq!(same, Some(true));
+    }
+
+    /// #661: indicators against closed forms, band RMS of two tones, undefined values as NULL, and refusals.
+    #[pg_test]
+    fn interval_indicators_and_band_rms() {
+        Spi::run(
+            "CREATE FUNCTION pg_temp.spectral_error(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN ''; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+             SELECT morlet_create_stream_collection('public','ind'); SELECT morlet_start_recording('ind','A',4096,'vib','g');
+             SELECT morlet_append_chunks_raw('ind','A',0,morlet_float8_le_bytes(ARRAY(SELECT sin(2*pi()*100*i/4096.0)
+               +0.5*sin(2*pi()*1000*i/4096.0+0.2) FROM generate_series(0,65535) i)),1000);
+             SELECT morlet_start_recording('ind','S',4096,'vib','g');
+             SELECT morlet_append_chunks_raw('ind','S',0,morlet_float8_le_bytes(ARRAY(SELECT 2*sin(2*pi()*16*i/4096.0)
+               FROM generate_series(0,4095) i)),1000);
+             SELECT morlet_start_recording('ind','Z',4096,'vib','g');
+             SELECT morlet_append_chunks_raw('ind','Z',0,morlet_float8_le_bytes(array_fill(0::float8,ARRAY[100])),100)",
+        )
+        .unwrap();
+        let sine = Spi::get_one::<bool>(
+            "SELECT sample_count=4096 AND abs(rms-sqrt(2))<1e-9 AND abs(crest_factor-sqrt(2))<1e-6 AND abs(kurtosis-1.5)<1e-9
+               AND abs(skewness)<1e-9 AND abs(peak_to_peak-4)<1e-6 AND band_rms IS NULL AND band_segment IS NULL AND unit='g'
+             FROM morlet_interval_indicators('ind','S',0,4096)",
+        )
+        .unwrap();
+        assert_eq!(sine, Some(true));
+        let bands = Spi::get_one::<bool>(
+            "SELECT abs(band_rms[1]-1/sqrt(2))<1e-3 AND abs(band_rms[2]-0.5/sqrt(2))<1e-3 AND band_rms[3]<1e-6
+               AND band_rms[4] IS NULL AND band_segment=4096
+             FROM morlet_interval_indicators('ind','A',0,65536,ARRAY[[50,200],[900,1100],[1500,1600],[3000,3001]])",
+        )
+        .unwrap();
+        assert_eq!(bands, Some(true));
+        let zero = Spi::get_one::<bool>(
+            "SELECT rms=0 AND crest_factor IS NULL AND kurtosis IS NULL AND skewness IS NULL FROM morlet_interval_indicators('ind','Z',0,100)",
+        )
+        .unwrap();
+        assert_eq!(zero, Some(true));
+        for (q, msg) in [
+            (
+                "SELECT * FROM morlet_interval_indicators('ind','A',0,65536,ARRAY[1,2,3])",
+                "n x 2",
+            ),
+            (
+                "SELECT * FROM morlet_interval_indicators('ind','A',0,65536,ARRAY[[200,50]])",
+                "pairs [low, high)",
+            ),
+            (
+                "SELECT * FROM morlet_interval_indicators('ind','A',0,70000)",
+                "exceeds recording length",
+            ),
+        ] {
+            let err =
+                Spi::get_one_with_args::<String>("SELECT pg_temp.spectral_error($1)", &[q.into()])
+                    .unwrap()
+                    .unwrap();
+            assert!(err.contains(msg), "{q}: {err}");
+        }
+    }
+
+    /// #661: spectral functions read with the caller's privileges, like morlet_read_interval_raw.
+    #[pg_test]
+    fn spectral_functions_need_read_access() {
+        Spi::run(
+            "CREATE FUNCTION pg_temp.spectral_error(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN ''; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+             SELECT morlet_create_stream_collection('public','spriv'); SELECT morlet_start_recording('spriv','A',1024,'vib','g');
+             SELECT morlet_append_chunks_raw('spriv','A',0,morlet_float8_le_bytes(ARRAY(SELECT sin(i/3.0) FROM generate_series(0,4095) i)),1000);
+             CREATE ROLE spriv_nobody; GRANT EXECUTE ON FUNCTION pg_temp.spectral_error(text) TO spriv_nobody;
+             DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO spriv_nobody', pg_my_temp_schema()::regnamespace); END $$;
+             SET LOCAL ROLE spriv_nobody",
+        )
+        .unwrap();
+        for q in [
+            "SELECT * FROM morlet_spectrum('spriv','A',0,4096)",
+            "SELECT * FROM morlet_spectrogram('spriv','A',0,4096)",
+            "SELECT * FROM morlet_interval_indicators('spriv','A',0,4096)",
+        ] {
+            let err =
+                Spi::get_one_with_args::<String>("SELECT pg_temp.spectral_error($1)", &[q.into()])
+                    .unwrap()
+                    .unwrap();
+            assert!(err.contains("permission denied"), "{q}: {err}");
+        }
+        Spi::run("RESET ROLE").unwrap();
+    }
+
     /// #346: the fast path of morlet_interval_stats returns exactly what the general path returns, for intervals that
     /// cut chunks, lie inside one, span many, meet chunks without summaries, or end at the recording's end; and
     /// requests the fast path does not take still raise the general path's errors.

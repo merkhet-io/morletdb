@@ -11,6 +11,11 @@ vibration, idle current), part 7 chatter in N20 (a growing resonance, a current 
 Context is added once per acquisition in acquisition time and mapped to both channels;
 segments (trimmed by each channel's clock uncertainty), simple-v1 values, an air-cut label
 and vibration envelopes are built through the public SQL API. Synthetic: for showing the viewer, not evidence.
+
+A second collection, demo_bearing, holds two 30 s recordings of one pump's drive-end bearing at 25.6 kHz, two weeks
+apart: healthy, then with an outer-race defect (impacts at the outer-race frequency ringing a 3.2 kHz resonance). Their
+metadata records the shaft speed (1476 rpm) and the bearing geometry (9 rolling elements, 7.94 mm, pitch 39.04 mm,
+0 degrees) to enter in the spectrum's fault-frequency panel, which then marks the outer-race frequency at 88.2 Hz.
 """
 import json
 import os
@@ -65,6 +70,51 @@ def append(conn, rid, x, quantum):
     return len(q)
 
 
+BEARING = "demo_bearing"
+BEARING_RATE, BEARING_SECONDS, SHAFT_RPM = 25600.0, 30.0, 1476.0
+GEOMETRY = {"rolling_elements": 9, "element_diameter_mm": 7.94, "pitch_diameter_mm": 39.04, "contact_angle_deg": 0.0}
+
+
+def bpfo(rpm=SHAFT_RPM, g=GEOMETRY):
+    """Outer-race frequency in Hz (kinematic, no slip)."""
+    r = g["element_diameter_mm"] / g["pitch_diameter_mm"] * np.cos(np.radians(g["contact_angle_deg"]))
+    return g["rolling_elements"] / 2 * rpm / 60 * (1 - r)
+
+
+def bearing_vibration(defect, rng):
+    """A pump bearing: running speed and two harmonics, broadband noise and, with a defect, decaying impacts at the
+    outer-race frequency (1 % jitter, as slip gives) that ring a 3.2 kHz structural resonance."""
+    n = int(BEARING_RATE * BEARING_SECONDS)
+    t = np.arange(n) / BEARING_RATE
+    fr = SHAFT_RPM / 60
+    x = 0.20 * np.sin(2 * np.pi * fr * t + 0.4) + 0.06 * np.sin(2 * np.pi * 2 * fr * t) + 0.03 * np.sin(2 * np.pi * 3 * fr * t)
+    x += rng.normal(0, 0.05, n)
+    if defect:
+        period, k = 1 / bpfo(), np.arange(int(0.004 * BEARING_RATE)) / BEARING_RATE
+        ring = np.exp(-k / 0.0006) * np.sin(2 * np.pi * 3200 * k)
+        at = 0.01
+        while at < BEARING_SECONDS - 0.01:
+            i = int(at * BEARING_RATE)
+            x[i:i + len(ring)] += 0.9 * (1 + 0.2 * rng.standard_normal()) * ring[:n - i]
+            at += period * (1 + 0.01 * rng.standard_normal())
+    return x
+
+
+def bearing_demo(conn):
+    rng = np.random.default_rng(11)          # its own generator: the spindle demo above is unchanged
+    for t in ("_envelopes", "_chunks", "_segments", ""):
+        conn.execute(f"DROP TABLE IF EXISTS {BEARING}{t} CASCADE")
+    conn.execute("SELECT morlet_create_stream_collection('public', %s)", (BEARING,))
+    for rid, when, defect in (("pump-7-de-2026-10-01", "2026-10-01", False), ("pump-7-de-2026-10-15", "2026-10-15", True)):
+        meta = json.dumps({"asset": "pump-7", "position": "drive end", "date": when, "shaft_speed_rpm": SHAFT_RPM,
+                           "bearing": GEOMETRY, "synthetic": True})
+        conn.execute("SELECT morlet_start_recording(%s,%s,%s,'drive_end_vib','g',%s,512,256,'zscore','none',0.0001)",
+                     (BEARING, rid, BEARING_RATE, meta))
+        q = np.round(bearing_vibration(defect, rng) / 0.0001) * 0.0001
+        for s in range(0, len(q), 32768):
+            conn.execute("SELECT morlet_append_chunk(%s,%s,%s,%s::float8[])", (BEARING, rid, s, q[s:s + 32768].tolist()))
+
+
 def main():
     dsn = os.environ.get("DATABASE_URL") or sys.exit("set DATABASE_URL")
     rng = np.random.default_rng(7)
@@ -111,7 +161,9 @@ def main():
                     a, e = conn.execute("SELECT start_sample,end_sample FROM morlet_time_to_samples(%s,%s,%s,%s)",
                                         (rate, offset, *n30)).fetchone()
                     conn.execute("SELECT morlet_add_label(%s,%s,%s,%s,'air_cut','synthetic demo')", (COLL, rid, a, e))
+        bearing_demo(conn)
     print(f"created {COLL}: 8 acquisitions x 2 channels with context, segments, values, envelopes and an air-cut label")
+    print(f"created {BEARING}: a healthy and a defective drive-end bearing, 30 s at 25.6 kHz (outer race {bpfo():.1f} Hz)")
 
 
 if __name__ == "__main__":

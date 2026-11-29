@@ -1,0 +1,148 @@
+# Spectral analysis (experimental, SQL 0.3.19)
+
+Spectra, spectrograms and condition indicators of stored recordings, computed on request (#661). They read the samples
+through `morlet_read_interval_raw`, so a caller sees exactly what that read allows: the same visibility (row security,
+table privileges), the same coverage checks and the same errors. Nothing is stored, resampled or interpolated, and the
+samples are used exactly as stored, signed zero included. The viewer builds on these functions
+([tools/viewer](../tools/viewer/README.md)).
+
+The functions need a collection with encoded chunks, as every collection created since SQL 0.2 has. On a legacy
+collection without them they refuse, with the raw read's message, rather than read it another way.
+
+```sql
+-- the spectrum of the first 30 s of a 25.6 kHz recording, 12,800 lines, peak amplitude in the recording's unit
+SELECT segment_samples, segments_averaged, bin_width_hz, unit, spectrum[1:10]
+FROM morlet_spectrum('public.demo_bearing', 'pump-7-de-2026-10-15', 0, 768000, lines => 12800);
+
+-- a spectrogram: at most 600 columns of averaged segments, 256 values per column
+SELECT column_index, start_sample, end_sample, spectrum
+FROM morlet_spectrogram('public.demo_bearing', 'pump-7-de-2026-10-15', 0, 768000, lines => 800,
+                        max_columns => 600, max_bins => 256);
+
+-- condition indicators and band RMS (bands as an n x 2 array of [low, high) in Hz)
+SELECT rms, peak, crest_factor, kurtosis, band_rms
+FROM morlet_interval_indicators('public.demo_bearing', 'pump-7-de-2026-10-15', 0, 768000,
+                                ARRAY[[10, 1000], [2000, 5000]]);
+```
+
+## Spectrum
+
+`morlet_spectrum(collection, recording, start, end, segment, resolution_hz, lines, overlap, window, scaling, detrend)`
+
+Welch's method over the half-open sample interval `[start, end)`:
+1. The interval is cut into segments of `segment` samples (a power of two, 16 to 131,072). They start every
+   `round(segment × (1 − overlap))` samples (overlap in [0, 1), default 0.5), as many whole segments as fit.
+2. Each segment is detrended: `mean` (default), `linear` (least-squares line) or `none`.
+3. Each segment is multiplied by the window. Windows are periodic: `hann` (default), `hamming`, `blackman-harris`
+   (4 terms), `flattop` (5 terms) or `rectangular`.
+4. The power spectra |X_k|² of the segments are averaged, giving `segment / 2 + 1` one-sided bins at
+   `k × sample_rate / segment` Hz.
+
+`scaling` selects the values:
+
+| scaling | value of bin k | unit |
+|---|---|---|
+| `amplitude` (default) | `2 · sqrt(mean |X_k|²) / Σw`: the peak amplitude of a sinusoid centred on the bin | the recording's unit |
+| `rms` | the amplitude divided by √2: that sinusoid's RMS | the recording's unit |
+| `psd` | `2 · mean |X_k|² / (rate · Σw²)`: one-sided power spectral density | unit²/Hz |
+
+DC and the Nyquist bin are not doubled. With `psd` and the `rectangular` window without overlap, the sum of the values
+times `bin_width_hz` is exactly the variance of the detrended samples (Parseval). With other windows it is the
+window-weighted power of the segments: for stationary signals, such as noise, it estimates the variance, but it does not
+equal it for any particular interval. A tone between two bins loses amplitude in every window except `flattop` (less than
+0.02 dB there; Hann loses about 1.4 dB). Use `flattop` to read amplitudes, `hann` to separate close frequencies.
+
+**Segment.** Give at most one of:
+- `segment`: in samples;
+- `resolution_hz`: the smallest power of two with `rate / segment ≤ resolution_hz`;
+- `lines`: the usual 2.56 samples per analysis line, so 3,200 lines are 8,192 samples.
+
+Without any, the segment is the smallest power of two that resolves 1 Hz or finer at the recording's sample rate,
+shortened to the largest power of two that fits the interval. That is 1,024 samples at 1 kHz, 8,192 at 5.12 kHz and
+65,536 at 64 kHz. The result depends only on the arguments: there is no server setting.
+
+**Result.** One row: `sample_rate_hz`, `segment_samples`, `segments_averaged`, `overlap_fraction`, `bin_width_hz`,
+`enbw_hz` (the window's equivalent noise bandwidth in Hz), `window_function`, `value_scaling`, `trend_removal`,
+`unit`, `interpretation_revision` (NULL without interpretation history) and `spectrum` (the values, bin 0 first).
+
+**Limits.** At most 4,194,304 samples per interval, and at most 67,108,864 transformed samples per call (segments ×
+segment length), so heavy overlap cannot turn one call into millions of transforms. An interval shorter than one
+segment, a segment that is not a power of two, an unknown window, scaling or detrend, two segment choices at once, or
+too much work are refused, never adjusted. The automatic segment resolves 1 Hz or finer only up to 131,072 Hz (the
+largest segment, 131,072 samples) and only when the interval holds a whole segment of that length; otherwise it is
+coarser, and `bin_width_hz` says how coarse.
+
+## Envelope spectrum
+
+`morlet_envelope_spectrum(collection, recording, start, end, band_low_hz, band_high_hz, segment, resolution_hz, lines,
+overlap, window, scaling)`
+
+Bearing and gear defects produce short impacts that ring a structural resonance. Their repetition rate (the outer-race
+frequency, for example) hardly shows in the plain spectrum, but it does show in the spectrum of the resonance's
+envelope. The steps for each segment, placed as for the spectrum:
+1. Remove the mean and transform.
+2. Keep only the bins in `[band_low_hz, band_high_hz)` as an analytic signal (the negative frequencies dropped, the
+   positive ones doubled). This is a rectangular filter in the segment's frequency domain.
+3. Transform back; the magnitude is the envelope.
+4. Remove the envelope's mean, apply the window, and average its power spectrum. Scaling is as for `morlet_spectrum`.
+
+A carrier amplitude-modulated by `1 + m·sin(2π f t)` gives the value m at f with amplitude scaling, provided the band keeps
+the carrier and both sidebands well inside its edges and the window and resolution resolve f; the tests check this.
+Bins outside the band, energy leaking across its edges and sidebands that fall outside it change the recovered depth.
+Choose the band around the resonance the impacts excite, for example from the spectrogram. The band must lie within
+`0 <= low < high <= half the sample rate`.
+
+The result row is that of `morlet_spectrum` without `trend_removal` (the envelope always has its mean removed), with
+`band_from_hz` and `band_to_hz` added.
+
+## Spectrogram
+
+`morlet_spectrogram(…same arguments…, max_columns => 800, max_bins => 512)`
+
+The interval's segments are placed as for the spectrum and grouped into at most `max_columns` (1 to 4,096) columns of
+consecutive segments. Each column is the averaged spectrum of its group: columns are never subsampled, so a short event
+still contributes to the column that holds it. A column with more than `max_bins` values (1 to 65,537) has adjacent
+bins summed in power: amplitudes as the root of the summed squares, densities as their sum. `bin_factor` says how many
+bins each value covers, and `bin_width_hz` is the width of one value. The last value covers the bins that remain, which
+can be fewer than `bin_factor`; it ends at half the sample rate. The work limits are 268,435,456 transformed samples per
+spectrogram and, as for one spectrum, 67,108,864 per column; with heavy overlap raise `max_columns` so that each column
+holds fewer segments.
+
+Each column reads only its own samples, so an interval may hold up to 67,108,864 samples, while one column spans at most
+4,194,304 (otherwise raise `max_columns`). Before bin reduction, a column equals `morlet_spectrum` of its own
+`[start_sample, end_sample)` with the same arguments: with `max_bins` at or above `segment / 2 + 1` it is equal as
+returned, otherwise it is that spectrum reduced as above.
+
+## Condition indicators
+
+`morlet_interval_indicators(collection, recording, start, end, bands => NULL, segment => NULL)`
+
+| column | definition |
+|---|---|
+| `sample_count`, `mean` | |
+| `peak` | the largest absolute value |
+| `peak_to_peak` | maximum minus minimum |
+| `rms` | root mean square of the samples (not detrended) |
+| `crest_factor` | peak / RMS; NULL when the RMS is 0 |
+| `skewness` | third central moment / second^1.5; NULL for a constant interval |
+| `kurtosis` | fourth central moment / second² (Pearson: 3 for Gaussian noise, 1.5 for a sine); NULL for a constant interval |
+| `band_rms` | per band `[low, high)`: the square root of the PSD summed over the bins whose centre lies in the band, times the bin width; NULL for a band without a bin |
+
+Moments use compensated sums over two passes. Bands come from the Welch PSD with a Hann window, half overlap and the
+mean removed, over the default segment unless `segment` is given (`band_segment` reports it). `morlet_interval_stats`
+and the metric bridge's `interval-stats-v1` calculation are unchanged.
+
+## What is and is not claimed
+
+- Values are computed in float64 from the stored samples. The same inputs give the same output on one build. Summation
+  order may differ in the last bits between platforms, so these are not persisted representations.
+- Interpretation: the unit is the recording's current unit. `interpretation_revision` is the recording's revision when
+  the collection keeps interpretation history and the caller can read all of it (SELECT on the history table, and no row
+  policies other than the one MorletDB installs; see `morlet_interpretation_revisions`). Then a calibration correction
+  shows up as a new revision. NULL means no revision could be established: no history, or history the caller cannot
+  read completely. It is not revision 0, and it does not mean unchanged.
+- Not included yet: order tracking (it needs a tachometer channel), spectral masks against a baseline, and alarms. The
+  viewer exports a spectrum as CSV.
+- Tests compare against independent values: tones centred on a bin in every window, a tone between bins in the flat-top
+  window, Parseval and white-noise levels, the known equivalent noise bandwidths, closed-form indicators (a sine's crest
+  factor √2 and kurtosis 1.5), the band RMS of two tones, and the modulation depth recovered by the envelope spectrum.

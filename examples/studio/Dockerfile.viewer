@@ -1,0 +1,7 @@
+# The MorletDB viewer and its demo loader (examples/studio). Build context: the repository root.
+FROM python:3.12.12-slim
+COPY tools/viewer/requirements.txt /opt/morlet/viewer/requirements.txt
+RUN pip install --no-cache-dir -r /opt/morlet/viewer/requirements.txt && useradd --create-home viewer
+COPY tools/viewer/viewer.py tools/viewer/index.html tools/viewer/demo.py /opt/morlet/viewer/
+USER viewer
+WORKDIR /opt/morlet/viewer
