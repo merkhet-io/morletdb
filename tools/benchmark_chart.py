@@ -18,14 +18,14 @@ summarize_m1.py): the smallest memory cap, of 256 MB, 512 MB, 1 GB, 2 GB and 4 G
 completes B3's D2 load with every read exact, over MorletDB's; caps are powers of two, so these ratios are coarse.
 > 1 = MorletDB better.
 
-  python3 tools/benchmark_chart.py           # rewrite the chart between its markers in docs/index.html
+  python3 tools/benchmark_chart.py           # rewrite the chart between its markers in docs/benchmarks.html
   python3 tools/benchmark_chart.py --check   # fail if the chart in the page differs
 """
 import math
 import sys
 from pathlib import Path
 
-PAGE = Path(__file__).resolve().parents[1] / "docs" / "index.html"
+PAGE = Path(__file__).resolve().parents[1] / "docs" / "benchmarks.html"
 START, END = "<!-- benchmark-chart:start -->", "<!-- benchmark-chart:end -->"
 SYSTEMS = [("QuestDB 10.1", "#3987e5"), ("CrateDB 6.4", "#d95926"), ("IoTDB 2.0", "#199e70"), ("TDengine 3.4", "#c98500"), ("TimescaleDB 2.31", "#d55181"),
            ("CedarDB 2026-11", "#f0c8a0"),   # sixth hue: OKLab dE >= 17.9 to the five under normal, protan, deutan and
