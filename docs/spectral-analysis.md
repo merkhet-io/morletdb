@@ -104,8 +104,9 @@ The result row is that of `morlet_spectrum` without `trend_removal` (the envelop
 The interval's segments are placed as for the spectrum and grouped into at most `max_columns` (1 to 4,096) columns of
 consecutive segments. Each column is the averaged spectrum of its group: columns are never subsampled, so a short event
 still contributes to the column that holds it. A column with more than `max_bins` values (1 to 65,537) has adjacent
-bins combined so that their power is kept: amplitudes as the root of the summed squares, densities as their sum divided
-by `bin_factor`, so that the values times `bin_width_hz` integrate to the same power as the unreduced spectrum (#672).
+bins combined so that their power is kept: amplitudes (`amplitude`, `rms`) as the root of the summed squares, the
+amplitude carrying the run's power; densities (`psd`) as their sum divided by `bin_factor`, so that PSD values times
+`bin_width_hz` integrate to the same power as the unreduced spectrum (#672).
 `bin_factor` says how many bins each value covers, and `bin_width_hz` is the width of one value. The last value covers
 the bins that remain, which can be fewer than `bin_factor`; it ends at half the sample rate. Its density is still
 divided by the full `bin_factor`, so the sum stays exact, but it understates the density of those few bins. The work limits are 268,435,456 transformed samples per

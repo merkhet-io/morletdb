@@ -143,6 +143,12 @@ def _digest(kind: str, dpe: str, source_ns: int, value_type: str, value_text: st
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _final_digest(end_ns: int) -> str:
+    """The digest of the heartbeat that marks an acquisition's final read (#673). A heartbeat written while the
+    acquisition was open can lie past its later end, so completion is recognised by this digest, not by a time."""
+    return _digest("final-read", "", end_ns, "", "", None)
+
+
 def _insert(conn, cfg: Config, sess: str, o: Observation, received_ns: int) -> None:
     conn.execute(sql.SQL(
         "INSERT INTO {} (collection, acquisition_id, asset, dpe, key, value_json, value_text, value_type, source_ns, "
@@ -227,9 +233,12 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                     "AND acquisition_id = %s AND kind = 'heartbeat'").format(obs_t),
                     (sess, asset.collection, acq)).fetchone()[0]
                 lookback = int(nga.lookback_s * 1e9)
-                # Complete only after a final scan: the heartbeat at end + 1 ns is written by the read that ran once
-                # the late-row window had passed, in the same transaction as what it stored (#673).
-                if end_abs is not None and progress is not None and progress > end_abs:
+                # Complete only after the final read: it ran once the late-row window had passed and wrote a heartbeat
+                # with the final-read digest in the same transaction as what it stored (#673).
+                if end_abs is not None and conn.execute(sql.SQL(
+                        "SELECT EXISTS (SELECT 1 FROM {} WHERE adapter_session = %s AND collection = %s "
+                        "AND acquisition_id = %s AND kind = 'heartbeat' AND digest = %s)").format(obs_t),
+                        (sess, asset.collection, acq, _final_digest(end_abs))).fetchone()[0]:
                     out.complete += 1
                     continue
                 out.acquisitions += 1
@@ -237,7 +246,9 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                 rows = []
                 if progress is not None:                   # re-read the lookback window in full, page by page
                     progress = int(progress)
-                    rows = _read_all(archive, cfg, elements, max(origin, progress - lookback), min(progress, through))
+                    # Read while open, progress can lie past the end recorded later: the window ends at the end then.
+                    anchor = progress if end_abs is None else min(progress, end_abs)
+                    rows = _read_all(archive, cfg, elements, max(origin, anchor - lookback), min(progress, through))
                 start = origin if progress is None else progress
                 if through > start:                        # then at most one page forward
                     fwd = _rows(archive, cfg, elements, start, through, nga.max_rows_per_poll + 1)
@@ -307,10 +318,10 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                     continue
                 seq = conn.execute(sql.SQL("SELECT coalesce(max(seq), -1) + 1 FROM {} WHERE adapter_session = %s")
                                    .format(obs_t), (sess,)).fetchone()[0]
-                mark = end_abs + 1 if final else end_abs if at_end else through
+                mark = end_abs if at_end else through
                 hb = parse_observation(cfg, {"seq": seq, "kind": "heartbeat", "acquisition": acq,
                                              "asset": asset.name, "observed_ns": str(mark), "rtt_ns": "0"})
-                hb.digest = _digest("heartbeat", "", mark, "", "", None)
+                hb.digest = _final_digest(end_abs) if final else _digest("heartbeat", "", mark, "", "", None)
                 _insert(conn, cfg, sess, hb, mark)
                 for raw, digest in pending:
                     seq += 1

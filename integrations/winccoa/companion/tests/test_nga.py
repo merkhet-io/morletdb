@@ -158,10 +158,26 @@ class Reading(Base):
         last = self.poll(origin + 4001 * 10**9)
         self.assertEqual((last.stored, last.acquisitions, last.complete), (0, 0, 1))
         self.assertEqual(self.ctx(plan), rows)
-        with self.env.writer() as w:                       # the end, then the final read just past it
-            self.assertEqual(w.execute(f"SELECT observed_ns - %s FROM {self.cfg.schema}.observation "
+        with self.env.writer() as w:                       # the end, then the final read at the end
+            self.assertEqual(w.execute(f"SELECT observed_ns - %s, digest = %s FROM {self.cfg.schema}.observation "
                                        "WHERE kind = 'heartbeat' AND acquisition_id = %s ORDER BY seq",
-                                       (origin + plan.end_ns, plan.acquisition_id)).fetchall(), [(0,), (1,)])
+                                       (origin + plan.end_ns, nga._final_digest(origin + plan.end_ns),
+                                        plan.acquisition_id)).fetchall(), [(0, False), (0, True)])
+
+    def test_a_heartbeat_past_the_end_while_open_does_not_complete(self):
+        # Review of #678: read while still open, progress passes the end recorded later; that is not the final read.
+        self.short_lookback()
+        plan, origin = self.acquisition()
+        end = origin + plan.end_ns
+        self.archive.add(SPEED, origin - 1_000_000_000, 1800)
+        self.poll(end + 3 * 10**9)                                     # open: read through end + 3 s
+        self.finish(plan)
+        self.archive.add(SPEED, end - 1_000_000_000, 1200)             # archived late, before the end
+        s = self.poll(end + 4 * 10**9)                                 # inside the late-row window
+        self.assertEqual((s.stored, s.complete), (1, 0))
+        s = self.poll(end + 6 * 10**9)                                 # the final read
+        self.assertEqual((s.acquisitions, s.complete), (1, 0))
+        self.assertEqual(self.poll(end + 7 * 10**9).complete, 1)
 
     def short_lookback(self):
         self.cfg = cfgmod.with_changes(self.cfg, nga=dataclasses.replace(self.cfg.nga, lookback_s=5, settle_s=0,

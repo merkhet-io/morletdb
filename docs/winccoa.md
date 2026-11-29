@@ -45,8 +45,9 @@ For each acquisition of a configured machine:
 - **Late rows:** each read re-reads the `lookback_s` (default an hour) before the last checkpoint in full, then at
   most `max_rows_per_poll` values forward. The acquisition's end closes the last state only once the archive has been
   read through the end. A finished acquisition is then re-read until `lookback_s` after its end has settled, and
-  one final read after that covers the whole window again; only that read marks it complete, with a heartbeat one
-  nanosecond past the end, in the same transaction as what it stored. A value archived late in that window is stored, and its derivation records why it produced no context (`out_of_order`, or
+  one final read after that covers the whole window before the end again; only that read marks it complete, with a
+  heartbeat at the end carrying a final-read digest, in the same transaction as what it stored. A heartbeat written
+  while the acquisition was still open can lie past its end and does not count. A value archived late in that window is stored, and its derivation records why it produced no context (`out_of_order`, or
   `rejected` when it falls inside the state already closed at the end). Values archived later are not seen.
   - A value already stored identically is skipped.
   - The same element, time and kind with a different value is never overwritten: it is counted as a conflict and
