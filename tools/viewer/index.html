@@ -162,6 +162,7 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
           <span class="grp" id="spMode"><button data-m="" class="on" title="Hover only">Inspect</button><button data-m="harmonic" title="Click a peak: its harmonics">Harmonics</button><button data-m="sideband" title="Click a carrier: sidebands at the spacing below">Sidebands</button></span>
           <label title="Sideband spacing">Δf <input id="spSpacing" type="number" min="0" step="0.1" placeholder="Hz"></label>
           <button id="spClear" title="Remove cursors">Clear cursors</button>
+          <button id="spCsv" title="Download this spectrum as CSV (frequency, value), with its parameters in the header">CSV</button>
         </div>
         <div class="split">
           <div><canvas id="spec" height="260" aria-label="Spectrum"></canvas><div class="chips" id="spChips"></div><div class="readout" id="spInfo"></div><div id="spTable"></div></div>
@@ -709,6 +710,21 @@ group("spY", (b) => { AN.ydb = b.dataset.y === "db"; drawSpectrum(); });
 group("spMode", (b) => { AN.cursor.mode = b.dataset.m; spec.style.cursor = AN.cursor.mode ? "crosshair" : "default"; });
 group("sgY", (b) => { AN.sgdb = b.dataset.y === "db"; drawSpectrogram(); });
 $("spClear").onclick = () => { AN.cursor.f0 = null; AN.cursor.carrier = null; drawSpectrum(); };
+// The spectrum as CSV, made in the page: the parameters it was computed with as comment lines, then one row per bin.
+function spectrumCsv(s, rec, coll) {
+  const head = [`# MorletDB spectrum of ${coll} / ${rec.recording_id}, samples [${s.range[0]}, ${s.range[1]})`,
+    `# sample_rate_hz=${s.sample_rate_hz} segment=${s.segment_samples} segments_averaged=${s.segments_averaged} overlap=${s.overlap_fraction}`,
+    `# window=${s.window_function} scaling=${s.value_scaling} detrend=${s.trend_removal} bin_width_hz=${s.bin_width_hz} enbw_hz=${s.enbw_hz}`,
+    `# unit=${unitOf(s)} interpretation_revision=${s.interpretation_revision ?? ""}`, "frequency_hz,value"];
+  return head.concat(s.spectrum.map((v, k) => `${k * s.bin_width_hz},${v}`)).join("\n") + "\n";
+}
+$("spCsv").onclick = () => {
+  const s = AN.spec; if (!s) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([spectrumCsv(s, st.rec, st.coll.name)], { type: "text/csv" }));
+  a.download = `${st.rec.recording_id}_${s.range[0]}-${s.range[1]}_spectrum.csv`.replace(/[^\w.-]+/g, "_");
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 ["spLines", "spWindow", "spScaling"].forEach((id) => $(id).addEventListener("change", () => loadSpectrum().catch(fail)));
 ["sgLines", "sgWindow"].forEach((id) => $(id).addEventListener("change", () => loadSpectrogram().catch(fail)));
 $("sgRange").addEventListener("change", () => drawSpectrogram());

@@ -3,7 +3,7 @@
 
     DATABASE_URL=postgresql://... python tools/viewer/viewer.py [--port 8765]
 
-Binds to 127.0.0.1 only and answers only requests addressed to 127.0.0.1/localhost on its port
+Binds to 127.0.0.1 (--listen for a container) and answers only requests addressed to 127.0.0.1/localhost on its port
 (DNS-rebinding guard). Reads use read-only sessions (default_transaction_read_only) with a
 statement timeout. With --allow-labels it also accepts two writes, adding and retracting
 labels, on a separate connection; each write needs this run's random token (only the served
@@ -386,6 +386,9 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--listen", default="127.0.0.1",
+                   help="address to bind (default 127.0.0.1). In a container use 0.0.0.0 and publish the port on "
+                        "127.0.0.1 only; requests must still be addressed to 127.0.0.1 or localhost on --port")
     p.add_argument("--dsn", default=os.environ.get("DATABASE_URL"))
     p.add_argument("--allow-labels", action="store_true",
                    help="allow adding and retracting labels from the page (the only writes)")
@@ -397,9 +400,9 @@ def main():
     Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
     with Handler.db.connect() as conn:
         conn.execute("SELECT morlet_version()")
-    server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    server = ThreadingHTTPServer((a.listen, a.port), Handler)
     mode = "labels can be added and retracted" if a.allow_labels else "read-only"
-    print(f"MorletDB viewer on http://127.0.0.1:{a.port} ({mode})", flush=True)
+    print(f"MorletDB viewer on http://127.0.0.1:{a.port} ({mode}; listening on {a.listen})", flush=True)
     server.serve_forever()
 
 

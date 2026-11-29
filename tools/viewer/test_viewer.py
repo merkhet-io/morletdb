@@ -117,6 +117,30 @@ class FaultFrequencies(unittest.TestCase):
         self.assertEqual(got["none"], [])
 
 
+CSV = r"""
+const unitOf = (s) => s.value_scaling === "psd" ? `${s.unit}²/Hz` : s.unit;
+%s
+const s = { range: [100, 4196], sample_rate_hz: 1024, segment_samples: 1024, segments_averaged: 7, overlap_fraction: 0.5,
+  window_function: "hann", value_scaling: "psd", trend_removal: "mean", bin_width_hz: 1, enbw_hz: 1.5, unit: "g",
+  interpretation_revision: null, spectrum: [0.25, 0, 0.1 + 0.2] };
+console.log(JSON.stringify(spectrumCsv(s, { recording_id: "r" }, "public.c")));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class SpectrumCsv(unittest.TestCase):
+    def test_header_and_exact_values(self):
+        page = (Path(viewer.__file__).parent / "index.html").read_text()
+        fn = re.search(r"function spectrumCsv\(.*?\n}\n", page, re.S).group(0)
+        text = json.loads(subprocess.run(["node", "-e", CSV % fn], capture_output=True, text=True, check=True).stdout)
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "# MorletDB spectrum of public.c / r, samples [100, 4196)")
+        self.assertIn("scaling=psd", lines[2])
+        self.assertIn("unit=g²/Hz", lines[3])
+        self.assertEqual(lines[4:], ["frequency_hz,value", "0,0.25", "1,0", "2,0.30000000000000004"])
+        self.assertEqual(float(lines[-1].split(",")[1]), 0.1 + 0.2)       # shortest round-trip form, exact
+
+
 @unittest.skipUnless(os.environ.get("MORLET_VIEWER_TEST_DSN"), "needs MORLET_VIEWER_TEST_DSN with demo data")
 class Spectral(unittest.TestCase):
     """The spectral endpoints on the bearing demo (SQL 0.3.19 or later)."""
