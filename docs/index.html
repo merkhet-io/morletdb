@@ -15,6 +15,7 @@ a{color:inherit;text-underline-offset:4px}a:focus-visible,button:focus-visible{o
 header{position:sticky;top:0;z-index:20;background:rgba(9,12,13,.86);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:24px;height:62px}
 .brand{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:650;letter-spacing:-.6px;text-decoration:none}.brand span{color:var(--green)}.brand svg{width:26px;height:26px}
+.brand b{font-weight:inherit}
 nav{display:flex;gap:24px;font-size:14px;color:var(--muted)}nav a{text-decoration:none}nav a:hover{color:var(--ink)}
 .navcta{display:flex;gap:10px;align-items:center}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;border:1px solid var(--line);white-space:nowrap;transition:background .15s,border-color .15s}
@@ -133,7 +134,7 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header id="top"><div class="wrap bar">
-<a class="brand" href="./" aria-label="MorletDB home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#111918"/><path d="M3 16h6l2-7 3 14 3-11 2 6 2-2h8" fill="none" stroke="#a8df73" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>morlet<span>db</span></a>
+<a class="brand" href="./" aria-label="MorletDB home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#111918"/><path d="M3 16h6l2-7 3 14 3-11 2 6 2-2h8" fill="none" stroke="#a8df73" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><b>morlet<span>db</span></b></a>
 <nav id="main-nav" aria-label="Main"><a href="#studio">Studio</a><a href="#agents">Agents</a><a href="#performance">Performance</a><a href="#integrations">Integrations</a><a href="#use-cases">Use cases</a><a href="docs.html">Docs</a><a href="blog.html">Blog</a></nav>
 <div class="navcta"><button type="button" class="menu" aria-expanded="false" aria-controls="main-nav">Menu</button><a class="btn ghost sm" href="https://github.com/merkhet-io/morletdb">GitHub</a><a class="btn primary sm" href="#install">Get started</a></div>
 </div></header>
@@ -325,7 +326,7 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
 
 <footer><div class="wrap">
 <div class="foot">
-<div><a class="brand" href="./">morlet<span>db</span></a><p>The physics-aware waveform database for machines, built on PostgreSQL.</p></div>
+<div><a class="brand" href="./"><b>morlet<span>db</span></b></a><p>The physics-aware waveform database for machines, built on PostgreSQL.</p></div>
 <div><h4>Product</h4><ul><li><a href="#studio">MorletDB Studio</a></li><li><a href="#agents">MCP server</a></li><li><a href="#integrations">Integrations</a></li><li><a href="https://github.com/merkhet-io/morletdb/releases">Releases</a></li></ul></div>
 <div><h4>Learn</h4><ul><li><a href="docs.html">Documentation</a></li><li><a href="blog.html">Blog</a></li><li><a href="benchmarks.html">Benchmarks &amp; research</a></li><li><a href="morletdb.pdf">Research report</a></li></ul></div>
 <div><h4>Community</h4><ul><li><a href="https://github.com/merkhet-io/morletdb">GitHub</a></li><li><a href="https://github.com/merkhet-io/morletdb/issues">Issues</a></li><li><a href="https://github.com/merkhet-io/morletdb/blob/main/SECURITY.md">Security</a></li><li><a href="https://github.com/merkhet-io/morletdb/blob/main/LICENSE">Licence</a></li></ul></div>
