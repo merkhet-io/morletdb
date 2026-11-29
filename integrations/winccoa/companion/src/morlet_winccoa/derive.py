@@ -270,10 +270,11 @@ def derive(conn: psycopg.Connection, cfg: Config, collection: str, acquisition_i
         if end is not None and origin_ns is not None:
             # Values read from the archive (nga.py) may still be unread up to the end: the end closes open states only
             # once the archive reader has read through it (a heartbeat at or after the end).
+            # Only the configured reader's own session counts as having read through (not one under another name).
             archive, read_through = conn.execute(sql.SQL(
-                "SELECT bool_or(true), bool_or(kind = 'heartbeat' AND observed_ns >= %s) FROM {} "
-                "WHERE collection = %s AND acquisition_id = %s AND adapter_session LIKE 'nga:%%'").format(obs_t),
-                (origin_ns + end[0], collection, acquisition_id)).fetchone()
+                "SELECT bool_or(true), bool_or(adapter_session = %s AND kind = 'heartbeat' AND observed_ns >= %s) "
+                "FROM {} WHERE collection = %s AND acquisition_id = %s AND adapter_session LIKE 'nga:%%'").format(obs_t),
+                ("nga:" + cfg.nga.name, origin_ns + end[0], collection, acquisition_id)).fetchone()
             if archive and not read_through:
                 end = None
         heartbeats = [r for r in rows if r[1] == "heartbeat"]

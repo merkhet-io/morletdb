@@ -52,8 +52,8 @@ For each acquisition of a configured machine:
   - A value archived after a later one was derived is stored, and the derivation records it as `out_of_order`.
 - **Corrections:** a value WinCC OA marks as corrected (`corrvalue_*`) is stored as originally archived, and counted
   and logged.
-- **Ambiguous start:** when an element's last archived time before the origin holds several different values, no
-  state at the origin is recorded and a conflict is counted.
+- **Ambiguous start:** when an element's last archived time before the origin holds several rows that differ in value
+  or in `status`, no state at the origin is recorded and a conflict is counted.
 - **Unreadable values:** a value that is not of the datapoint's `value_type` is stored with quality `unreadable`. It
   ends the previous state and starts none.
 
