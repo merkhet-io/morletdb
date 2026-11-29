@@ -33,7 +33,7 @@ services:
     command: ["python", "viewer.py", "--listen", "0.0.0.0", "--port", "${STUDIO_PORT:-8765}"]
     environment:
       DATABASE_URL: host=morletdb dbname=plant user=morlet password=studio-demo-only
-      MORLET_VIEWER_ACCESS_TOKEN: ${MORLET_VIEWER_ACCESS_TOKEN:-}   # empty: a random token per start, in the log
+      MORLET_VIEWER_ACCESS_TOKEN: ${MORLET_VIEWER_ACCESS_TOKEN:-}   # empty: random per start, in the log; else [A-Za-z0-9_-]{16,}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # optional: the assistant's key; otherwise enter one in the page
     ports:
       - "127.0.0.1:${STUDIO_PORT:-8765}:${STUDIO_PORT:-8765}"   # this machine only; the viewer refuses other Host headers

@@ -5536,6 +5536,11 @@ END $$"#).unwrap();
         )
         .unwrap();
         assert_eq!(sel, Some(true));
+        // a long zero recording for the spectrogram's per-column work limit
+        Spi::run(
+            "SELECT morlet_start_recording('spec','L',5120,'vib','g'); SELECT morlet_append_chunks_raw('spec','L',0,morlet_float8_le_bytes(array_fill(0::float8,ARRAY[120000])),1000)",
+        )
+        .unwrap();
         for (q, msg) in [
             (
                 "SELECT * FROM morlet_spectrum('spec','A',0,16384,segment=>1024,lines=>100)",
@@ -5574,6 +5579,11 @@ END $$"#).unwrap();
                 "power of two",
             ),
             ("SELECT morlet_spectrum_step(1000000000, 0.99999)", "power of two"),
+            (
+                // 118,977 segments of 1024 in one column: within the spectrogram's 2^28, over the column's 2^26
+                "SELECT * FROM morlet_spectrogram('spec','L',0,120000,segment=>1024,overlap=>0.9995,max_columns=>1)",
+                "a column of",
+            ),
             (
                 "SELECT * FROM morlet_spectrum('spec','A',0,16384,segment=>8192,overlap=>0.9999)",
                 "work limit",
