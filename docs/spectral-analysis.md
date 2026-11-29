@@ -104,8 +104,9 @@ consecutive segments. Each column is the averaged spectrum of its group: columns
 still contributes to the column that holds it. A column with more than `max_bins` values (1 to 65,537) has adjacent
 bins summed in power: amplitudes as the root of the summed squares, densities as their sum. `bin_factor` says how many
 bins each value covers, and `bin_width_hz` is the width of one value. The last value covers the bins that remain, which
-can be fewer than `bin_factor`; it ends at half the sample rate. The work limit is 268,435,456 transformed samples per
-spectrogram.
+can be fewer than `bin_factor`; it ends at half the sample rate. The work limits are 268,435,456 transformed samples per
+spectrogram and, as for one spectrum, 67,108,864 per column; with heavy overlap raise `max_columns` so that each column
+holds fewer segments.
 
 Each column reads only its own samples, so an interval may hold up to 67,108,864 samples, while one column spans at most
 4,194,304 (otherwise raise `max_columns`). Before bin reduction, a column equals `morlet_spectrum` of its own

@@ -176,6 +176,9 @@ BEGIN
   END IF;
   per:=(total+max_columns-1)/max_columns;
   cols:=(total+per-1)/per;
+  IF per*seg>67108864 THEN
+    RAISE EXCEPTION 'a column of % segments of % samples exceeds the work limit of 67108864 transformed samples: raise max_columns, lower the overlap or shorten the interval',per,seg;
+  END IF;
   IF (per-1)*step+seg>4194304 THEN
     RAISE EXCEPTION 'a column would span % samples (at most 4194304): raise max_columns or shorten the interval',
       (per-1)*step+seg;

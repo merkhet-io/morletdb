@@ -3,8 +3,9 @@
 
     DATABASE_URL=postgresql://... python tools/viewer/viewer.py [--port 8765]
 
-Binds to 127.0.0.1 and answers only requests addressed to 127.0.0.1/localhost on its port
-(DNS-rebinding guard). Reads use read-only sessions (default_transaction_read_only) with a
+Binds to 127.0.0.1 by default and answers only requests addressed to 127.0.0.1/localhost on its
+port (DNS-rebinding guard). With --listen on another address (a container) every request also
+needs an access token, given once in the printed address and then kept as a cookie. Reads use read-only sessions (default_transaction_read_only) with a
 statement timeout. With --allow-labels it also accepts two writes, adding and retracting
 labels, on a separate connection; each write needs this run's random token (only the served
 page has it, sent as a custom header), a JSON body and, if the browser sends one, this
@@ -18,6 +19,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -434,7 +436,11 @@ def main():
     Handler.port = a.port
     Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
     loopback = a.listen in ("127.0.0.1", "localhost", "::1")
-    Handler.access = None if loopback else (os.environ.get("MORLET_VIEWER_ACCESS_TOKEN") or secrets.token_urlsafe(24))
+    configured = os.environ.get("MORLET_VIEWER_ACCESS_TOKEN") or ""
+    if configured and not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", configured):
+        p.error("MORLET_VIEWER_ACCESS_TOKEN must be 16 to 256 characters of A-Z, a-z, 0-9, '_' or '-' "
+                "(it goes into a URL and a cookie)")
+    Handler.access = None if loopback else (configured or secrets.token_urlsafe(24))
     with Handler.db.connect() as conn:
         conn.execute("SELECT morlet_version()")
     server = ThreadingHTTPServer((a.listen, a.port), Handler)

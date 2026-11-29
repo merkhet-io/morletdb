@@ -19,7 +19,8 @@ It starts three services:
 
 Inside its container the viewer listens on all interfaces, so it also requires an access token: the address in its log
 carries it, and opening that address once sets a cookie for this browser. Set `MORLET_VIEWER_ACCESS_TOKEN` to choose the
-token instead of a random one per start.
+token instead of a random one per start: 16 to 256 characters of letters, digits, `_` or `-` (it goes into a URL and a
+cookie; anything else is refused at start).
 
 ## A tour
 
