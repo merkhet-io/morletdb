@@ -1,9 +1,9 @@
-<p align="center"><img src="assets/brand/readme-hero.svg" alt="MorletDB — Recordings, not rows. Signal retrieval for agents and engineers in PostgreSQL: store recordings losslessly, retrieve similar intervals, and bring the original samples and metadata into the analysis." width="100%"></p>
+<p align="center"><img src="assets/brand/readme-hero.svg" alt="MorletDB — The waveform database for machines. Physics-aware database, open source, on PostgreSQL." width="100%"></p>
 
 <p align="center">
-<b>MorletDB is a PostgreSQL extension for waveform archives.</b><br>
-Select an interval and ask <i>“Have we seen a signal like this before?”</i> — every answer is a recording<br>
-and a sample interval you can read back, for an engineer or for an AI agent.
+<b>MorletDB keeps vibration, current and acoustic recordings bit for bit inside PostgreSQL,</b><br>
+with their units, timing and operating context. Analyse them in MorletDB Studio, find what happened<br>
+before, and give your AI agents the original evidence.
 </p>
 
 <p align="center">
@@ -15,122 +15,210 @@ and a sample interval you can read back, for an engineer or for an AI agent.
 </p>
 
 <p align="center">
-<a href="#for-ai-agents">AI agents</a> · <a href="#install">Install</a> · <a href="#use">Use</a> · <a href="#research">Research</a> · <a href="#explore">Explore</a> · <a href="#what-has-been-measured">Evidence</a> · <a href="https://merkhet-io.github.io/morletdb/">Website</a>
+<a href="#morletdb-studio">Studio</a> · <a href="#mcp-server-for-ai-agents">Agents</a> · <a href="#performance">Performance</a> · <a href="#integrations">Integrations</a> · <a href="#use-cases">Use cases</a> · <a href="#install">Install</a> · <a href="https://merkhet-io.github.io/morletdb/docs.html">Docs</a> · <a href="https://merkhet-io.github.io/morletdb/">Website</a>
 </p>
+
+<table>
+<tr>
+<td align="center" width="25%"><a href="https://merkhet-io.github.io/morletdb/benchmarks.html#benchmarks"><b>100%</b></a><br><sub>of samples back bit for bit, signed zero included</sub></td>
+<td align="center" width="25%"><a href="https://merkhet-io.github.io/morletdb/benchmarks.html#benchmarks"><b>30% smaller</b></a><br><sub>than QuestDB’s best compression on the same recordings</sub></td>
+<td align="center" width="25%"><a href="https://merkhet-io.github.io/morletdb/benchmarks.html#benchmarks"><b>15× faster</b></a><br><sub>ingestion than TimescaleDB and InfluxDB 3 Core</sub></td>
+<td align="center" width="25%"><a href="https://merkhet-io.github.io/morletdb/benchmarks.html#edge"><b>1 GB</b></a><br><sub>Raspberry Pi runs the full workflow: ingest, search, read</sub></td>
+</tr>
+</table>
 
 ---
 
-## Why MorletDB
+## From the sensor to the answer, in one database
 
-**Store signals, not timestamps.** Your sensors measure physics; most databases keep it as rows of timestamps and values.
+General time-series databases store rows of timestamps. MorletDB stores **recordings**: rate, unit, channel and
+context once, and every sample exactly as measured.
 
-**Recordings, not rows.** A recording is one channel with a sample rate, a unit and its
-acquisition metadata, including any calibration you record there. MorletDB keeps that unit intact inside
-PostgreSQL, instead of scattering samples over rows or vectors.
+| | |
+|---|---|
+| **01 · Record** — keep every sample | Lossless storage on the signal’s own value grid. Contiguous appends, safe retries, multi-channel acquisitions with their clocks. |
+| **02 · Context** — know the conditions | Program, tool, speed and load become segments. Units, calibration and time anchors travel with every result. |
+| **03 · Analyse** — compute in physical units | Spectra, envelope spectra, spectrograms, condition indicators and fault frequencies, straight from the stored samples. |
+| **04 · Recall** — find what happened before | Similarity search across years of recordings, compared within the same operating context, returning the original samples. |
 
-- **Lossless and compact.** Raw samples are coded bit-exactly, often several times
-  smaller than general-purpose time-series compression on the same data. The codec,
-  [Grizzbit](docs/grizzbit.md), stores each chunk on the value grid it detects, with no
-  precision parameter, and is weaker on floats without a grid.
-- **Search that tolerates time shifts.** Two occurrences of the same pattern rarely
-  line up with a window grid. MorletDB scores similarity over a bounded range of
-  shifts, exactly or through a standard vector index.
-- **Every hit traces back.** Results are intervals of recordings, with their
-  metadata, that read back the original samples.
-- **Safe to keep ingesting.** Appends, search representations and index rows commit
-  in one transaction; retries are verified, gaps and overlaps are rejected.
-- **Plain PostgreSQL.** SQL functions, your roles and row-level security, your
-  backups. pgvector is optional.
+## MorletDB Studio
 
-## For AI agents
+**See every sample. Explain every peak.** A web app on top of your database for vibration and condition-monitoring
+work. Open a recording, zoom from years to single samples, and analyse what you see.
 
-**Give your agents signal evidence to reason with.** An investigation agent can search
-your recording archive before it answers: *have we seen a signal like this before?*
-MorletDB supplies the matching intervals and their original samples; your application
-connects them to analysis tools, maintenance notes or experiment records.
+![MorletDB Studio: the spectrum of a pump bearing with the bearing fault-frequency markers drawn from shaft speed and geometry.](assets/screenshots/studio-spectrum.jpg)
 
-<p align="center"><img src="assets/brand/readme-agent.svg" alt="Agent workflow: 01 retrieve — search the relevant history with a bounded SQL tool; 02 inspect — read matching intervals into analysis; 03 explain — return recording IDs and sample ranges as evidence." width="100%"></p>
+- **Waveforms at any zoom:** min/max per pixel over millions of samples, with program, tool and label lanes.
+- **Spectrum, envelope and spectrogram:** harmonic and sideband cursors, linear or dB, in the recording’s unit.
+- **Bearing and gear fault frequencies:** BPFO, BPFI, BSF, FTF and gear mesh, drawn from shaft speed and geometry.
+- **Indicators, history and similar windows:** RMS, crest factor, kurtosis and band RMS; compare a segment with its
+  own history; find similar windows in one click.
+- **A built-in assistant:** ask about the recording on screen; it answers with Claude through the same read-only tools.
 
-The tool is plain SQL, so it runs with the agent's database role, row-level security
-and limits:
-
-```sql
--- a bounded tool an agent can call: similar intervals for a source interval and an asset
-CREATE FUNCTION agent_similar_intervals(recording text, from_sample bigint, to_sample bigint,
-                                        asset text, k integer DEFAULT 5)
-RETURNS TABLE (recording_id text, start_sample bigint, end_sample bigint, distance float8)
-LANGUAGE sql STABLE AS $$
-  SELECT recording_id, start_sample, end_sample, distance
-  FROM morlet_search_envelope_probes('signals', recording, from_sample, to_sample,
-                                     jsonb_build_object('asset', asset), least(k, 20))
-$$;
--- and to bring evidence into analysis: morlet_read_interval('signals', recording_id, start, end)
+```sh
+cd examples/studio
+docker compose up -d --build        # synthetic spindle and pump-bearing data
+docker compose logs viewer          # the address of Studio, with its access token
 ```
 
-| Use case | What the agent does |
+<table>
+<tr>
+<td width="50%"><img src="assets/screenshots/studio-envelope.jpg" alt="The envelope spectrum of a pump bearing with an outer-race defect: the outer-race frequency (88 Hz) and its harmonics sit on the fault-frequency markers."></td>
+<td width="50%"><img src="assets/screenshots/studio-spectrogram.jpg" alt="A spectrogram of a CNC spindle: each program block has its own tooth-passing line, and block N20 adds chatter at 870 Hz."></td>
+</tr>
+</table>
+
+[Try it in one command](examples/studio/README.md) · [Studio guide](tools/viewer/README.md) ·
+[spectral analysis](docs/spectral-analysis.md) · [compare a machine with its own history](docs/context-workflow.md) ·
+[visual notebook](examples/notebooks/README.md) · [sleep staging by example](examples/sleep/README.md) (a research demo, not a medical device)
+
+## MCP server for AI agents
+
+**Agents that cite the waveform.** Connect Claude or any MCP client to your recordings. Typed, read-only tools do
+the signal processing in the database, and every answer points to a recording and sample range an engineer can open.
+
+`locate_time` · `trend` · `envelope_spectrum` · `search_similar` · `find_onsets` · `compare_intervals` ·
+`search_from_time` · `read_interval`
+
+> **A real session on the NASA/IMS bearing data** (condensed): *“Bearing 1 failed with an outer-race fault. Find when it first
+> started to change, and check whether the other three bearings show anything similar.”* Claude ran `coverage`,
+> `trend`, `compare_intervals` and `trend` on the other bearings, and answered: bearing 1 first changed at the
+> snapshot of 2004‑02‑16 03:22:39, as a rise in the 3–5 kHz band; none of the others changed then.
+> [Full transcript](examples/machine-demo/sessions/2026-11-02-bearing-onset-run3.md)
+
+[Connect an agent](docs/mcp.md) · [machine demo](examples/machine-demo/README.md) (bearing run to failure) ·
+[agent demo](examples/agent-demo/README.md) (public seismic recordings) ·
+[one-call investigation](docs/mcp.md) (`investigate_interval`, experimental). The MCP server only reads; actions
+and approvals stay in your application.
+
+## Performance
+
+**Smaller archives. Faster reads. Faster ingest.** The same 101.6 million samples of bearing vibration and motor
+current, loaded into each database on the same machine, read back bit for bit.
+
+| | vs QuestDB 10.1 | vs TimescaleDB 2.31 | vs InfluxDB 3 Core |
+|---|---|---|---|
+| Data on disk | 30% smaller | ⅕ of its compressed size | 2.5× less |
+| Ingestion | 1.6× faster (8 writers) | 15× faster | 15× faster (one connection) |
+| Reads | 3.0× faster (three channels × 64,000 samples) | 5.0× faster (long exact read) | 4.3× faster (long exact read) |
+| Interval statistics | 5.4× faster | 3.9× faster | 26× faster |
+
+Paderborn bearing dataset, 124 acquisitions at 64 kHz, 4 kHz and 1 Hz; identical containers on one machine,
+recommended client paths, medians (p50). Also measured against TDengine, CrateDB, Apache IoTDB, CedarDB and
+GreptimeDB: [all benchmarks and how to rerun them](https://merkhet-io.github.io/morletdb/benchmarks.html#benchmarks).
+
+## Waveform analytics in plain SQL
+
+MorletDB is a PostgreSQL extension. Join recordings with your own tables, use row-level security, transactions,
+backups and every standard driver.
+
+- **PostgreSQL 17, 18 and 19:** Docker images, Debian packages for amd64 and arm64, and packages for TimescaleDB-HA.
+- **Exact statistics over years:** min, max, mean and RMS from chunk summaries, bit for bit the same as decoding every sample.
+- **Python SDK:** NumPy arrays in and out, ready for Jupyter.
+
+```sql
+-- a collection holds recordings, raw chunks and search representations
+SELECT morlet_create_stream_collection('public', 'signals');
+SELECT morlet_enable_envelopes('signals');
+
+-- one recording = one channel: id, sample rate, channel, unit, metadata
+SELECT morlet_start_recording('signals', 'pump-7', 25600, 'accel_x', 'g', '{"asset": "P7"}');
+
+-- append samples at their global offset; repeating an identical append is a no-op
+SELECT morlet_append_chunk('signals', 'pump-7', 0,
+  ARRAY(SELECT sin(i / 40.0) * (1 + (i / 3000) % 3) FROM generate_series(0, 32767) i));
+
+-- build envelopes (4096-sample windows, stride 2048); call it in the append
+-- transaction to make new windows searchable at commit
+SELECT morlet_build_envelopes('signals', 'pump-7');
+
+-- where else does samples 8192..12288 occur? shift-tolerant search
+SELECT recording_id, start_sample, end_sample, distance
+FROM morlet_search_similar('signals', 'pump-7', 8192, 12288, '{}', 5);
+
+-- read any match back as original samples
+SELECT samples FROM morlet_read_interval('signals', 'pump-7', 26624, 30720);
+
+-- progress and backlog per window size
+SELECT * FROM morlet_collection_status('signals');
+```
+
+For large archives, enable **probe search** (needs pgvector): it finds candidates
+through an HNSW index and re-ranks them with the same exact score. It is
+approximate in which windows it considers, never in the distances it returns.
+
+```sql
+SELECT morlet_enable_envelope_probes('signals', 4096);
+SELECT * FROM morlet_search_similar('signals', 'pump-7', 8192, 12288);   -- now uses probes
+```
+
+From Python, one call gathers a first investigation in a single snapshot (experimental):
+
+```python
+import morletdb
+with morletdb.Client.connect("postgresql://...") as db:
+    report = db.investigate("public.signals", "pump-7", 8192, 12288, metadata_filter={"asset": "P7"})
+print(report.search.matches, report.coverage_summary, report.evidence_states)  # matches, coverage, caveats
+```
+
+`morlet_search_similar` uses probe search when it is enabled for the window size and exact search
+otherwise; `morlet_search_envelope_interval` and `morlet_search_envelope_probes` choose a path
+explicitly.
+
+The fifth argument of the interval searches is a metadata filter (`'{"asset": "P7"}'`).
+Small filtered galleries are routed to exact search automatically. Searches run with
+the caller's permissions, including row-level security.
+
+More: [SQL reference](extensions/pg_morlet/README.md) · [search contract](docs/search-contract.md) ·
+[recording workflow](docs/recording-workflow.md) · [operations](docs/operations.md) ·
+[access control](docs/access-control.md) · [Parquet import](tools/ingest/README.md)
+
+
+| Task | Main functions |
+| --- | --- |
+| Create a collection and recording | `morlet_create_stream_collection`, `morlet_start_recording` |
+| Append and inspect progress | `morlet_append_chunk`, `morlet_stream_status`, `morlet_collection_status` |
+| Read original samples | `morlet_read_interval` |
+| Search Morlet/statistical features | `morlet_search_streams`, `morlet_search_interval` |
+| Materialize envelopes | `morlet_enable_envelopes`, `morlet_build_envelopes` |
+| Search similar intervals (probes if enabled, else exact) | `morlet_search_similar` |
+| Search bounded-lag envelopes exactly | `morlet_search_envelopes`, `morlet_search_envelope_interval` |
+| Enable and query optional indexed probes | `morlet_enable_envelope_probes`, `morlet_search_envelope_probes` |
+| Spectra, spectrograms and condition indicators (experimental) | `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram`, `morlet_interval_indicators` |
+| Inspect storage | `morlet_recording_storage`, `morlet_collection_storage` |
+
+The [SQL guide](docs/installation-and-queries.md#store-search-read-back) walks
+through storing two synthetic recordings, building envelopes, filtering a query,
+and reading its matches. Intervals are zero-based and half-open; feature and
+envelope search use different scorers. Envelopes require an explicit builder;
+raw ingestion alone does not make a recording searchable through that path.
+Probe candidate selection is approximate above the exact-routing threshold.
+See the [search contract](docs/search-contract.md) for budgets, permissions,
+source exclusion, overlap suppression and snapshot semantics.
+
+
+## Integrations
+
+**Fits the stack you already run.** Keep your historian and dashboards for trends. Add MorletDB for the high-rate
+recordings behind them, and publish their metrics back.
+
+| | |
 |---|---|
-| **Anomaly investigation** | an external detector flags an interval; the agent checks whether it resembles earlier events and under which operating conditions |
-| **Autonomous factory workflows** | gathers signal evidence across machine runs before proposing maintenance, a quality check or an escalation; your application decides which actions need approval |
-| **Engineering investigation** | retrieves earlier test runs to explain a changed transient, with the experiment metadata |
-| **Research and labelling assistants** | collects similar intervals for human review, annotation or model evaluation |
+| **Ingest** | [OPC UA](docs/integrations.md#opc-ua-reference-collector) · [MQTT](docs/integrations.md#mqtt-collector) · [Modbus TCP](docs/integrations.md#akhet-edge-collector-mqtt-modbus-tcp) · [WAV, EDF, CSV](docs/integrations.md#wav-edfedf-and-csv-files) · [TDMS](docs/integrations.md#tdms-files) · [miniSEED](docs/integrations.md#miniseed-files-via-obspy) · [InfluxDB import](docs/import.md) |
+| **Analyse & visualise** | [MorletDB Studio](#morletdb-studio) · [Grafana](docs/integrations.md#grafana-dashboards) · [Python & Jupyter](docs/integrations.md#python-and-jupyter) · [Claude & MCP clients](docs/mcp.md) · [DuckDB](docs/integrations.md#duckdb) |
+| **Publish & operate** | [TimescaleDB](docs/timescaledb.md) · [InfluxDB 1, 2, 3](docs/influxdb.md) · [Telegraf](docs/metric-bridge.md) · [Parquet](docs/integrations.md#apache-parquet-exchange) · [S3 object storage](docs/integrations.md#s3-compatible-object-storage) · [Prometheus](docs/integrations.md#prometheus-metrics) · [OpenTelemetry](docs/integrations.md#opentelemetry-collector) |
 
-**Try it with Claude:** the [agent demo](examples/agent-demo/README.md) loads four days of public seismic
-recordings with Docker and lets Claude Code or Claude Desktop investigate an earthquake through the
-read-only [MCP server](docs/mcp.md). Four of the five closest matches it finds are other catalogued earthquakes.
-The [machine demo](examples/machine-demo/README.md) does the same for a bearing run to failure (NASA/IMS):
-Claude finds when the failing bearing first changed and whether the others show it.
+## Use cases
 
-**One call for a first look** (experimental): the MCP tool `investigate_interval`, and `Client.investigate` in the
-Python SDK, return the interval's statistics, its closest matches, an optional comparison with the same operating
-context in the machine's history, and coverage of the compatible recordings, in one read-only snapshot. Coverage
-is not a count of the windows the search scored. `evidence_states` say when coverage is unknown, ranges are not
-searchable or candidates may be approximate, and every match is an interval
-reference the agent can read back and cite. It reports evidence; it does not interpret it.
+**Built for the signals behind the trend line.**
 
-> [!IMPORTANT]
-> The SQL function above is an integration pattern; the bundled MCP server only reads. Detection models,
-> agent orchestration and machine controls come from your application. On seismic data, this search
-> returns catalogued earthquakes about twice as often as zero-lag similarity
-> ([E5](evaluation/task_relevance/RESULTS.md), [E5-H](evaluation/task_relevance/RESULTS_HELDOUT.md));
-> anomaly workflows have not been evaluated, and similarity alone does not establish normality, a fault
-> or its cause. An empty result means no match in what was searched, not that it never happened.
-
-## How it works
-
-<p align="center"><img src="assets/brand/readme-pipeline.svg" alt="From recording to evidence: a recording is appended as lossless raw chunks; envelopes and their index rows are written in the same transaction; a query interval is searched exactly or through probes with exact re-ranking; each match is read back as original samples with its context." width="100%"></p>
-
-1. **Append** chunks of a recording at their global sample offset.
-2. **Build** search representations, such as amplitude envelopes of 4096-sample
-   windows, in the same transaction, so new windows are searchable at commit.
-3. **Search** with a query interval: exact scoring of every eligible window, or
-   approximate candidates from a vector index followed by exact re-ranking.
-4. **Read back** each match as the original samples, with its recording metadata.
-
-## Grizzbit, the codec
-
-**Grizzbit** is MorletDB's lossless chunk codec: what goes in comes back **bit for bit**. Each chunk of up to
-32,768 float64 samples is stored in the smallest of three exact forms: integer steps on the value grid the
-encoder detects (predicted and Rice-coded as in FLAC, with last-place corrections where needed), the float64 bit
-patterns coded the same way, or plain float64. Every chunk carries a CRC-32C checksum.
-
-- **No precision parameter.** Nothing can be configured to drop detail. Finite values up to ±10⁹ are stored
-  exactly; anything else is refused at write time, never altered.
-- **Checked when written.** With `morlet.verify_appends` on (the default), every append decodes each chunk again
-  and compares it bit for bit before storing it.
-- **Strong on gridded signals, weaker without a grid.** On ADC counts, fixed decimals and calibrated waveforms it
-  is among the smallest codecs measured (B4); on floats without a clean grid it is 1.6–4× larger than the best.
-  Grizzbit 2, an attempt to close that gap, failed study B5 and was not shipped (#326).
-- **Float32 codings, on by default** (chunk format version 6): samples that are float32 values, such as PLC and
-  CNC controller signals, are coded in float32 terms where that is smaller. It passed study B8: on IU4 force and
-  controller channels 3.02 and 2.29 bytes per sample instead of 6.60 and 6.52, never a larger chunk
-  ([results](evaluation/storage_b8/RESULTS.md); `SET morlet.float32_chunks = off` turns it off).
-- **Grizzbit 2.1, opt-in** (`morlet.chunk_format = grizzbit21`): a per-chunk linear predictor and corrections per
-  grid index, kept only where smaller. It passed study B6: waveforms 12.6% smaller in total, never larger
-  ([how to use it](docs/grizzbit.md#using-grizzbit-21)).
-- **Nothing here is novel**, and the docs say so: Grizzbit is a named, specified format built from established
-  lossless techniques (FLAC's fixed predictors and Rice coding, SEED and EDF style gain and offset).
-
-More: [docs/grizzbit.md](docs/grizzbit.md) · [codecs at a glance](docs/grizzbit.md#codecs-at-a-glance) · [format specification](docs/chunk-format.md) · [crates/grizzbit](crates/grizzbit)
+- **Rotating equipment** (condition monitoring): pumps, motors, gearboxes and fans. Keep the raw vibration, trend
+  bands and catch the bearing that changed.
+- **CNC and process** (manufacturing): spindle vibration and current per program block, tool and part, compared
+  with the same cut last week.
+- **Test benches** (test & measurement): every run of every test in one searchable archive, beside the test
+  metadata, at full sample rate.
+- **On the machine** (edge): runs on arm64 boards next to the sensor, then ships compressed chunks to the central archive.
 
 ## Install
 
@@ -191,90 +279,48 @@ Supported versions, CI coverage and local test commands:
 [PostgreSQL compatibility](docs/compatibility.md). Upgrading an existing
 installation: [existing installations](extensions/pg_morlet/README.md#existing-installations).
 
-## Use
+## How it works
 
-```sql
--- a collection holds recordings, raw chunks and search representations
-SELECT morlet_create_stream_collection('public', 'signals');
-SELECT morlet_enable_envelopes('signals');
+<p align="center"><img src="assets/brand/readme-pipeline.svg" alt="From recording to evidence: a recording is appended as lossless raw chunks; envelopes and their index rows are written in the same transaction; a query interval is searched exactly or through probes with exact re-ranking; each match is read back as original samples with its context." width="100%"></p>
 
--- one recording = one channel: id, sample rate, channel, unit, metadata
-SELECT morlet_start_recording('signals', 'pump-7', 25600, 'accel_x', 'g', '{"asset": "P7"}');
+1. **Append** chunks of a recording at their global sample offset.
+2. **Build** search representations, such as amplitude envelopes of 4096-sample
+   windows, in the same transaction, so new windows are searchable at commit.
+3. **Search** with a query interval: exact scoring of every eligible window, or
+   approximate candidates from a vector index followed by exact re-ranking.
+4. **Read back** each match as the original samples, with its recording metadata.
 
--- append samples at their global offset; repeating an identical append is a no-op
-SELECT morlet_append_chunk('signals', 'pump-7', 0,
-  ARRAY(SELECT sin(i / 40.0) * (1 + (i / 3000) % 3) FROM generate_series(0, 32767) i));
+## Grizzbit, the codec
 
--- build envelopes (4096-sample windows, stride 2048); call it in the append
--- transaction to make new windows searchable at commit
-SELECT morlet_build_envelopes('signals', 'pump-7');
+**Grizzbit** is MorletDB's lossless chunk codec: what goes in comes back **bit for bit**. Each chunk of up to
+32,768 float64 samples is stored in the smallest of three exact forms: integer steps on the value grid the
+encoder detects (predicted and Rice-coded as in FLAC, with last-place corrections where needed), the float64 bit
+patterns coded the same way, or plain float64. Every chunk carries a CRC-32C checksum.
 
--- where else does samples 8192..12288 occur? shift-tolerant search
-SELECT recording_id, start_sample, end_sample, distance
-FROM morlet_search_similar('signals', 'pump-7', 8192, 12288, '{}', 5);
+- **No precision parameter.** Nothing can be configured to drop detail. Finite values up to ±10⁹ are stored
+  exactly; anything else is refused at write time, never altered.
+- **Checked when written.** With `morlet.verify_appends` on (the default), every append decodes each chunk again
+  and compares it bit for bit before storing it.
+- **Strong on gridded signals, weaker without a grid.** On ADC counts, fixed decimals and calibrated waveforms it
+  is among the smallest codecs measured (B4); on floats without a clean grid it is 1.6–4× larger than the best.
+  Grizzbit 2, an attempt to close that gap, failed study B5 and was not shipped (#326).
+- **Float32 codings, on by default** (chunk format version 6): samples that are float32 values, such as PLC and
+  CNC controller signals, are coded in float32 terms where that is smaller. It passed study B8: on IU4 force and
+  controller channels 3.02 and 2.29 bytes per sample instead of 6.60 and 6.52, never a larger chunk
+  ([results](evaluation/storage_b8/RESULTS.md); `SET morlet.float32_chunks = off` turns it off).
+- **Grizzbit 2.1, opt-in** (`morlet.chunk_format = grizzbit21`): a per-chunk linear predictor and corrections per
+  grid index, kept only where smaller. It passed study B6: waveforms 12.6% smaller in total, never larger
+  ([how to use it](docs/grizzbit.md#using-grizzbit-21)).
+- **Nothing here is novel**, and the docs say so: Grizzbit is a named, specified format built from established
+  lossless techniques (FLAC's fixed predictors and Rice coding, SEED and EDF style gain and offset).
 
--- read any match back as original samples
-SELECT samples FROM morlet_read_interval('signals', 'pump-7', 26624, 30720);
+More: [docs/grizzbit.md](docs/grizzbit.md) · [codecs at a glance](docs/grizzbit.md#codecs-at-a-glance) · [format specification](docs/chunk-format.md) · [crates/grizzbit](crates/grizzbit)
 
--- progress and backlog per window size
-SELECT * FROM morlet_collection_status('signals');
-```
+## Benchmarks and research
 
-For large archives, enable **probe search** (needs pgvector): it finds candidates
-through an HNSW index and re-ranks them with the same exact score. It is
-approximate in which windows it considers, never in the distances it returns.
+Every figure above comes from a published study; [the benchmarks page](https://merkhet-io.github.io/morletdb/benchmarks.html) has the measurements, their
+conditions and how to rerun them.
 
-```sql
-SELECT morlet_enable_envelope_probes('signals', 4096);
-SELECT * FROM morlet_search_similar('signals', 'pump-7', 8192, 12288);   -- now uses probes
-```
-
-From Python, one call gathers a first investigation in a single snapshot (experimental):
-
-```python
-import morletdb
-with morletdb.Client.connect("postgresql://...") as db:
-    report = db.investigate("public.signals", "pump-7", 8192, 12288, metadata_filter={"asset": "P7"})
-print(report.search.matches, report.coverage_summary, report.evidence_states)  # matches, coverage, caveats
-```
-
-`morlet_search_similar` uses probe search when it is enabled for the window size and exact search
-otherwise; `morlet_search_envelope_interval` and `morlet_search_envelope_probes` choose a path
-explicitly.
-
-The fifth argument of the interval searches is a metadata filter (`'{"asset": "P7"}'`).
-Small filtered galleries are routed to exact search automatically. Searches run with
-the caller's permissions, including row-level security.
-
-More: [SQL reference](extensions/pg_morlet/README.md) · [search contract](docs/search-contract.md) ·
-[recording workflow](docs/recording-workflow.md) · [operations](docs/operations.md) ·
-[access control](docs/access-control.md) · [Parquet import](tools/ingest/README.md)
-
-## Query primitives
-
-| Task | Main functions |
-| --- | --- |
-| Create a collection and recording | `morlet_create_stream_collection`, `morlet_start_recording` |
-| Append and inspect progress | `morlet_append_chunk`, `morlet_stream_status`, `morlet_collection_status` |
-| Read original samples | `morlet_read_interval` |
-| Search Morlet/statistical features | `morlet_search_streams`, `morlet_search_interval` |
-| Materialize envelopes | `morlet_enable_envelopes`, `morlet_build_envelopes` |
-| Search similar intervals (probes if enabled, else exact) | `morlet_search_similar` |
-| Search bounded-lag envelopes exactly | `morlet_search_envelopes`, `morlet_search_envelope_interval` |
-| Enable and query optional indexed probes | `morlet_enable_envelope_probes`, `morlet_search_envelope_probes` |
-| Spectra, spectrograms and condition indicators (experimental) | `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram`, `morlet_interval_indicators` |
-| Inspect storage | `morlet_recording_storage`, `morlet_collection_storage` |
-
-The [SQL guide](docs/installation-and-queries.md#store-search-read-back) walks
-through storing two synthetic recordings, building envelopes, filtering a query,
-and reading its matches. Intervals are zero-based and half-open; feature and
-envelope search use different scorers. Envelopes require an explicit builder;
-raw ingestion alone does not make a recording searchable through that path.
-Probe candidate selection is approximate above the exact-routing threshold.
-See the [search contract](docs/search-contract.md) for budgets, permissions,
-source exclusion, overlap suppression and snapshot semantics.
-
-## Research
 
 <table>
 <tr>
@@ -312,33 +358,7 @@ shown.
 [Supplement](research/paper/supplement.pdf) · [study overview](research/paper/STUDIES.md) ·
 [reproduce the numbers](research/paper/ARTIFACT.md) · [main results](research/paper/README.md#main-numbers)
 
-## Explore
-
-**MorletDB Studio: waveform analysis in the browser.** A local web app on top of the database: waveforms with zoom and min/max per
-pixel, context and label lanes, and an analysis workspace for the selection: spectrum, envelope spectrum,
-spectrogram, condition indicators (crest factor, kurtosis, band RMS), harmonic, sideband and bearing or gear
-fault-frequency cursors, comparison with the machine's own history and similar windows. Everything is computed on
-request from the stored samples (SQL 0.3.19); spectra state their segment, window, resolution and unit, and
-indicators state their unit and band segment. An
-optional assistant answers questions with Claude through read-only tools that never send stored samples.
-[Try it in one command](examples/studio/README.md) · [Studio](tools/viewer/README.md) ·
-[spectral analysis](docs/spectral-analysis.md)
-
-```sh
-cd examples/studio
-docker compose up -d --build        # synthetic spindle and pump-bearing data
-docker compose logs viewer          # the address of Studio, with its access token
-```
-
-![The envelope spectrum of a pump bearing with an outer-race defect: the outer-race frequency (88 Hz) and its harmonics are the highest peaks and sit on the fault-frequency markers computed from shaft speed and bearing geometry.](assets/screenshots/studio-envelope.jpg)
-
-![A spectrogram of a CNC spindle: each program block has its own tooth-passing line, and block N20 adds chatter at 870 Hz; above it the waveform with program, block, tool and part lanes.](assets/screenshots/studio-spectrogram.jpg)
-
-Also: [compare a machine with its own history](docs/context-workflow.md) under the
-same operating context · [sleep staging by example](examples/sleep/README.md) (a research demo, not a medical device) ·
-[visual notebook](examples/notebooks/README.md) · [Parquet importer](tools/ingest/README.md)
-
-## What has been measured
+### What has been measured
 
 Every evaluation fixes its protocol before reading the data, runs once, and reports
 the result, including negative ones. In short:
@@ -393,6 +413,8 @@ make pg-test    # needs a pgrx-managed PostgreSQL
 [Security](SECURITY.md) · [Roadmap](docs/product-roadmap.md) · [Brand assets](assets/brand/README.md)
 
 ## License
+
+**Apache 2.0. All of it.** No enterprise edition, no feature gates, no contributor licence agreement.
 
 Copyright 2026 MorletDB contributors. Code, documentation and original brand artwork
 are licensed under the [Apache License, Version 2.0](LICENSE). Every part of MorletDB, integrations included, is open source under
