@@ -1,7 +1,7 @@
 # Grafana dashboard for MorletDB
 
 A minimal, provisioned Grafana dashboard on Grafana's built-in PostgreSQL data source: what is recorded, whether
-it is searchable, and a list of recordings that open in the [MorletDB viewer](../../tools/viewer/README.md). No
+it is searchable, and a list of recordings that open in [MorletDB Studio](../../tools/viewer/README.md). No
 Grafana plugin; every query is plain SQL, bounded, and runs as a read-only role.
 
 ![The MorletDB dashboard on the machine demo: counts, samples over time and the recording list.](dashboard.jpg)
