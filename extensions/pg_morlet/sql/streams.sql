@@ -665,6 +665,13 @@ BEGIN
     RAISE EXCEPTION 'a column would span % samples (at most 4194304): raise max_columns or shorten the interval',
       (per-1)*step+seg;
   END IF;
+  -- The requested interval is checked like every other read (#674): the samples after the last whole segment are no
+  -- column's input, so read them once here; past the recording's end, unavailable or invisible, this raises the raw
+  -- read's error before any column is computed.
+  IF interval_start+(total-1)*step+seg<interval_end THEN
+    PERFORM length(public.morlet_read_interval_raw(collection,source_recording_id,
+      interval_start+(total-1)*step+seg,interval_end));
+  END IF;
   SELECT v.revision INTO rev FROM public.morlet_interpretation_revisions(collection,ARRAY[source_recording_id]) v;
   FOR c IN 0..cols-1 LOOP
     first:=c*per;

@@ -227,10 +227,11 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                     "AND acquisition_id = %s AND kind = 'heartbeat'").format(obs_t),
                     (sess, asset.collection, acq)).fetchone()[0]
                 lookback = int(nga.lookback_s * 1e9)
-                if end_abs is not None and progress is not None and progress >= end_abs:
-                    if settled - lookback >= end_abs:
-                        out.complete += 1                  # read through its end, and past the late-row window
-                        continue
+                # Complete only after a final scan: the heartbeat at end + 1 ns is written by the read that ran once
+                # the late-row window had passed, in the same transaction as what it stored (#673).
+                if end_abs is not None and progress is not None and progress > end_abs:
+                    out.complete += 1
+                    continue
                 out.acquisitions += 1
                 through = settled if end_abs is None else min(settled, end_abs - 1)   # changes: ts < end
                 rows = []
@@ -298,14 +299,15 @@ def poll(conn: psycopg.Connection, archive: psycopg.Connection, cfg: Config, now
                     existing[(dp.dpe, kind, source_ns)] = digest
                     pending.append((raw, digest))
                 at_end = end_abs is not None and through >= end_abs - 1
+                final = at_end and settled - lookback >= end_abs     # this read covered the whole late-row window
                 done_before = end_abs is not None and progress is not None and progress >= end_abs
-                due = (progress is None or pending or (at_end and not done_before)
+                due = (progress is None or pending or final or (at_end and not done_before)
                        or (not done_before and through - progress >= int(nga.checkpoint_s * 1e9)))
                 if not due:
                     continue
                 seq = conn.execute(sql.SQL("SELECT coalesce(max(seq), -1) + 1 FROM {} WHERE adapter_session = %s")
                                    .format(obs_t), (sess,)).fetchone()[0]
-                mark = end_abs if at_end else through
+                mark = end_abs + 1 if final else end_abs if at_end else through
                 hb = parse_observation(cfg, {"seq": seq, "kind": "heartbeat", "acquisition": acq,
                                              "asset": asset.name, "observed_ns": str(mark), "rtt_ns": "0"})
                 hb.digest = _digest("heartbeat", "", mark, "", "", None)

@@ -8,6 +8,7 @@ import dataclasses
 import os
 import time
 import unittest
+from unittest import mock
 import uuid
 
 import psycopg
@@ -152,12 +153,57 @@ class Reading(Base):
         rows = self.ctx(plan)
         again = self.poll(origin + 120 * 10**9)            # still inside the late-row window after the end
         self.assertEqual((first.stored, again.stored, again.acquisitions, again.complete), (2, 0, 1, 0))
-        last = self.poll(origin + 4000 * 10**9)            # the end plus lookback_s has settled
+        final = self.poll(origin + 4000 * 10**9)           # the end plus lookback_s has settled: one final read
+        self.assertEqual((final.stored, final.acquisitions, final.complete), (0, 1, 0))
+        last = self.poll(origin + 4001 * 10**9)
         self.assertEqual((last.stored, last.acquisitions, last.complete), (0, 0, 1))
         self.assertEqual(self.ctx(plan), rows)
-        with self.env.writer() as w:                       # the first read reached the end: one heartbeat
-            self.assertEqual(w.execute(f"SELECT count(*) FROM {self.cfg.schema}.observation WHERE kind = 'heartbeat' "
-                                       "AND acquisition_id = %s", (plan.acquisition_id,)).fetchone()[0], 1)
+        with self.env.writer() as w:                       # the end, then the final read just past it
+            self.assertEqual(w.execute(f"SELECT observed_ns - %s FROM {self.cfg.schema}.observation "
+                                       "WHERE kind = 'heartbeat' AND acquisition_id = %s ORDER BY seq",
+                                       (origin + plan.end_ns, plan.acquisition_id)).fetchall(), [(0,), (1,)])
+
+    def short_lookback(self):
+        self.cfg = cfgmod.with_changes(self.cfg, nga=dataclasses.replace(self.cfg.nga, lookback_s=5, settle_s=0,
+                                                                         checkpoint_s=1))
+
+    def test_a_value_archived_just_before_completion_is_read(self):
+        # #673: a row archived between the last ordinary read and the poll after the late-row window.
+        self.short_lookback()
+        plan, origin = self.acquisition()
+        end = origin + plan.end_ns
+        self.archive.add(SPEED, origin - 1_000_000_000, 1800)
+        self.finish(plan)
+        self.assertEqual(self.poll(end + 1 * 10**9).stored, 1)          # the snapshot; read through the end
+        self.archive.add(SPEED, end - 1_000_000_000, 1200)             # inside the final lookback window
+        s = self.poll(end + 6 * 10**9)
+        self.assertEqual((s.stored, s.complete), (1, 0))
+        self.assertIn(("speed", "rejected", "1200"), self.reasons(plan))   # evidence, with why it made no context
+        self.assertEqual(self.poll(end + 7 * 10**9).complete, 1)
+
+    def test_an_interrupted_final_read_completes_nothing(self):
+        self.short_lookback()
+        plan, origin = self.acquisition()
+        end = origin + plan.end_ns
+        self.archive.add(SPEED, origin - 1_000_000_000, 1800)
+        self.finish(plan)
+        self.poll(end + 1 * 10**9)
+        self.archive.add(SPEED, end - 1_000_000_000, 1200)
+        real = nga._insert
+        calls = []
+
+        def failing(conn, cfg, sess, o, received):
+            calls.append(o)
+            if len(calls) == 2:                                        # after the heartbeat, before the change
+                raise RuntimeError("interrupted")
+            return real(conn, cfg, sess, o, received)
+
+        with mock.patch.object(nga, "_insert", failing):
+            with self.assertRaises(RuntimeError):
+                self.poll(end + 6 * 10**9)
+        s = self.poll(end + 6 * 10**9)                                 # nothing of the failed read was kept
+        self.assertEqual((s.stored, s.complete), (1, 0))
+        self.assertEqual(self.poll(end + 7 * 10**9).complete, 1)
 
     def test_a_value_archived_late_after_the_end_is_still_read(self):
         plan, origin = self.acquisition()

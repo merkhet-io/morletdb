@@ -40,11 +40,13 @@ For each acquisition of a configured machine:
 - **After the origin:** every value archived after it, up to the acquisition's end (`acquisition_end`) or
   `now − settle_s`, becomes a `change`. The default `settle_s` of 30 s matches the NGA's read-consistency timeout.
 - **Progress:** a `heartbeat` records how far the archive was read, at most every `checkpoint_s` while nothing
-  changes. An acquisition is complete once it has been read through its end.
+  changes. An acquisition is read through its end once a heartbeat reaches it, and complete after the final read
+  below.
 - **Late rows:** each read re-reads the `lookback_s` (default an hour) before the last checkpoint in full, then at
   most `max_rows_per_poll` values forward. The acquisition's end closes the last state only once the archive has been
-  read through the end. A finished acquisition is then re-read until `lookback_s` after its end has settled: a value
-  archived late in that window is stored, and its derivation records why it produced no context (`out_of_order`, or
+  read through the end. A finished acquisition is then re-read until `lookback_s` after its end has settled, and
+  one final read after that covers the whole window again; only that read marks it complete, with a heartbeat one
+  nanosecond past the end, in the same transaction as what it stored. A value archived late in that window is stored, and its derivation records why it produced no context (`out_of_order`, or
   `rejected` when it falls inside the state already closed at the end). Values archived later are not seen.
   - A value already stored identically is skipped.
   - The same element, time and kind with a different value is never overwritten: it is counted as a conflict and

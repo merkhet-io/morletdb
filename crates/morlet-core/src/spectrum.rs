@@ -482,9 +482,12 @@ pub fn envelope_spectrum(
     })
 }
 
-/// Reduce `values` to at most `max_bins` by summing power over runs of adjacent bins (amplitude-like values are
-/// combined as the root of the summed squares). Returns the reduced values and the factor (bins per output value);
-/// value j covers input bins [j * factor, min((j + 1) * factor, n)): the last value may cover fewer than `factor`.
+/// Reduce `values` to at most `max_bins` runs of adjacent bins. Amplitude-like values are combined as the root of the
+/// summed squares (the amplitude carrying the run's power). Densities (PSD) are the run's power divided by the width of
+/// `factor` bins, so the reduced values times `factor` times the bin width integrate to the same power as before (#672).
+/// Returns the reduced values and the factor (bins per output value); value j covers input bins
+/// [j * factor, min((j + 1) * factor, n)): the last value may cover fewer than `factor`, and its density is still
+/// divided by the full width, so that the sum stays exact.
 pub fn reduce_bins(values: &[f64], scaling: Scaling, max_bins: usize) -> (Vec<f64>, usize) {
     if max_bins == 0 || values.len() <= max_bins {
         return (values.to_vec(), 1);
@@ -493,7 +496,7 @@ pub fn reduce_bins(values: &[f64], scaling: Scaling, max_bins: usize) -> (Vec<f6
     let out = values
         .chunks(factor)
         .map(|c| match scaling {
-            Scaling::Psd => c.iter().sum::<f64>(),
+            Scaling::Psd => c.iter().sum::<f64>() / factor as f64,
             _ => c.iter().map(|v| v * v).sum::<f64>().sqrt(),
         })
         .collect();
@@ -1009,7 +1012,14 @@ mod tests {
         let (r, f) = reduce_bins(&v, Scaling::Psd, 100);
         assert_eq!(f, 11);
         assert_eq!(r.len(), 94);
-        assert!(close(r.iter().sum::<f64>(), v.iter().sum::<f64>(), 1e-12));
+        // integrated power: reduced densities times the reduced width (11 bins) equal the original sum (#672)
+        assert!(close(
+            r.iter().sum::<f64>() * 11.0,
+            v.iter().sum::<f64>(),
+            1e-12
+        ));
+        assert!(close(r[0], (0..11).sum::<i32>() as f64 / 11.0, 1e-15)); // a full run: the mean density
+        assert!(close(r[93], (1023..1025).sum::<i32>() as f64 / 11.0, 1e-15)); // the short last run: 2 bins
         let (a, _) = reduce_bins(&v, Scaling::Amplitude, 100);
         assert!(close(
             a.iter().map(|x| x * x).sum::<f64>(),
