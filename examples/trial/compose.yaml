@@ -4,7 +4,7 @@
 #   docker compose down -v        # removes the trial database and everything in it
 services:
   db:
-    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.7}
+    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.8}
     environment:
       POSTGRES_USER: morlet
       POSTGRES_PASSWORD: trial-only        # the database is reachable only from the trial container

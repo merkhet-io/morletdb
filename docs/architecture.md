@@ -1,6 +1,6 @@
 # Architecture
 
-Status: describes release 0.4.0-beta.7 and `main`. What each part promises is in the maturity table below;
+Status: describes release 0.4.0-beta.8 and `main`. What each part promises is in the maturity table below;
 the [support boundaries](../SUPPORT.md) say what the beta supports, and the
 [roadmap](product-roadmap.md) what remains before 1.0. When this page and the code disagree, the code and the
 [README](../README.md) win; please open an issue.

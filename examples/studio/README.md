@@ -40,7 +40,7 @@ See [docs/spectral-analysis.md](../../docs/spectral-analysis.md) and the [viewer
 
 ## With a released image
 
-When a release includes SQL 0.3.19 or later, pull its image first; compose then builds only the small viewer image:
+With 0.4.0-beta.8 (SQL 0.3.19) or later, pull its image first; compose then builds only the small viewer image:
 
 ```sh
 export MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:<version>

@@ -1,6 +1,6 @@
 # Releases
 
-The current package identifier is in VERSION (`0.4.0-beta.7`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
+The current package identifier is in VERSION (`0.4.0-beta.8`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
 a leading v; GHCR image tags do not.
 - **Up to 0.1.0-alpha.3:** releases report SQL extension version 0.1.0, with no
   upgrade scripts between them.
@@ -68,6 +68,21 @@ a leading v; GHCR image tags do not.
     the steward no longer stops verifying on slow boxes (#532) and finds envelope grids by index (#531); the SeedLink
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
+- **0.4.0-beta.8:** SQL version 0.3.19 (run `ALTER EXTENSION pg_morlet UPDATE`; the update adds functions only);
+  Python SDK 0.1.0b6, unchanged. The chunk format, the steward and the codec are unchanged.
+  - **Spectral analysis (experimental, #661):** `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram`
+    and `morlet_interval_indicators`, computed on request through the raw read, with work limits
+    ([spectral-analysis.md](spectral-analysis.md)).
+  - **Viewer:** an analysis workspace (spectrum, spectrogram, indicators, history comparison, similar windows,
+    fault-frequency cursors), an access token when not on loopback, and an optional assistant that uses Claude with
+    read-only tools and never sends stored samples.
+  - **Metric bridge (experimental, #639):** interval metrics with a provenance ledger, delivered to InfluxDB 1.x, 2.x
+    and 3 or to a PostgreSQL or TimescaleDB table on another server, with read-back verification; one point per
+    downstream identity (#657).
+  - **Packages:** the Debian packages require glibc 2.35 instead of 2.36, so they install on Ubuntu 22.04 and in
+    Timescale's HA image, where the release trials them next to TimescaleDB ([TimescaleDB](timescaledb.md)).
+  - **Import and MCP:** trials from InfluxDB exports, a live InfluxDB 3 server or a PostgreSQL table; MCP schema
+    discovery and native evidence tools (experimental, #637).
 - **0.4.0-beta.7:** SQL version 0.3.18 (run `ALTER EXTENSION pg_morlet UPDATE`); Python SDK 0.1.0b6. The chunk format
   is unchanged. Calibration sets (experimental) keep references to the recordings they were captured from, so a
   reused recording ID never makes earlier evidence visible under row security (#621); with row security, grant writers
