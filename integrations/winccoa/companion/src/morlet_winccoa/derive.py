@@ -14,6 +14,7 @@ uses `morlet_time_to_samples`, ceil rule in exact numeric); the companion never 
 - A derivation is never overwritten. If a later pass computes something else for an observation already derived
   (for example after a channel with an inconsistent start was added), the stored outcome stays and the pass counts a
   mismatch; corrections go through `morlet_revise_context`.
+- Archive source (nga.py): the end closes open states only once the reader has read the archive through it.
 - Gaps: on a `gap`, open states end at the last committed contact of the acquisition before it (a heartbeat or any
   other observation); the span up to the next snapshot has no context, so it reads as missing evidence.
 - Clock: a heartbeat gives |received_ns - observed_ns| + rtt_ns/2 (+ the declared companion-DAQ bound). When that
@@ -266,6 +267,16 @@ def derive(conn: psycopg.Connection, cfg: Config, collection: str, acquisition_i
             sql.Identifier(cfg.schema, "derivation")), (collection, acquisition_id)).fetchall()}
         end = conn.execute(sql.SQL("SELECT end_ns FROM {} WHERE collection = %s AND acquisition_id = %s").format(
             sql.Identifier(cfg.schema, "acquisition_end")), (collection, acquisition_id)).fetchone()
+        if end is not None and origin_ns is not None:
+            # Values read from the archive (nga.py) may still be unread up to the end: the end closes open states only
+            # once the archive reader has read through it (a heartbeat at or after the end).
+            # Only the configured reader's own session counts as having read through (not one under another name).
+            archive, read_through = conn.execute(sql.SQL(
+                "SELECT bool_or(true), bool_or(adapter_session = %s AND kind = 'heartbeat' AND observed_ns >= %s) "
+                "FROM {} WHERE collection = %s AND acquisition_id = %s AND adapter_session LIKE 'nga:%%'").format(obs_t),
+                ("nga:" + cfg.nga.name, origin_ns + end[0], collection, acquisition_id)).fetchone()
+            if archive and not read_through:
+                end = None
         heartbeats = [r for r in rows if r[1] == "heartbeat"]
         if heartbeats:
             h = heartbeats[-1]

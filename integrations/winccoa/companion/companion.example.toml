@@ -38,6 +38,21 @@ writer_batch_samples = 65536
 auth_failures_per_minute = 5
 auth_backoff_s = 60
 
+# The archive reader (#668): `python -m morlet_winccoa nga`. Off while ts_unit is empty.
+[nga]
+name = "archive"                          # observations are stored under the session nga:<name>
+dsn_env = "MORLET_WINCCOA_NGA_DSN"        # the variable holding the archive DSN (read-only role, no password)
+view = "view_events"                      # [schema.]view: the NGA's documented union of event segments
+ts_unit = ""                              # REQUIRED to enable: "ns", "us", "ms" or "s" (not documented by WinCC OA)
+invalid_status_mask = 0                   # status bits that mark a value invalid; 0 records no quality, and then
+                                          # a datapoint becomes context only with accept_missing_quality = true
+settle_s = 30.0                           # read only up to now - settle_s
+lookback_s = 3600.0                       # re-read this far behind the last checkpoint to find late values
+checkpoint_s = 300.0
+poll_interval_s = 10.0
+max_rows_per_poll = 10000
+statement_timeout_ms = 10000
+
 [viewer]
 base_url = ""                   # e.g. "http://127.0.0.1:8765": links only to a loopback viewer (section 7)
 
@@ -51,9 +66,12 @@ dpe = "System1:Rig1.speed"
 asset = "rig-1"
 key = "speed"
 time_basis = "source"
+value_type = "float"            # archive reader: float, int, bool (value_number) or string (value_string)
+# archive_element = "System1:Rig1.speed"   # archive reader: element_name in view_events, if it differs from dpe
 accept_missing_quality = false  # decided 2026-11-14 (quality attributes: open question 2)
 
 [[datapoints]]
 dpe = "System1:Rig1.load"
 asset = "rig-1"
 key = "load"
+value_type = "string"           # archive reader: the replay machine's load is a string

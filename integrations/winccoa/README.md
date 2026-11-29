@@ -1,11 +1,15 @@
+# MorletDB WinCC OA integration: companion, archive reader, replay and adapter
 
-# MorletDB WinCC OA integration: companion, replay and adapter
+**Recommended: the archive reader (#668).** `python -m morlet_winccoa nga` reads datapoint values from WinCC OA's
+NextGen Archiver database (`view_events`) through a read-only connection and derives MorletDB context from them.
+Nothing is installed in WinCC OA. It is tested against a fixture of the documented view, not yet against a WinCC OA
+archive. Setup: [docs/winccoa.md](../../docs/winccoa.md#reading-the-nextgen-archiver-668).
 
-**Status: experimental WinCC OA adapter, awaiting validation in WinCC OA.** This is phases A and B of
-[docs/winccoa.md](../../docs/winccoa.md) (#474): the Python companion, a replay machine, the adapter that runs as a
-WinCC OA JavaScript Manager, and their tests. No WinCC OA has been involved: the adapter is tested against a fake of
-the documented JavaScript Manager API and against the real companion. Native acceptance in WinCC OA (phase C) is not
-done. There is no Siemens certification or partnership; WinCC OA is installed and licensed separately.
+**Frozen: the adapter.** Phases A and B of [docs/winccoa.md](../../docs/winccoa.md) (#474) built the Python
+companion, a replay machine, and an adapter that runs as a WinCC OA JavaScript Manager, with their tests. No WinCC OA
+has been involved: the adapter is tested against a fake of the documented JavaScript Manager API and against the
+real companion. It is kept and tested but not developed further. There is no Siemens certification or partnership;
+WinCC OA is installed and licensed separately.
 
 Open source under the Apache License 2.0, like the rest of MorletDB ([docs/licensing.md](../../docs/licensing.md)).
 It is community-maintained.
@@ -15,7 +19,7 @@ ordinary context rows (`<collection>_ctx`), readable and searchable with the cor
 
 | Path | What it is |
 |---|---|
-| `companion/src/morlet_winccoa/` | the service: `config`, `schema`, `observations`, `derive`, `investigate`, `auth`, `server`, CLI |
+| `companion/src/morlet_winccoa/` | the service: `config`, `schema`, `observations`, `derive`, `nga` (the archive reader), `investigate`, `auth`, `server`, CLI |
 | `companion/tests/` | tests against a disposable MorletDB in Docker (pinned release image) |
 | `companion/companion.example.toml` | every setting, with the design's proposed defaults |
 | `replay/` | the synthetic machine, its waveform writer, a simulated adapter and `replay.py` |

@@ -1,4 +1,102 @@
-# WinCC OA integration (design, phase 0)
+# WinCC OA integration
+
+**Recommended route (#668): read the archive, publish metrics back.** WinCC OA's NextGen Archiver (NGA) already
+archives datapoint values in PostgreSQL, and from WinCC OA 3.22 its recommended archive is TimescaleDB. The companion
+reads those values through a read-only connection and turns them into MorletDB context; nothing is installed in
+WinCC OA. Metrics computed from the waveforms go back to a table on the same database server through the metric
+bridge. See [Reading the NextGen Archiver](#reading-the-nextgen-archiver-668).
+
+**The adapter (phases A and B below) is frozen** as an experiment: it is kept, tested and documented, but not
+developed further. It remains the only way to show results as live WinCC OA datapoints or alarms, which the archive
+route cannot do.
+
+## Reading the NextGen Archiver (#668)
+
+**Status:** experimental. Tested against a fixture of the documented `view_events` columns and a real MorletDB
+(`integrations/winccoa/companion/tests/test_nga.py`); not yet run against a WinCC OA archive.
+
+### What it reads
+
+Only the documented interface ([PostgreSQL schema][nga-schema]): the view `view_events`, the union of the online,
+current and restored event segments, with `element_name`, `ts`, `value_number`, `value_string`, `status` and the
+correction columns `corrvalue_number` and `corrvalue_string`. Alarms, dyn values and the segment tables are not
+read. WinCC OA does not document a separate schema for its TimescaleDB backend; the reader assumes the same view, so
+check it on your version before relying on it.
+
+WinCC OA documents neither the unit of `ts` nor the meaning of the `status` bits, so both are configured, never
+guessed:
+
+- `ts_unit` (`ns`, `us`, `ms` or `s`) is required. At start the newest archived time of the configured elements must
+  fall between 2000 and a day from now in that unit, or nothing is read.
+- `invalid_status_mask` names the bits that make a value invalid. With 0 (the default) no quality is recorded, and a
+  datapoint becomes context only with `accept_missing_quality = true`.
+
+### How values become context
+
+For each acquisition of a configured machine:
+
+- **At the origin:** the last value archived at or before it becomes a `snapshot` at the origin. An element with no
+  value before the origin has no state until its first change.
+- **After the origin:** every value archived after it, up to the acquisition's end (`acquisition_end`) or
+  `now − settle_s`, becomes a `change`. The default `settle_s` of 30 s matches the NGA's read-consistency timeout.
+- **Progress:** a `heartbeat` records how far the archive was read, at most every `checkpoint_s` while nothing
+  changes. An acquisition is complete once it has been read through its end.
+- **Late rows:** each read re-reads the `lookback_s` (default an hour) before the last checkpoint in full, then at
+  most `max_rows_per_poll` values forward. The acquisition's end closes the last state only once the archive has been
+  read through the end. A finished acquisition is then re-read until `lookback_s` after its end has settled: a value
+  archived late in that window is stored, and its derivation records why it produced no context (`out_of_order`, or
+  `rejected` when it falls inside the state already closed at the end). Values archived later are not seen.
+  - A value already stored identically is skipped.
+  - The same element, time and kind with a different value is never overwritten: it is counted as a conflict and
+    logged.
+  - A value archived after a later one was derived is stored, and the derivation records it as `out_of_order`.
+- **Corrections:** a value WinCC OA marks as corrected (`corrvalue_*`) is stored as originally archived, and counted
+  and logged.
+- **Ambiguous start:** when an element's last archived time before the origin holds several rows that differ in value
+  or in `status`, no state at the origin is recorded and a conflict is counted.
+- **Unreadable values:** a value that is not of the datapoint's `value_type` is stored with quality `unreadable`. It
+  ends the previous state and starts none.
+
+The observations are stored under the session `nga:<name>` in the same `observation` table as the adapter's, and the
+existing derivation, row security, batch IDs and revision rules apply unchanged. Use one source per machine: the archive
+reader or the adapter, not both, or the two would interleave states of the same keys.
+
+**Clock.** WinCC OA's source times are compared with the DAQ clock through the operator's declared
+`clock.daq_bound_ms` (for example both hosts on NTP). The reader's heartbeats carry only that declared bound. It is
+not measured, and a bound above `clock.bound_ms` stops derivation (`clock_exceeded`).
+
+### Setup
+
+1. **Archive role.** In the archive database, create a login role with `USAGE` on the schema of `view_events` and
+   `SELECT` on the view, and nothing else. The reader also opens every session read-only.
+2. **Configuration.** Add `[nga]` to the companion configuration (see `companion.example.toml`), and give each
+   datapoint its `value_type` and, when the archive name differs from `dpe`, its `archive_element`. Use the archive's
+   `element_name` as it appears in `view_events`, for example `System1:Pump7.speed`.
+3. **Install and run.** Install the companion schema as for the adapter, then run:
+
+   ```sh
+   export MORLET_WINCCOA_NGA_DSN='host=winccoa-db dbname=winccoa user=morlet_nga_ro sslmode=verify-full'
+   python -m morlet_winccoa nga --config companion.toml --once   # read and derive once
+   python -m morlet_winccoa nga --config companion.toml          # every poll_interval_s
+   ```
+
+The DSN comes only from the environment variable named by `dsn_env`, never from a file, and holds no password; use a
+passfile. If either database is unavailable, nothing is lost: the archive keeps the values, and the next read starts
+behind the last checkpoint.
+
+### Metrics back to the archive server
+
+The metric bridge's remote PostgreSQL sink writes metrics computed from the waveforms (minimum, maximum, mean and
+RMS per window) into a table on another server, effectively once
+([tools/bridge](../tools/bridge/README.md#postgresql-or-timescaledb-on-another-server)). Point it at a table in its
+own schema on the archive server, for example `morlet.metrics`, never into the NGA's own tables. It may be a
+TimescaleDB hypertable on `time_ns`. Grafana and other SQL clients can then show the metrics next to the archived
+values. WinCC OA documents no way for its panels to show tables it did not archive.
+
+[nga-schema]: https://www.winccoa.com/documentation/WinCCOA/latest/en_US/NGA/topics/nga_postgre_db_schema.html
+
+## Adapter design (phase 0, frozen)
+
 
 **Status:** design for [#474](https://github.com/merkhet-io/morletdb/issues/474), with the defaults decided on
 2026-11-14. Phase A (the companion and the replay machine) is implemented in `integrations/winccoa/`. Phase B, the
