@@ -41,7 +41,7 @@ h3{font-size:18px;font-weight:600;letter-spacing:-.2px;margin:0 0 8px}
 .shot .chrome i{width:10px;height:10px;border-radius:50%;background:#24302e}.shot .chrome span{margin-left:10px}
 .shot img{display:block;width:100%;height:auto}.shot img.frame{aspect-ratio:1412/840;object-fit:cover;object-position:top left}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--line);border-radius:14px;margin-top:56px;background:var(--bg2)}
-.metric{padding:26px 26px 24px;border-left:1px solid var(--line)}.metric:first-child{border-left:0}
+.metric{display:block;text-decoration:none;color:inherit;padding:26px 26px 24px;border-left:1px solid var(--line)}.metric:hover strong{color:var(--green)}.metric:first-child{border-left:0}
 .metric strong{display:block;font-family:var(--serif);font-weight:400;font-size:clamp(34px,3.6vw,46px);letter-spacing:-1px;line-height:1;color:var(--ink)}
 .metric strong small{font-size:.5em;color:var(--green);letter-spacing:0;margin-left:2px}
 .metric span{display:block;margin-top:10px;font-size:14px;color:var(--muted);line-height:1.45}
@@ -148,10 +148,10 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
 <div class="actions"><a class="btn primary" href="#install">Get started</a><a class="btn ghost" href="#studio">See MorletDB Studio</a><a class="btn ghost" href="https://github.com/merkhet-io/morletdb">Star on GitHub</a></div>
 <div class="shot"><div class="chrome"><i></i><i></i><i></i><span>MorletDB Studio · spectrum with bearing fault frequencies</span></div><img src="assets/screenshots/studio-spectrum.jpg" width="1568" height="667" alt="MorletDB Studio: a pump-bearing waveform with its spectrum, fault-frequency markers for shaft speed, outer race, inner race, rolling element and cage, and the fault-frequency calculator." fetchpriority="high"></div>
 <div class="metrics" role="list">
-<div class="metric" role="listitem"><strong>100<small>%</small></strong><span>of samples back bit for bit, signed zero included</span></div>
-<div class="metric" role="listitem"><strong>30<small>%</small></strong><span>smaller than QuestDB’s best compression on the same recordings</span></div>
-<div class="metric" role="listitem"><strong>15<small>×</small></strong><span>faster ingestion than TimescaleDB and InfluxDB 3 Core</span></div>
-<div class="metric" role="listitem"><strong>1<small>GB</small></strong><span>Raspberry Pi runs the full workflow: ingest, search, read</span></div>
+<a class="metric" role="listitem" href="benchmarks.html#benchmarks"><strong>100<small>%</small></strong><span>of samples back bit for bit, signed zero included</span></a>
+<a class="metric" role="listitem" href="benchmarks.html#benchmarks"><strong>30<small>%</small></strong><span>smaller than QuestDB’s best compression on the same recordings</span></a>
+<a class="metric" role="listitem" href="benchmarks.html#benchmarks"><strong>15<small>×</small></strong><span>faster ingestion than TimescaleDB and InfluxDB 3 Core</span></a>
+<a class="metric" role="listitem" href="benchmarks.html#edge"><strong>1<small>GB</small></strong><span>Raspberry Pi runs the full workflow: ingest, search, read</span></a>
 </div>
 </div>
 </section>
@@ -335,9 +335,9 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
 
 <script>
 (function(){
-  var moved=['investigation','benchmarks','search-speed','edge','portable','trust','research','direction','theory','recordings','landscape','when-to-use','works-with'];
+  // Every anchor of the former homepage lives on benchmarks.html now: an anchor this page lacks goes there.
   var h=location.hash.slice(1);
-  if(h&&moved.indexOf(h)>=0&&!document.getElementById(h)){location.replace('benchmarks.html#'+h);}
+  if(h&&/^[A-Za-z0-9_-]+$/.test(h)&&!document.getElementById(h)){location.replace('benchmarks.html#'+h);}
   var hdr=document.getElementById('top'),menu=hdr.querySelector('.menu');
   menu.addEventListener('click',function(){var o=hdr.classList.toggle('open');menu.setAttribute('aria-expanded',o);});
   hdr.querySelectorAll('nav a').forEach(function(a){a.addEventListener('click',function(){hdr.classList.remove('open');menu.setAttribute('aria-expanded','false');});});

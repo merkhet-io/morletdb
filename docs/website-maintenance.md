@@ -5,7 +5,8 @@
 `docs/index.html` is the product page: what MorletDB does, MorletDB Studio, agents, headline benchmark figures,
 integrations and installation. Every figure on it must come from a published result and link to
 `docs/benchmarks.html`, which keeps the measurements, their conditions, the comparisons, the agent sessions and the
-research in full. Old homepage anchors (`#benchmarks`, `#edge`, `#research` and others) redirect there.
+research in full. Any anchor the product page does not have (the former homepage's `#benchmarks`, `#edge`, `#research`, `#capabilities`
+and the rest) redirects there.
 
 ## GitHub Pages
 
