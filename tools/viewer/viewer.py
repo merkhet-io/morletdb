@@ -346,9 +346,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, b'{"error": "the request is not from this viewer"}', "application/json")
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 20_000:
-                raise ValueError("request too large")
-            body, code = assistant_reply(self, json.loads(self.rfile.read(n) or b"{}"))
+            if not 0 <= n <= 20_000:
+                raise ValueError("the request must have 0 to 20000 bytes")
+            payload = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(payload, dict):
+                raise ValueError("the request must be a JSON object")
+            body, code = assistant_reply(self, payload)
         except (ValueError, TypeError) as e:
             body, code = {"error": str(e)}, 400
         self.send(code, json.dumps(body, default=str).encode(), "application/json")

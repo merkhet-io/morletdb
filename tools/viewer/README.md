@@ -140,13 +140,19 @@ visibly in the page. It cannot write.
   (the studio passes it through from your shell). The server uses the key for each question and never stores, logs
   or returns it.
 - **Data access.** *Metadata only* (the default) shares collection and recording names, rates, units, durations and
-  metadata. *Computed results* also shares the spectrum peaks and indicators the assistant computes. Raw samples are
-  never sent. Whatever is shared goes to the model provider under your key and its terms.
+  metadata (free-form JSON, passed on as stored, cut to 2,000 characters per recording). *Computed results* also shares
+  the spectrum peaks and indicators the assistant computes. The assistant's tools never read or send stored samples,
+  but anything written into a recording's metadata is sent as it is. Whatever is shared goes to the model provider
+  under your key and its terms.
 - **Model.** `claude-opus-5-5` by default; another model id can be entered. With "fall back to another model if one
   declines" (on by default) the provider may answer with another model when the first declines a request.
 - **Requests.** The page's POST needs a per-run session token that only the served page carries, a same-origin JSON
-  request and, beyond loopback, the access cookie. Conversations are kept in the server's memory (the newest 20) and
-  are lost when it stops.
+  request and, beyond loopback, the access cookie. Conversations are kept in the server's memory (the newest 20, at
+  most 80 messages each, one question at a time) and are lost when it stops.
+- **Page actions.** The server checks what the assistant asks the page to show (the recording exists, the interval
+  lies inside it and spans at most 4,194,304 samples, the band lies below half the sample rate, the geometry is
+  positive), and the page checks again. An answer that arrives after you changed the recording is labelled as such,
+  and its view changes are not applied.
 
 It needs the `anthropic` package (in `requirements.txt`). `test_assistant.py` tests the tool loop, the data levels,
 the page actions, the request guard and that the key is never echoed, all with a fake model client.

@@ -116,7 +116,7 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
 .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
 #fleet { padding: 16px; }
 #fleet table td, #fleet table th { padding: 8px 10px; }
-#drawer { position: fixed; top: 48px; right: 0; bottom: 0; width: 400px; max-width: 100vw; background: var(--surface);
+#drawer { position: fixed; top: 48px; right: 0; bottom: 0; width: 400px; max-width: 100vw; height: auto; max-height: none; border-bottom: 0; background: var(--surface);
   border-left: 1px solid var(--ring); box-shadow: -6px 0 24px rgba(0,0,0,0.10); display: flex; flex-direction: column; z-index: 15; }
 #drawer header { all: unset; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--ring); }
 #drawer header b { font-size: 14px; } #drawer header .sp { flex: 1; }
@@ -231,7 +231,7 @@ header .ai { background: rgba(255,255,255,0.10); color: var(--bar-ink); border-c
   </main>
 </div>
 <aside id="drawer" hidden aria-label="Assistant">
-  <header><b>✦ Assistant</b><span class="sp"></span><button id="aiSettingsBtn" title="Settings">Settings</button><button id="aiNew" title="Start a new conversation">New</button><button id="aiClose" title="Close">×</button></header>
+  <header><b>✦ Assistant</b><span class="sp"></span><button id="aiSettingsBtn" title="Settings">Settings</button><button id="aiNew" title="Start a new conversation">New</button><button id="aiClose" title="Close" aria-label="Close assistant">×</button></header>
   <div class="settings" id="aiSettings" hidden>
     <label>API key <input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
     <label><span></span><span class="check"><input type="checkbox" id="aiRemember">remember in this browser</span></label>
@@ -878,7 +878,7 @@ $("fleet").addEventListener("click", (ev) => { const tr = ev.target.closest("tr[
 
 // ---- Assistant: questions go to this viewer's server, which runs read-only tools and the model.
 const SESSION = document.querySelector('meta[name="morlet-session"]').content;
-const AI = { conversation: null, busy: false, status: null };
+const AI = { conversation: null, busy: false, status: null, gen: 0 };   // gen: New invalidates answers in flight
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* storage off */ } } };
 $("aiKey").value = store.get("morlet.ai.key") || ""; $("aiRemember").checked = !!store.get("morlet.ai.key");
@@ -903,7 +903,7 @@ async function openAssistant(show) {
 $("aiToggle").onclick = () => openAssistant($("drawer").hidden);
 $("aiClose").onclick = () => openAssistant(false);
 $("aiSettingsBtn").onclick = () => { $("aiSettings").hidden = !$("aiSettings").hidden; };
-$("aiNew").onclick = () => { AI.conversation = null; $("chat").innerHTML = ""; };
+$("aiNew").onclick = () => { AI.gen++; AI.conversation = null; AI.busy = false; $("aiSend").disabled = false; $("chat").innerHTML = ""; };
 $("aiQuick").addEventListener("click", (ev) => { const b = ev.target.closest("button[data-q]"); if (b) ask(b.dataset.q); });
 $("askForm").addEventListener("submit", (ev) => { ev.preventDefault(); ask($("aiQ").value); });
 $("aiQ").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); ask($("aiQ").value); } });
@@ -920,7 +920,7 @@ function addMsg(cls, html) { const d = document.createElement("div"); d.classNam
 const stepText = (s) => `${s.tool}(${Object.entries(s.input).filter(([k]) => k !== "collection").map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ")})`;
 async function ask(question) {
   question = (question || "").trim(); if (!question || AI.busy) return;
-  AI.busy = true; $("aiSend").disabled = true; $("aiQ").value = "";
+  AI.busy = true; $("aiSend").disabled = true; $("aiQ").value = ""; const gen = AI.gen;
   addMsg("user", esc(question));
   const wait = addMsg("bot", '<span class="empty">Working… computing the evidence</span>');
   const [a, b] = st.rec ? scopeRange() : [null, null];
@@ -931,26 +931,35 @@ async function ask(question) {
     const r = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Session": SESSION },
       body: JSON.stringify({ question, conversation: AI.conversation, context, api_key: $("aiKey").value || undefined,
         model: $("aiModel").value || undefined, level: $("aiLevel").value, fallback: $("aiFallback").checked }) });
-    const out = await r.json(); if (!r.ok) throw new Error(out.error || r.statusText);
-    AI.conversation = out.conversation; $("aiSettings").hidden = true;
+    const out = await r.json(); if (gen !== AI.gen) return;   // New was pressed meanwhile: this answer is dropped
+    if (!r.ok) throw new Error(out.error || r.statusText);
+    AI.conversation = out.conversation;
+    // The page may have moved on while the model worked: then the answer is labelled and its actions are not applied.
+    const moved = (st.coll && st.coll.name) !== context.collection || (st.rec && st.rec.recording_id) !== context.recording; $("aiSettings").hidden = true;
     wait.innerHTML = (out.steps.length ? `<div class="steps">${out.steps.map((s) => `<span class="step${s.ok ? "" : " bad"}" title="${esc(JSON.stringify(s.input))}">${esc(stepText(s))}</span>`).join("")}</div>` : "") +
-      renderMd(out.answer || "(no answer)");
-    for (const act of out.actions || []) await applyAction(act);
-  } catch (e) { wait.innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+      renderMd(out.answer || "(no answer)") +
+      (moved && context.recording ? `<p class="empty">About ${esc(context.recording)}; you have since changed the selection, so its view changes were not applied.</p>` : "");
+    if (!moved) for (const act of out.actions || []) await applyAction(act);
+  } catch (e) { if (gen !== AI.gen) return; wait.innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
   AI.busy = false; $("aiSend").disabled = false;
 }
 // What the assistant asked the page to show; validated against what the page knows.
 async function applyAction(act) {
   if (!st.colls.some((c) => c.name === act.collection)) return;
-  if (!st.coll || st.coll.name !== act.collection) { $("coll").value = act.collection; await selectCollection(act.collection); }
-  if (!st.recs.some((r) => r.recording_id === act.recording)) return;
-  const range = Number.isInteger(act.start) && Number.isInteger(act.end) && act.end > act.start ? [act.start, act.end] : null;
-  if (!st.rec || st.rec.recording_id !== act.recording) await selectRecording(act.recording, range);
+  const switched = !st.coll || st.coll.name !== act.collection;
+  if (switched) { $("coll").value = act.collection; await selectCollection(act.collection); }
+  const rec = st.recs.find((r) => r.recording_id === act.recording); if (!rec) return;
+  const ok = Number.isInteger(act.start) && Number.isInteger(act.end) && 0 <= act.start && act.start < act.end &&
+    act.end <= rec.samples && act.end - act.start <= (1 << 22);
+  const range = ok ? [act.start, act.end] : null;
+  // A fresh selection supersedes the collection's automatic one (st.pick), so the requested interval holds.
+  if (switched || !st.rec || st.rec.recording_id !== act.recording) await selectRecording(act.recording, range);
   else if (range) setView(range[0], range[1]);
-  const g = act.geometry || {}, set = (id, v) => { if (v != null) $(id).value = v; };
+  const g = act.geometry || {}, set = (id, v) => { if (Number.isFinite(v) && v >= 0) $(id).value = v; };
   set("ffSpeed", g.shaft_rpm); set("ffBalls", g.rolling_elements); set("ffBd", g.element_diameter_mm);
   set("ffPd", g.pitch_diameter_mm); set("ffAngle", g.contact_angle_deg); set("ffTeeth", g.gear_teeth);
-  if (Array.isArray(act.envelope_band_hz)) { $("spEnv").checked = true; $("spBand").value = `${act.envelope_band_hz[0]}-${act.envelope_band_hz[1]}`; }
+  const b = act.envelope_band_hz;
+  if (Array.isArray(b) && b.length === 2 && b.every(Number.isFinite) && 0 <= b[0] && b[0] < b[1] && b[1] <= rec.sample_rate_hz / 2) { $("spEnv").checked = true; $("spBand").value = `${act.envelope_band_hz[0]}-${act.envelope_band_hz[1]}`; }
   showView("explore"); showTab(act.tab || "spectrum");
 }
 

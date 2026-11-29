@@ -132,11 +132,43 @@ class Loop(unittest.TestCase):
         a.client_factory = lambda key, base: FakeClient([([text("second")], "end_turn")])
         second = a.ask(question="And then?", api_key=KEY, conversation=out["conversation"])
         self.assertEqual(second["conversation"], out["conversation"])
-        self.assertEqual(len(a.conversations[out["conversation"]]), 4)
+        self.assertEqual(len(a.conversations[out["conversation"]]["history"]), 4)
         for _ in range(assistant.MAX_CONVERSATIONS + 3):
             a.client_factory = lambda key, base: FakeClient([([text("x")], "end_turn")])
             a.ask(question="new", api_key=KEY)
         self.assertEqual(len(a.conversations), assistant.MAX_CONVERSATIONS)
+
+    def test_one_question_at_a_time_and_bounded_history(self):
+        out, _, a = run([([text("first")], "end_turn")])
+        conv = a.conversations[out["conversation"]]
+        conv["lock"].acquire()
+        with self.assertRaisesRegex(ValueError, "still running"):
+            a.ask(question="again", api_key=KEY, conversation=out["conversation"])
+        conv["lock"].release()
+        conv["history"].extend([{"role": "user", "content": "x"}] * assistant.MAX_HISTORY)
+        with self.assertRaisesRegex(ValueError, "start a new one"):
+            a.ask(question="again", api_key=KEY, conversation=out["conversation"])
+
+    def test_page_actions_are_validated(self):
+        base = {"collection": "public.demo_bearing", "recording": RECS[0]["recording_id"]}
+        a = assistant.Assistant(fake_api)
+        for bad, why in (({"recording": "nope"}, "no recording"), ({"start": 0, "end": 768001}, "interval"),
+                         ({"start": 5, "end": 5}, "interval"), ({"start": 0}, "interval"),
+                         ({"tab": "waveform"}, "tab"), ({"envelope_band_hz": [6000, 2000]}, "envelope"),
+                         ({"envelope_band_hz": [2000, 13000]}, "envelope"),
+                         ({"geometry": {"shaft_rpm": 1476, "rolling_elements": -9}}, "rolling_elements"),
+                         ({"geometry": {"gear_teeth": 2.5}}, "gear_teeth")):
+            with self.assertRaisesRegex(assistant.ToolError, why):
+                a.run_tool("show_in_viewer", {**base, **bad}, "metadata", [])
+        acts = []
+        a.run_tool("show_in_viewer", {**base, "start": 0, "end": 768000, "tab": None}, "metadata", acts)
+        self.assertEqual(acts, [{**base, "start": 0, "end": 768000}])
+
+    def test_metadata_is_cut(self):
+        long = {"note": "x" * 5000}
+        self.assertTrue(assistant.short_metadata(long).endswith("…(cut)"))
+        self.assertLessEqual(len(assistant.short_metadata(long)), assistant.MAX_METADATA + 10)
+        self.assertEqual(assistant.short_metadata({"a": 1}), '{"a": 1}')
 
     def test_refused_inputs(self):
         a = assistant.Assistant(fake_api, client_factory=lambda key, base: FakeClient([]))
@@ -157,13 +189,21 @@ class Arithmetic(unittest.TestCase):
         self.assertAlmostEqual(f["GMF"], 20 * demo.SHAFT_RPM / 60, places=3)
         self.assertAlmostEqual(f["BPFO"] + f["BPFI"], demo.GEOMETRY["rolling_elements"] * demo.SHAFT_RPM / 60,
                                places=3)
-        self.assertEqual(assistant.fault_frequencies({"shaft_rpm": 0}), [])
+        for bad in ({"shaft_rpm": 0}, {"shaft_rpm": 1476, "rolling_elements": -9}, {"shaft_rpm": 1476, "gear_teeth": 0},
+                    {"shaft_rpm": 1476, "contact_angle_deg": 95}):
+            with self.assertRaises(assistant.ToolError):
+                assistant.fault_frequencies(bad)
 
     def test_peaks(self):
         v = [5.0, 0, 1, 0, 3, 2, 0, 2, 0]
         self.assertEqual([p["hz"] for p in assistant.peaks(v, 0.5, 5)], [2.0, 3.5, 1.0])
         self.assertEqual([p["hz"] for p in assistant.peaks(v, 0.5, 5, fmax=2.5)], [2.0, 1.0])
         self.assertFalse(any(math.isnan(p["value"]) for p in assistant.peaks(v, 1, 3)))
+        # the first bin after DC and a peak exactly at the frequency limit count; the final bin has no right neighbour
+        edge = [9.0, 4, 1, 0, 2, 1, 7]
+        self.assertEqual([p["hz"] for p in assistant.peaks(edge, 1.0, 5)], [1.0, 4.0])
+        self.assertEqual([p["hz"] for p in assistant.peaks(edge, 1.0, 5, fmax=4.0)], [1.0, 4.0])
+        self.assertEqual([p["hz"] for p in assistant.peaks(edge, 1.0, 5, fmax=3.999)], [1.0])
 
 
 class Endpoint(unittest.TestCase):
@@ -212,6 +252,34 @@ class Endpoint(unittest.TestCase):
             status, out = self.post({"question": "hi"}, ok)
         self.assertEqual(status, 400)
         self.assertIn("no API key", out)
+
+    def test_malformed_requests(self):
+        ok = {"Content-Type": "application/json", "X-Morlet-Session": viewer.Handler.session}
+        for body in ([1, 2], "text", 3):
+            status, out = self.post(body, ok)
+            self.assertEqual((status, json.loads(out)["error"]), (400, "the request must be a JSON object"))
+        c = http.client.HTTPConnection("127.0.0.1", viewer.Handler.port, timeout=10)
+        c.putrequest("POST", "/api/assistant", skip_host=True)
+        for k, v in {**ok, "Host": f"127.0.0.1:{viewer.Handler.port}", "Content-Length": "-5"}.items():
+            c.putheader(k, v)
+        c.endheaders()
+        self.assertEqual(c.getresponse().status, 400)
+        self.assertEqual(self.seen_keys, [])
+
+    def test_without_the_sdk(self):
+        import builtins
+        real = builtins.__import__
+
+        def blocked(name, *a, **kw):
+            if name == "anthropic":
+                raise ImportError("blocked")
+            return real(name, *a, **kw)
+        ok = {"Content-Type": "application/json", "X-Morlet-Session": viewer.Handler.session}
+        with mock.patch("builtins.__import__", blocked):
+            status, out = self.post({"question": "hi", "api_key": KEY}, ok)
+        self.assertEqual(status, 501)
+        self.assertIn("requirements.txt", out)
+        self.assertEqual(self.seen_keys, [])
 
     def test_provider_errors_do_not_echo_the_key(self):
         import anthropic

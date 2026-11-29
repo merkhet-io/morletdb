@@ -23,6 +23,9 @@ LEVELS = ("metadata", "results")
 MAX_TURNS = 8               # tool rounds per question
 MAX_CONVERSATIONS = 20
 MAX_QUESTION = 4000
+MAX_HISTORY = 80            # messages per conversation; a longer one must be started anew
+MAX_METADATA = 2000         # characters of a recording's metadata passed on
+MAX_INTERVAL = 1 << 22      # samples, as the viewer's analyses
 
 SYSTEM = """You are the analysis assistant of MorletDB, a database that stores machine waveforms (vibration, current,
 acoustics) losslessly. You work inside its local viewer and help a maintenance or vibration engineer understand the
@@ -96,8 +99,32 @@ TOOLS = [
 NEEDS_RESULTS = {"spectrum_peaks", "interval_indicators"}
 
 
+def _positive(g, key, kind=float):
+    v = g.get(key)
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 or (
+            kind is int and v != int(v)):
+        raise ToolError(f"{key} must be a positive {'integer' if kind is int else 'number'}")
+    return kind(v)
+
+
+def check_geometry(g):
+    """Positive speed, counts and diameters, a contact angle in [0, 90): as the page requires."""
+    out = {"shaft_rpm": _positive(g, "shaft_rpm"), "rolling_elements": _positive(g, "rolling_elements", int),
+           "element_diameter_mm": _positive(g, "element_diameter_mm"),
+           "pitch_diameter_mm": _positive(g, "pitch_diameter_mm"), "gear_teeth": _positive(g, "gear_teeth", int)}
+    a = g.get("contact_angle_deg")
+    if a is not None:
+        if isinstance(a, bool) or not isinstance(a, (int, float)) or not 0 <= a < 90:
+            raise ToolError("contact_angle_deg must be in [0, 90)")
+        out["contact_angle_deg"] = float(a)
+    return {k: v for k, v in out.items() if v is not None}
+
+
 def fault_frequencies(g):
-    """As the page's faultFrequencies(): kinematic, without slip."""
+    """As the page's faultFrequencies(): kinematic, without slip. Geometry must be positive."""
+    g = check_geometry(g)
     fr = float(g.get("shaft_rpm") or 0) / 60
     out = []
     if not fr > 0:
@@ -114,12 +141,14 @@ def fault_frequencies(g):
 
 
 def peaks(values, width, top, fmax=None):
-    """Local maxima above their neighbours, highest first, DC excluded."""
+    """Local maxima above their neighbours, highest first: bins 1 .. the last bin at or below fmax that still has a
+    right neighbour (DC and the final bin excluded)."""
     found = []
-    last = len(values) - 1 if fmax is None else min(len(values) - 1, int(fmax / width))
-    for k in range(2, last):
+    last = len(values) - 2 if fmax is None else min(len(values) - 2, int(math.floor(fmax / width + 1e-9)))
+    for k in range(1, last + 1):
         v = values[k]
-        if v > values[k - 1] and v >= values[k + 1]:
+        left = values[k - 1] if k > 1 else -math.inf      # DC is not a neighbour: it is excluded, not compared
+        if v > left and v >= values[k + 1]:
             found.append((v, k))
     found.sort(reverse=True)
     return [{"hz": round(k * width, 3), "value": float(f"{v:.6g}")} for v, k in found[:top]]
@@ -135,7 +164,7 @@ class Assistant:
     def __init__(self, api, client_factory=None):
         self.api = api                       # viewer.api bound to the database: api(path, query) -> dict
         self.client_factory = client_factory or self._anthropic
-        self.conversations: OrderedDict[str, list] = OrderedDict()
+        self.conversations: OrderedDict[str, dict] = OrderedDict()   # id -> {"history": [...], "lock": Lock}
         self.lock = threading.Lock()
 
     @staticmethod
@@ -158,11 +187,12 @@ class Assistant:
             rows = [r for r in rows if f in r["recording_id"].lower()][:100]
             return [{"recording": r["recording_id"], "channel": r["channel"], "unit": r["unit"],
                      "sample_rate_hz": r["sample_rate_hz"], "samples": r["samples"],
-                     "seconds": round(r["samples"] / r["sample_rate_hz"], 3), "metadata": r["metadata"]} for r in rows]
+                     "seconds": round(r["samples"] / r["sample_rate_hz"], 3),
+                     "metadata": short_metadata(r["metadata"])} for r in rows]
         if name == "fault_frequencies":
             return fault_frequencies(args)
         if name == "show_in_viewer":
-            actions.append({k: v for k, v in args.items() if v is not None})
+            actions.append(self.check_action(args))
             return "shown in the viewer"
         base = q(collection=args["collection"], recording=args["recording"], start=args["start"], end=args["end"])
         if name == "spectrum_peaks":
@@ -184,6 +214,36 @@ class Assistant:
                                                                          "band_rms": i["band_rms"]}
         raise ToolError(f"unknown tool {name}")
 
+    def check_action(self, args):
+        """A page action only for a recording that exists, with an interval inside it (at most 2^22 samples), a band
+        within [0, Nyquist], a known tab and positive geometry; otherwise the model gets the reason."""
+        rows = self.api("/api/recordings", {"collection": [str(args["collection"])]})["recordings"]
+        rec = next((r for r in rows if r["recording_id"] == args["recording"]), None)
+        if rec is None:
+            raise ToolError(f"no recording {args['recording']!r} in {args['collection']}")
+        act = {"collection": args["collection"], "recording": args["recording"]}
+        start, end = args.get("start"), args.get("end")
+        if start is not None or end is not None:
+            if not (isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= rec["samples"]):
+                raise ToolError(f"the interval must satisfy 0 <= start < end <= {rec['samples']}")
+            if end - start > MAX_INTERVAL:
+                raise ToolError(f"the interval may span at most {MAX_INTERVAL} samples")
+            act |= {"start": start, "end": end}
+        if args.get("tab") is not None:
+            if args["tab"] not in ("spectrum", "spectrogram", "indicators"):
+                raise ToolError("tab must be spectrum, spectrogram or indicators")
+            act["tab"] = args["tab"]
+        band = args.get("envelope_band_hz")
+        if band is not None:
+            nyq = rec["sample_rate_hz"] / 2
+            if not (isinstance(band, list) and len(band) == 2 and all(isinstance(v, (int, float)) for v in band)
+                    and 0 <= band[0] < band[1] <= nyq):
+                raise ToolError(f"envelope_band_hz must be [low, high] with 0 <= low < high <= {nyq}")
+            act["envelope_band_hz"] = band
+        if args.get("geometry") is not None:
+            act["geometry"] = check_geometry(args["geometry"])
+        return act
+
     # ---- conversation
     def ask(self, *, question, conversation=None, context=None, api_key=None, model=None, level="metadata",
             fallback=True, base_url=None):
@@ -200,10 +260,22 @@ class Assistant:
                              "ANTHROPIC_API_KEY set")
         with self.lock:
             cid = conversation if conversation in self.conversations else secrets.token_hex(8)
-            history = self.conversations.pop(cid, [])
-            self.conversations[cid] = history
+            conv = self.conversations.pop(cid, None) or {"history": [], "lock": threading.Lock()}
+            self.conversations[cid] = conv
             while len(self.conversations) > MAX_CONVERSATIONS:
                 self.conversations.popitem(last=False)
+        if len(conv["history"]) >= MAX_HISTORY:
+            raise ValueError("this conversation is long: start a new one (New)")
+        if not conv["lock"].acquire(blocking=False):     # one question at a time per conversation, in order
+            raise ValueError("a question is still running in this conversation")
+        try:
+            return self._turn(cid, conv["history"], question, context, api_key, model, level, fallback, base_url)
+        finally:
+            conv["lock"].release()
+
+    def _turn(self, cid, history, question, context, api_key, model, level, fallback, base_url):
+        if context and context.get("metadata"):
+            context = {**context, "metadata": short_metadata(context["metadata"])}
         note = "" if not context else (
             "Viewer state: " + ", ".join(f"{k} {v}" for k, v in context.items() if v not in (None, "", [])) +
             f". Data access level: {level}.\n\n")
@@ -242,6 +314,12 @@ class Assistant:
         return {"conversation": cid, "answer": "Stopped after the maximum number of tool rounds; ask a narrower "
                                                "question.", "steps": steps, "actions": actions,
                 "stop_reason": "max_turns"}
+
+
+def short_metadata(m):
+    """Recording metadata as stored, cut to MAX_METADATA characters: it is free-form and is sent as it is."""
+    s = m if isinstance(m, str) else _json(m)
+    return s if len(s) <= MAX_METADATA else s[:MAX_METADATA] + " …(cut)"
 
 
 def _json(v):
