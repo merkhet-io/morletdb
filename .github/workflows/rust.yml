@@ -223,6 +223,17 @@ jobs:
         run: |
           cargo pgrx install --release --pg-config "$PG_CONFIG"
           cargo pgrx start pg17
+      - name: Test the viewer against the demo (spectral analysis included)
+        if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
+        env:
+          MORLET_VIEWER_TEST_DSN: host=localhost port=28817 dbname=viewer_demo user=runner
+        run: |
+          python -c 'import psycopg; c=psycopg.connect("host=localhost port=28817 dbname=postgres user=runner",autocommit=True); c.execute("DROP DATABASE IF EXISTS viewer_demo"); c.execute("CREATE DATABASE viewer_demo"); c.close()'
+          python -c 'import os,psycopg; c=psycopg.connect(os.environ["MORLET_VIEWER_TEST_DSN"],autocommit=True); c.execute("CREATE EXTENSION pg_morlet"); c.close()'
+          DATABASE_URL="$MORLET_VIEWER_TEST_DSN" python tools/viewer/demo.py
+          python -m unittest discover -v -s tools/viewer -p 'test_*.py' 2>&1 | tee viewer.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -q "skipped" viewer.log; then echo "::error::viewer tests were skipped"; exit 1; fi
       - name: Test the Shelly collector against the database (fake plug)
         if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
         env:
