@@ -1,0 +1,94 @@
+"""HISTORICAL. Generated sql/pg_morlet--0.3.17--0.3.18.sql, which is frozen as released in 0.4.0-beta.7.
+Do not re-run: the control file now names a later version. Newer scripts come from tests/gen_upgrade.py.
+
+Generate sql/pg_morlet--0.3.17--0.3.18.sql. Usage: gen_upgrade.py NEW.sql [--check]
+(NEW.sql from `cargo pgrx schema pg17 -o NEW.sql`; --check compares instead of writing and fails when the committed
+script is stale)
+
+0.3.17 is released (0.4.0-beta.6). 0.3.18 hardens diagnostic calibration sets:
+- Each revision keeps references to the recordings it was captured from, which a deletion cuts and a later recording
+  under the same ID does not restore; row security requires every reference intact (#621).
+- A member records the interpretation revision of its recording and label, so a correction that was later reverted
+  still needs review, and unreadable history is reported as unverified rather than unchanged (#620).
+- morlet_interpretation_revisions returns no rows, calibration capture records 'unknown' and a new label records no
+  revision when row policies could hide revisions of a visible recording (morlet_interpretation_history_complete),
+  instead of an undercounted revision (#608).
+- morlet_sample_utc finds the piece of a sample from the anchors around it, by index, instead of building the whole time
+  axis; its results are unchanged (#546).
+The update brings every existing calibration table up to date (a reference key per revision, the reference table and
+its triggers, and the row-security policies when the collection uses them): members whose recording no longer exists
+start cut. Everything else is taken verbatim from the generated schema, so tests/upgrade.sh and
+tests/upgrade_from_release.sh find an upgraded catalog equal to a fresh 0.3.18 installation. The scripts of earlier
+steps are frozen."""
+import re
+import sys
+from pathlib import Path
+
+EXT = Path(__file__).resolve().parent.parent
+OUT = EXT / "sql/pg_morlet--0.3.17--0.3.18.sql"
+schema = Path(sys.argv[1]).read_text()
+CHECK = "--check" in sys.argv[2:]
+control = (EXT / "pg_morlet.control").read_text()
+assert "default_version = '0.3.18'" in control, "control file"
+
+NEW = ("morlet_calibration_bind_refs", "morlet_calibration_refs_guard", "morlet_calibration_track_refs",
+       "morlet_interpretation_history_complete")              # #608
+REPLACED = ("morlet_enable_row_security", "morlet_calibration_capture", "morlet_calibration_guard",
+            "morlet_enable_calibration_sets", "morlet_resolve_calibration_set",
+            "morlet_interpretation_revisions", "morlet_label_interpretation",   # #608: never an undercounted revision
+            "morlet_sample_utc")                                   # #546: local lookup, same results
+
+
+def definitions(name, replace):
+    """Every CREATE FUNCTION public.<name>(...) statement of the schema (overloads in schema order), each through the
+    end of its dollar-quoted body; CREATE OR REPLACE for an existing function."""
+    starts = [m.start() for m in re.finditer(r"^CREATE (?:OR REPLACE )?FUNCTION public\." + name + r"\(", schema, re.M)]
+    assert starts, f"{name}: not in the schema"
+    out = []
+    for start in starts:
+        body = re.compile(r"\bAS\s+(\$\w*\$)").search(schema, start)
+        end = schema.index(";", schema.index(body.group(1), body.end()) + len(body.group(1))) + 1
+        verb = "CREATE OR REPLACE FUNCTION" if replace else "CREATE FUNCTION"
+        out.append(re.sub(r"^CREATE (?:OR REPLACE )?FUNCTION", verb, schema[start:end]))
+    return out
+
+
+# Existing calibration tables (found by their guard trigger) get their references now, not on the next enable call.
+# Run as the extension's updater: a role that cannot alter one of them makes the update fail and roll back. A table
+# created by an update script would become a member of the extension (and pg_dump would skip its rows): it belongs to
+# the collection, as when morlet_enable_calibration_sets creates it, so it leaves the extension at once.
+REAPPLY = r"""DO $morlet_upgrade$
+DECLARE c regclass; refs regclass;
+BEGIN
+  FOR c IN SELECT to_regclass(format('%I.%I',n.nspname,left(cl.relname,-length('_calibration_sets'))))
+    FROM pg_trigger t JOIN pg_class cl ON cl.oid=t.tgrelid JOIN pg_namespace n ON n.oid=cl.relnamespace
+    WHERE t.tgname='morlet_calibration_guard' AND right(cl.relname,17)='_calibration_sets' ORDER BY 1
+  LOOP
+    IF c IS NOT NULL THEN
+      PERFORM public.morlet_calibration_bind_refs(c);
+      SELECT to_regclass(format('%I.%I',n.nspname,cl.relname||'_calibration_refs')) INTO refs
+        FROM pg_class cl JOIN pg_namespace n ON n.oid=cl.relnamespace WHERE cl.oid=c;
+      IF EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_class'::regclass AND objid=refs AND deptype='e') THEN
+        EXECUTE format('ALTER EXTENSION pg_morlet DROP TABLE %s',refs);
+      END IF;
+    END IF;
+  END LOOP;
+END $morlet_upgrade$;
+"""
+
+script = ("-- pg_morlet 0.3.17 -> 0.3.18 (generated by tests/gen_upgrade.py; do not edit).\n"
+          "-- Calibration sets: evidence follows recordings, not reusable IDs (#621); members record their\n"
+          "-- interpretation revisions (#620). Existing calibration tables are brought up to date (below).\n"
+          "-- morlet_interpretation_revisions, morlet_label_interpretation: no revision claimed when row policies could\n"
+          "-- hide revisions (#608).\n"
+          "-- morlet_sample_utc: the piece of a sample from the anchors around it, by index (#546).\n"
+          "\\echo Use \"ALTER EXTENSION pg_morlet UPDATE TO '0.3.18'\" to load this file. \\quit\n\n"
+          + "\n\n".join([d for n in NEW for d in definitions(n, False)]
+                        + [d for n in REPLACED for d in definitions(n, True)]) + "\n\n" + REAPPLY)
+if CHECK:
+    if OUT.read_text() != script:
+        sys.exit(f"{OUT.name} is stale: run tests/gen_upgrade.py")
+    print(f"{OUT.name} up to date")
+else:
+    OUT.write_text(script)
+    print(f"wrote {OUT.name}: {len(NEW)} new and {len(REPLACED)} replaced SQL functions")

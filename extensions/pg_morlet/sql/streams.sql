@@ -551,6 +551,129 @@ BEGIN
   RETURN recovered;
 END $$;
 
+-- Spectral analysis (#661, docs/spectral-analysis.md): computed on request from the stored samples, read with
+-- morlet_read_interval_raw, so visibility, coverage and errors are those of the raw read. Nothing is stored. The segment
+-- is given directly, by a resolution in Hz or by a number of analysis lines (at most one), or derived from the sample
+-- rate (the smallest power of two resolving 1 Hz or finer, no longer than the interval); the result reports the values
+-- used, the recording's unit and its interpretation revision (NULL without interpretation history).
+CREATE FUNCTION public.morlet_spectrum(collection regclass,source_recording_id text,interval_start bigint,
+  interval_end bigint,segment integer DEFAULT NULL,resolution_hz float8 DEFAULT NULL,lines integer DEFAULT NULL,
+  overlap float8 DEFAULT 0.5,"window" text DEFAULT 'hann',scaling text DEFAULT 'amplitude',detrend text DEFAULT 'mean')
+RETURNS TABLE(sample_rate_hz float8,segment_samples integer,segments_averaged integer,overlap_fraction float8,
+  bin_width_hz float8,enbw_hz float8,window_function text,value_scaling text,trend_removal text,unit text,
+  interpretation_revision integer,spectrum float8[])
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rec record; seg integer; r record; rev integer; n bigint;
+BEGIN
+  IF collection IS NULL OR source_recording_id IS NULL OR interval_start IS NULL OR interval_end IS NULL
+     OR overlap IS NULL OR "window" IS NULL OR scaling IS NULL OR detrend IS NULL THEN
+    RAISE EXCEPTION 'only segment, resolution_hz and lines may be NULL';
+  END IF;
+  n:=interval_end-interval_start;
+  IF interval_start<0 OR n<=0 OR n>4194304 THEN
+    RAISE EXCEPTION 'a spectrum interval must contain 1..4194304 samples at nonnegative coordinates';
+  END IF;
+  EXECUTE format('SELECT r.sample_rate_hz,r.unit FROM %s r WHERE r.recording_id=$1',collection)
+    INTO rec USING source_recording_id;
+  IF rec.sample_rate_hz IS NULL THEN RAISE EXCEPTION 'source recording does not exist or is not visible'; END IF;
+  seg:=public.morlet_spectrum_segment(rec.sample_rate_hz,n,segment,resolution_hz,lines);
+  SELECT * INTO r FROM public.morlet_spectrum_raw(
+    public.morlet_read_interval_raw(collection,source_recording_id,interval_start,interval_end),
+    rec.sample_rate_hz,seg,overlap,"window",scaling,detrend,0);
+  SELECT v.revision INTO rev FROM public.morlet_interpretation_revisions(collection,ARRAY[source_recording_id]) v;
+  RETURN QUERY SELECT rec.sample_rate_hz,seg,r.segments,overlap,r.resolution_hz,r.enbw_hz,"window",scaling,detrend,
+    rec.unit,rev,r."values";
+END $$;
+
+-- Spectrogram (#661): the interval's segments are placed as for morlet_spectrum and grouped into at most max_columns
+-- columns of consecutive segments, each the average spectrum of its group (never a subsample); a column has at most
+-- max_bins values, adjacent bins summed in power (bin_factor bins each). Each column is read on its own, so an interval
+-- may hold up to 67,108,864 samples while a column holds at most 4,194,304.
+CREATE FUNCTION public.morlet_spectrogram(collection regclass,source_recording_id text,interval_start bigint,
+  interval_end bigint,segment integer DEFAULT NULL,resolution_hz float8 DEFAULT NULL,lines integer DEFAULT NULL,
+  overlap float8 DEFAULT 0.5,"window" text DEFAULT 'hann',scaling text DEFAULT 'amplitude',detrend text DEFAULT 'mean',
+  max_columns integer DEFAULT 800,max_bins integer DEFAULT 512)
+RETURNS TABLE(column_index integer,start_sample bigint,end_sample bigint,segments_averaged integer,bin_factor integer,
+  bin_width_hz float8,segment_samples integer,sample_rate_hz float8,unit text,interpretation_revision integer,
+  spectrum float8[])
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rec record; seg integer; step bigint; total bigint; per bigint; cols bigint; c bigint; first bigint;
+  last bigint; s0 bigint; s1 bigint; r record; rev integer; n bigint;
+BEGIN
+  IF collection IS NULL OR source_recording_id IS NULL OR interval_start IS NULL OR interval_end IS NULL
+     OR overlap IS NULL OR "window" IS NULL OR scaling IS NULL OR detrend IS NULL OR max_columns IS NULL
+     OR max_bins IS NULL THEN
+    RAISE EXCEPTION 'only segment, resolution_hz and lines may be NULL';
+  END IF;
+  n:=interval_end-interval_start;
+  IF interval_start<0 OR n<=0 OR n>67108864 THEN
+    RAISE EXCEPTION 'a spectrogram interval must contain 1..67108864 samples at nonnegative coordinates';
+  END IF;
+  IF max_columns NOT BETWEEN 1 AND 4096 OR max_bins NOT BETWEEN 1 AND 65537 THEN
+    RAISE EXCEPTION 'max_columns must be in 1..4096 and max_bins in 1..65537';
+  END IF;
+  EXECUTE format('SELECT r.sample_rate_hz,r.unit FROM %s r WHERE r.recording_id=$1',collection)
+    INTO rec USING source_recording_id;
+  IF rec.sample_rate_hz IS NULL THEN RAISE EXCEPTION 'source recording does not exist or is not visible'; END IF;
+  seg:=public.morlet_spectrum_segment(rec.sample_rate_hz,n,segment,resolution_hz,lines);
+  step:=public.morlet_spectrum_step(seg,overlap);
+  IF n<seg THEN
+    RAISE EXCEPTION 'the interval has % samples, fewer than one segment of %',n,seg;
+  END IF;
+  total:=(n-seg)/step+1;
+  per:=(total+max_columns-1)/max_columns;
+  cols:=(total+per-1)/per;
+  IF (per-1)*step+seg>4194304 THEN
+    RAISE EXCEPTION 'a column would span % samples (at most 4194304): raise max_columns or shorten the interval',
+      (per-1)*step+seg;
+  END IF;
+  SELECT v.revision INTO rev FROM public.morlet_interpretation_revisions(collection,ARRAY[source_recording_id]) v;
+  FOR c IN 0..cols-1 LOOP
+    first:=c*per;
+    last:=least(first+per,total)-1;
+    s0:=interval_start+first*step;
+    s1:=interval_start+last*step+seg;
+    SELECT * INTO r FROM public.morlet_spectrum_raw(public.morlet_read_interval_raw(collection,source_recording_id,s0,s1),
+      rec.sample_rate_hz,seg,overlap,"window",scaling,detrend,max_bins);
+    RETURN QUERY SELECT c::integer,s0,s1,r.segments,r.bin_factor,r.resolution_hz*r.bin_factor,seg,rec.sample_rate_hz,
+      rec.unit,rev,r."values";
+  END LOOP;
+END $$;
+
+-- Condition indicators of an interval (#661): peak, peak-to-peak, RMS, crest factor, skewness and kurtosis (Pearson,
+-- 3 for a normal distribution), NULL where undefined; with bands (an n x 2 array of [low, high) in Hz), the RMS in each
+-- band from the Welch PSD (Hann, half overlap, mean removed, the default segment unless one is given). Same reads as
+-- morlet_spectrum, at most 4,194,304 samples. morlet_interval_stats and the metric bridge's calculation are unchanged.
+CREATE FUNCTION public.morlet_interval_indicators(collection regclass,source_recording_id text,interval_start bigint,
+  interval_end bigint,bands float8[] DEFAULT NULL,segment integer DEFAULT NULL)
+RETURNS TABLE(sample_count bigint,mean float8,peak float8,peak_to_peak float8,rms float8,crest_factor float8,
+  skewness float8,kurtosis float8,band_rms float8[],band_segment integer,unit text,interpretation_revision integer)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rec record; raw bytea; ind float8[]; b float8[]; seg integer; rev integer; n bigint;
+BEGIN
+  IF collection IS NULL OR source_recording_id IS NULL OR interval_start IS NULL OR interval_end IS NULL THEN
+    RAISE EXCEPTION 'only bands and segment may be NULL';
+  END IF;
+  n:=interval_end-interval_start;
+  IF interval_start<0 OR n<=0 OR n>4194304 THEN
+    RAISE EXCEPTION 'an indicator interval must contain 1..4194304 samples at nonnegative coordinates';
+  END IF;
+  IF bands IS NOT NULL AND cardinality(bands)>0 AND (array_ndims(bands)<>2 OR array_length(bands,2)<>2) THEN
+    RAISE EXCEPTION 'bands must be an n x 2 array of [low, high) in Hz';
+  END IF;
+  EXECUTE format('SELECT r.sample_rate_hz,r.unit FROM %s r WHERE r.recording_id=$1',collection)
+    INTO rec USING source_recording_id;
+  IF rec.sample_rate_hz IS NULL THEN RAISE EXCEPTION 'source recording does not exist or is not visible'; END IF;
+  raw:=public.morlet_read_interval_raw(collection,source_recording_id,interval_start,interval_end);
+  ind:=public.morlet_indicators_raw(raw);
+  IF bands IS NOT NULL AND cardinality(bands)>0 THEN
+    seg:=public.morlet_spectrum_segment(rec.sample_rate_hz,n,segment,NULL,NULL);
+    b:=public.morlet_band_rms_raw(raw,rec.sample_rate_hz,seg,0.5,'hann','mean',ARRAY(SELECT unnest(bands)));
+  END IF;
+  SELECT v.revision INTO rev FROM public.morlet_interpretation_revisions(collection,ARRAY[source_recording_id]) v;
+  RETURN QUERY SELECT ind[1]::bigint,ind[2],ind[3],ind[4],ind[5],ind[6],ind[7],ind[8],b,seg,rec.unit,rev;
+END $$;
+
 -- Compressed transfer (docs/compressed-transfer.md): the encoded chunks of [interval_start, interval_end) in
 -- one transfer frame, for a client that decodes them (the Python SDK's native decoder). Same limits, visibility,
 -- coverage and errors as morlet_read_interval_raw, but nothing is decoded here: coverage is checked from the
