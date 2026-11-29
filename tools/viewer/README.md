@@ -48,6 +48,10 @@ Under the waveform, tabs analyse the selection, or the visible range without one
     frequencies with their harmonics. The chips turn each family on or off.
   The table lists every marker with the nearest peak and its value. The geometry stays in the page; nothing is
   written.
+  **Envelope of** a band (`morlet_envelope_spectrum`) shows the repetition rate of impacts that ring a resonance; for
+  the demo bearing, 2000-5000 Hz. **CSV** downloads the spectrum with its parameters.
+
+  ![The envelope spectrum of the defective demo bearing: the outer-race frequency (88 Hz) and its harmonics are the highest peaks, on the fault-frequency markers.](../../assets/screenshots/studio-envelope.jpg)
 - **Spectrogram** (`morlet_spectrogram`): columns that average their segments (never a subsample), on a single-hue
   scale in dB or linear, with the time and frequency of each cell on hover.
 - **Indicators** (`morlet_interval_indicators`): RMS, peak, peak-to-peak, crest factor, kurtosis, skewness, mean, and

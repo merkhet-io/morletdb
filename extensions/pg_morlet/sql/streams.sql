@@ -585,6 +585,38 @@ BEGIN
     rec.unit,rev,r."values";
 END $$;
 
+-- Envelope (demodulation) spectrum (#661): as morlet_spectrum, but of the envelope of the band [band_low_hz,
+-- band_high_hz) of each segment (morlet-core spectrum::envelope_spectrum), for bearing and gear impacts that ring a
+-- resonance. The band is reported with the result.
+CREATE FUNCTION public.morlet_envelope_spectrum(collection regclass,source_recording_id text,interval_start bigint,
+  interval_end bigint,band_low_hz float8,band_high_hz float8,segment integer DEFAULT NULL,resolution_hz float8 DEFAULT NULL,
+  lines integer DEFAULT NULL,overlap float8 DEFAULT 0.5,"window" text DEFAULT 'hann',scaling text DEFAULT 'amplitude')
+RETURNS TABLE(sample_rate_hz float8,segment_samples integer,segments_averaged integer,overlap_fraction float8,
+  bin_width_hz float8,enbw_hz float8,window_function text,value_scaling text,band_from_hz float8,band_to_hz float8,
+  unit text,interpretation_revision integer,spectrum float8[])
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rec record; seg integer; r record; rev integer; n bigint;
+BEGIN
+  IF collection IS NULL OR source_recording_id IS NULL OR interval_start IS NULL OR interval_end IS NULL
+     OR band_low_hz IS NULL OR band_high_hz IS NULL OR overlap IS NULL OR "window" IS NULL OR scaling IS NULL THEN
+    RAISE EXCEPTION 'only segment, resolution_hz and lines may be NULL';
+  END IF;
+  n:=interval_end-interval_start;
+  IF interval_start<0 OR n<=0 OR n>4194304 THEN
+    RAISE EXCEPTION 'a spectrum interval must contain 1..4194304 samples at nonnegative coordinates';
+  END IF;
+  EXECUTE format('SELECT r.sample_rate_hz,r.unit FROM %s r WHERE r.recording_id=$1',collection)
+    INTO rec USING source_recording_id;
+  IF rec.sample_rate_hz IS NULL THEN RAISE EXCEPTION 'source recording does not exist or is not visible'; END IF;
+  seg:=public.morlet_spectrum_segment(rec.sample_rate_hz,n,segment,resolution_hz,lines);
+  SELECT * INTO r FROM public.morlet_envelope_spectrum_raw(
+    public.morlet_read_interval_raw(collection,source_recording_id,interval_start,interval_end),
+    rec.sample_rate_hz,seg,overlap,"window",scaling,band_low_hz,band_high_hz);
+  SELECT v.revision INTO rev FROM public.morlet_interpretation_revisions(collection,ARRAY[source_recording_id]) v;
+  RETURN QUERY SELECT rec.sample_rate_hz,seg,r.segments,overlap,r.resolution_hz,r.enbw_hz,"window",scaling,
+    band_low_hz,band_high_hz,rec.unit,rev,r."values";
+END $$;
+
 -- Spectrogram (#661): the interval's segments are placed as for morlet_spectrum and grouped into at most max_columns
 -- columns of consecutive segments, each the average spectrum of its group (never a subsample); a column has at most
 -- max_bins values, adjacent bins summed in power (bin_factor bins each). Each column is read on its own, so an interval

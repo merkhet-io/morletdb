@@ -59,6 +59,7 @@ pub enum SpectrumError {
     NonFinite,
     Name(&'static str, String),
     Band,
+    EnvelopeBand,
 }
 
 impl fmt::Display for SpectrumError {
@@ -85,6 +86,9 @@ impl fmt::Display for SpectrumError {
             Self::NonFinite => f.write_str("the interval contains a NaN or infinite sample"),
             Self::Name(what, v) => write!(f, "unknown {what} {v:?}"),
             Self::Band => f.write_str("bands must be pairs [low, high) with 0 <= low < high"),
+            Self::EnvelopeBand => {
+                f.write_str("the envelope band must be [low, high) with 0 <= low < high <= half the sample rate")
+            }
         }
     }
 }
@@ -391,6 +395,62 @@ pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, 
         segment: n,
         segments: acc.segments(),
         resolution_hz: rate / n as f64,
+        enbw_hz: acc.enbw_hz(rate),
+        params,
+        values: acc.finish(rate, params.scaling),
+    })
+}
+
+/// Envelope (demodulation) spectrum (#661): per Welch segment, the samples' mean is removed, the band [low, high) is
+/// kept as an analytic signal (bins outside it are zeroed, the negative frequencies dropped, the positive ones doubled:
+/// a rectangular filter in the frequency domain of the segment), its magnitude is the envelope, and the envelope's
+/// spectrum (mean removed, windowed, power averaged) is scaled as `spectrum` does. A carrier amplitude-modulated by
+/// `1 + m sin(2 pi f t)` gives the value m at f with amplitude scaling, whatever the carrier.
+pub fn envelope_spectrum(
+    samples: &[f64],
+    rate: f64,
+    band: (f64, f64),
+    params: Params,
+) -> Result<Spectrum, SpectrumError> {
+    check(rate, &params, samples.len())?;
+    if samples.iter().any(|v| !v.is_finite()) {
+        return Err(SpectrumError::NonFinite);
+    }
+    let (lo, hi) = band;
+    if !(lo.is_finite() && hi.is_finite() && lo >= 0.0 && lo < hi && hi <= rate / 2.0) {
+        return Err(SpectrumError::EnvelopeBand);
+    }
+    let n = params.segment;
+    let df = rate / n as f64;
+    let mut acc = Accumulator::new(n, params.window, Detrend::Mean);
+    let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
+    let mut env = vec![0.0; n];
+    for s in segment_starts(samples.len(), n, params.overlap) {
+        let seg = &samples[s..s + n];
+        let mean = seg.iter().sum::<f64>() / n as f64;
+        for (r, v) in re.iter_mut().zip(seg) {
+            *r = v - mean;
+        }
+        im.fill(0.0);
+        fft(&mut re, &mut im, false);
+        for k in 0..n {
+            let f = k as f64 * df;
+            let keep = k > 0 && k < n / 2 && f >= lo && f < hi;
+            let g = if keep { 2.0 } else { 0.0 };
+            re[k] *= g;
+            im[k] *= g;
+        }
+        fft(&mut re, &mut im, true);
+        for (e, (a, b)) in env.iter_mut().zip(re.iter().zip(&im)) {
+            *e = a.hypot(*b);
+        }
+        acc.add(&env);
+    }
+    Ok(Spectrum {
+        sample_rate_hz: rate,
+        segment: n,
+        segments: acc.segments(),
+        resolution_hz: df,
         enbw_hz: acc.enbw_hz(rate),
         params,
         values: acc.finish(rate, params.scaling),
@@ -810,6 +870,58 @@ mod tests {
         assert!(band_rms(&s, &[(10.0, 5.0)]).is_err());
         let a = spectrum(&x, 4096.0, params(4096, Window::Hann, Scaling::Amplitude)).unwrap();
         assert!(band_rms(&a, &[(0.0, 1.0)]).is_err());
+    }
+
+    #[test]
+    fn envelope_spectrum_recovers_the_modulation() {
+        // a 3000 Hz carrier, amplitude-modulated at 90 Hz with depth 0.4, plus a strong low-frequency tone outside the
+        // band that the plain spectrum would show and the envelope must not
+        let (rate, n) = (16384.0, 65536);
+        let x: Vec<f64> = (0..n)
+            .map(|i| {
+                let t = i as f64 / rate;
+                (1.0 + 0.4 * (2.0 * PI * 90.0 * t).sin()) * (2.0 * PI * 3000.0 * t).sin()
+                    + 5.0 * (2.0 * PI * 25.0 * t).sin()
+            })
+            .collect();
+        let p = Params {
+            segment: 16384,
+            overlap: 0.5,
+            window: Window::FlatTop,
+            scaling: Scaling::Amplitude,
+            detrend: Detrend::Mean,
+        };
+        let e = envelope_spectrum(&x, rate, (2000.0, 4000.0), p).unwrap();
+        let k90 = (90.0 / e.resolution_hz).round() as usize;
+        assert!(close(e.values[k90], 0.4, 2e-3), "{}", e.values[k90]);
+        let k25 = (25.0 / e.resolution_hz).round() as usize;
+        assert!(e.values[k25] < 1e-3, "{}", e.values[k25]);
+        let top = e
+            .values
+            .iter()
+            .enumerate()
+            .skip(2)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert_eq!(top, k90);
+        // without modulation, nothing but leakage
+        let c: Vec<f64> = (0..n)
+            .map(|i| (2.0 * PI * 3000.0 * i as f64 / rate).sin())
+            .collect();
+        let flat = envelope_spectrum(&c, rate, (2000.0, 4000.0), p).unwrap();
+        assert!(flat.values.iter().skip(2).all(|v| *v < 1e-3));
+        for band in [
+            (4000.0, 2000.0),
+            (-1.0, 100.0),
+            (100.0, 9000.0),
+            (f64::NAN, 1.0),
+        ] {
+            assert_eq!(
+                envelope_spectrum(&x, rate, band, p).unwrap_err(),
+                SpectrumError::EnvelopeBand
+            );
+        }
     }
 
     #[test]

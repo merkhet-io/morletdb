@@ -2,7 +2,7 @@
 # bearing with an outer-race defect) and the viewer with spectral analysis. Local demo credentials; see README.md.
 #   cd examples/studio
 #   docker compose up -d --build        # first build compiles pg_morlet from this checkout (about 10 minutes)
-#   open http://127.0.0.1:8765
+#   open http://127.0.0.1:8765        # STUDIO_PORT=8800 docker compose up ... if 8765 is taken
 #   docker compose down -v              # removes everything
 # With a released image that has SQL 0.3.19 or later, pull it first and start without --build:
 #   export MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:<version>; docker pull "$MORLET_IMAGE"; docker compose up -d
@@ -30,10 +30,10 @@ services:
       morletdb: {condition: service_healthy}
   viewer:
     build: {context: ../.., dockerfile: examples/studio/Dockerfile.viewer}
-    command: ["python", "viewer.py", "--listen", "0.0.0.0", "--port", "8765"]
+    command: ["python", "viewer.py", "--listen", "0.0.0.0", "--port", "${STUDIO_PORT:-8765}"]
     environment:
       DATABASE_URL: host=morletdb dbname=plant user=morlet password=studio-demo-only
     ports:
-      - "127.0.0.1:8765:8765"             # this machine only; the viewer also refuses other Host headers
+      - "127.0.0.1:${STUDIO_PORT:-8765}:${STUDIO_PORT:-8765}"   # this machine only; the viewer refuses other Host headers
     depends_on:
       demo: {condition: service_completed_successfully}

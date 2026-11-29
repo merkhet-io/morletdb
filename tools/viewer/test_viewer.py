@@ -165,6 +165,23 @@ class Spectral(unittest.TestCase):
             healthy, defect = spectra["pump-7-de-2026-10-01"][band(h)].max(), spectra["pump-7-de-2026-10-15"][band(h)].max()
             self.assertGreater(defect, 5 * healthy, h)
 
+    def test_the_envelope_spectrum_shows_the_outer_race_frequency(self):
+        tops = {}
+        for rid in ("pump-7-de-2026-10-01", "pump-7-de-2026-10-15"):
+            s = viewer.api(self.db, "/api/spectrum", {**self.q, "recording": [rid], "lines": ["6400"],
+                                                      "envelope": ["2000-5000"]})["spectrum"]
+            self.assertEqual((s["band_from_hz"], s["band_to_hz"], s["trend_removal"]), (2000, 5000, "mean"))
+            v, w = np.array(s["spectrum"]), s["bin_width_hz"]
+            lo, hi = int(10 / w), int(500 / w)
+            k = lo + int(np.argmax(v[lo:hi]))
+            tops[rid] = (k * w, v[k], v[int(round(self.demo.bpfo() / w))])
+        f, peak, _ = tops["pump-7-de-2026-10-15"]
+        self.assertAlmostEqual(f, self.demo.bpfo(), delta=2 * w)       # the highest envelope peak below 500 Hz
+        self.assertGreater(peak, 5 * tops["pump-7-de-2026-10-01"][2])   # and absent from the healthy bearing
+        with self.assertRaisesRegex(ValueError, "one envelope band"):
+            viewer.api(self.db, "/api/spectrum", {**self.q, "recording": ["pump-7-de-2026-10-15"],
+                                                  "envelope": ["10-20,30-40"]})
+
     def test_spectrum_matches_an_independent_welch_in_numpy(self):
         """The textbook definition, computed here from the same samples: periodic Hann window, mean removed, half
         overlap, power averaged, one-sided scaling."""

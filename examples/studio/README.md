@@ -15,14 +15,15 @@ It starts three services:
 |---|---|
 | `morletdb` | PostgreSQL 17 with pg_morlet, built from this checkout (`deploy/Dockerfile`) |
 | `demo` | `tools/viewer/demo.py`, once: a CNC spindle (8 parts, two channels, context, an air cut and chatter) and a pump bearing, healthy and with an outer-race defect |
-| `viewer` | `tools/viewer/viewer.py`, read-only, published on 127.0.0.1:8765 only |
+| `viewer` | `tools/viewer/viewer.py`, read-only, published on 127.0.0.1:8765 only (another port: `STUDIO_PORT=8800`) |
 
 ## A tour
 
 1. **Fleet** lists both collections. Click `public.demo_bearing`.
 2. Open `pump-7-de-2026-10-15`. On **Spectrum**, switch to dB and drag over 0–600 Hz. Under fault frequencies enter
    1476 rpm, 9 rolling elements, 7.94 mm, 39.04 mm and 0°. The comb of peaks at 88, 176, 264 Hz and up sits on the
-   outer-race (BPFO) markers. The healthy recording from 1 October has no such comb.
+   outer-race (BPFO) markers. The healthy recording from 1 October has no such comb. Tick **Envelope of** 2000-5000:
+   the envelope spectrum shows the outer-race frequency and its harmonics as its highest peaks.
 3. **Indicators** shows the defect as a crest factor near 8 and a kurtosis above 5, against about 3 and 2 for the
    healthy bearing, and as four times the RMS in 1000–5000 Hz.
 4. In `public.demo_spindle`, open `part-007-vib` and the **Spectrogram**: each program block has its own

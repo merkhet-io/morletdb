@@ -63,6 +63,25 @@ shortened to the largest power of two that fits the interval. That is 1,024 samp
 **Limits.** At most 4,194,304 samples per interval. An interval shorter than one segment, a segment that is not a power
 of two, an unknown window, scaling or detrend, or two segment choices at once are refused, never adjusted.
 
+## Envelope spectrum
+
+`morlet_envelope_spectrum(collection, recording, start, end, band_low_hz, band_high_hz, segment, resolution_hz, lines,
+overlap, window, scaling)`
+
+Bearing and gear defects produce short impacts that ring a structural resonance. Their repetition rate (the outer-race
+frequency, for example) hardly shows in the plain spectrum, but it does show in the spectrum of the resonance's
+envelope. The steps for each segment, placed as for the spectrum:
+1. Remove the mean and transform.
+2. Keep only the bins in `[band_low_hz, band_high_hz)` as an analytic signal (the negative frequencies dropped, the
+   positive ones doubled). This is a rectangular filter in the segment's frequency domain.
+3. Transform back; the magnitude is the envelope.
+4. Remove the envelope's mean, apply the window, and average its power spectrum. Scaling is as for `morlet_spectrum`.
+
+A carrier amplitude-modulated by `1 + m·sin(2π f t)` gives the value m at f with amplitude scaling, whatever the
+carrier frequency; the tests check this. Choose the band around the resonance the impacts excite, for example from the
+spectrogram. The band must lie within `0 <= low < high <= half the sample rate`. The result adds `band_from_hz` and
+`band_to_hz`.
+
 ## Spectrogram
 
 `morlet_spectrogram(…same arguments…, max_columns => 800, max_bins => 512)`
@@ -102,8 +121,8 @@ and the metric bridge's `interval-stats-v1` calculation are unchanged.
   order may differ in the last bits between platforms, so these are not persisted representations.
 - Interpretation: the unit is the recording's current unit. When the collection keeps interpretation history, the
   revision is returned, so a calibration correction shows up as a new revision.
-- Not included yet: envelope (demodulation) spectra, order tracking (it needs a tachometer channel), spectral masks
-  against a baseline, alarms and export formats.
+- Not included yet: order tracking (it needs a tachometer channel), spectral masks against a baseline, and alarms. The
+  viewer exports a spectrum as CSV.
 - Tests compare against independent values: tones centred on a bin in every window, a tone between bins in the flat-top
   window, Parseval and white-noise levels, the known equivalent noise bandwidths, closed-form indicators (a sine's crest
-  factor √2 and kurtosis 1.5), and the band RMS of two tones.
+  factor √2 and kurtosis 1.5), the band RMS of two tones, and the modulation depth recovered by the envelope spectrum.

@@ -7,6 +7,8 @@
   are unchanged.
   - **Spectrum:** Welch averaging with five periodic windows, peak or RMS amplitude, or a one-sided PSD.
   - **Segment:** given directly, by resolution or by analysis lines, or derived from the sample rate (1 Hz or finer).
+  - **Envelope spectrum:** `morlet_envelope_spectrum` demodulates a band, for bearing and gear impacts that ring a
+    resonance.
   - **Spectrogram:** columns average their segments; bins are reduced in power for display.
   - **Indicators:** crest factor, kurtosis, skewness and band RMS.
   - **Reporting:** every result states its parameters, the unit and the interpretation revision.
@@ -15,6 +17,7 @@
 - **Viewer: an analysis workspace.**
   - Tabs under the waveform for spectrum, spectrogram, indicators, comparison with history and similar windows.
   - Harmonic, sideband and bearing or gear fault-frequency cursors, from shaft speed and geometry entered in the page.
+  - An envelope option on the spectrum, and a CSV download of the spectrum with its parameters.
   - A Fleet view of all collections.
   - The demo adds a bearing with an outer-race defect.
 

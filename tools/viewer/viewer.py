@@ -279,8 +279,18 @@ def api(db: Database, path: str, q: dict):
             named = "".join(f", {k} => %s" for k in extra)
             common = (name, rec, start, end, *extra.values(), overlap, window, scaling)
             if path == "/api/spectrum":
-                row = conn.execute(f"""SELECT * FROM morlet_spectrum(%s, %s, %s, %s{named}, overlap => %s,
-                                         "window" => %s, scaling => %s)""", common).fetchone()
+                band = parse_bands(arg("envelope", str, ""))
+                if len(band) > 1:
+                    raise ValueError("give one envelope band, low-high in Hz")
+                if band:
+                    row = conn.execute(f"""SELECT * FROM morlet_envelope_spectrum(%s, %s, %s, %s, %s, %s{named},
+                                             overlap => %s, "window" => %s, scaling => %s)""",
+                                       (name, rec, start, end, *band[0], *extra.values(), overlap, window, scaling)
+                                       ).fetchone()
+                    row = {**row, "trend_removal": "mean", "envelope_band": band[0]}
+                else:
+                    row = conn.execute(f"""SELECT * FROM morlet_spectrum(%s, %s, %s, %s{named}, overlap => %s,
+                                             "window" => %s, scaling => %s)""", common).fetchone()
                 return {"start": start, "end": end, "spectrum": row}
             columns = max(1, min(arg("columns", int, "600"), 2000))
             bins = max(16, min(arg("bins", int, "256"), 2048))

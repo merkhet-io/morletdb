@@ -158,6 +158,8 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
           <label>Lines <select id="spLines"><option value="">auto (≤1 Hz)</option><option>400</option><option>800</option><option>1600</option><option>3200</option><option>6400</option><option>12800</option><option>25600</option></select></label>
           <label>Window <select id="spWindow"><option value="hann">Hann</option><option value="flattop">Flat top (amplitude)</option><option value="hamming">Hamming</option><option value="blackman-harris">Blackman-Harris</option><option value="rectangular">Rectangular</option></select></label>
           <label>Values <select id="spScaling"><option value="amplitude">peak amplitude</option><option value="rms">RMS amplitude</option><option value="psd">power density</option></select></label>
+          <label title="Envelope (demodulation) spectrum of a band: for bearing and gear impacts that ring a resonance"><input type="checkbox" id="spEnv" style="padding:0;vertical-align:-2px"> Envelope of</label>
+          <input id="spBand" size="11" value="2000-5000" title="band low-high in Hz" aria-label="Envelope band in Hz">
           <span class="grp" id="spY"><button data-y="lin" class="on">linear</button><button data-y="db">dB</button></span>
           <span class="grp" id="spMode"><button data-m="" class="on" title="Hover only">Inspect</button><button data-m="harmonic" title="Click a peak: its harmonics">Harmonics</button><button data-m="sideband" title="Click a carrier: sidebands at the spacing below">Sidebands</button></span>
           <label title="Sideband spacing">Δf <input id="spSpacing" type="number" min="0" step="0.1" placeholder="Hz"></label>
@@ -614,6 +616,7 @@ async function loadSpectrum() {
   if (!st.spectral) return needSpectral($("spInfo"));
   const req = ++AN.req, p = { ...params(), window: $("spWindow").value, scaling: $("spScaling").value };
   if ($("spLines").value) p.lines = $("spLines").value;
+  if ($("spEnv").checked) p.envelope = $("spBand").value;
   $("spInfo").textContent = "Computing…";
   try { const r = await get("/api/spectrum", p); if (req !== AN.req) return;
     if (!AN.spec || AN.spec.rid !== st.rec.recording_id) AN.fzoom = null;
@@ -673,7 +676,7 @@ function drawSpectrum() {
   g.stroke();
   if (AN.drag && AN.drag.b !== undefined) { g.fillStyle = css("--sel"); const a = Math.min(AN.drag.a, AN.drag.b), b = Math.max(AN.drag.a, AN.drag.b); g.fillRect(a, SP_T, b - a, h - SP_T - SP_B); }
   g.restore();
-  $("spInfo").textContent = `${s.segment_samples.toLocaleString()}-sample segments (${(s.segment_samples / 2.56).toFixed(0)} lines) · ${s.segments_averaged} averaged, ${Math.round(s.overlap_fraction * 100)} % overlap · ${s.window_function} window · resolution ${fmt(s.bin_width_hz, 3)} Hz (ENBW ${fmt(s.enbw_hz, 3)} Hz) · ${s.value_scaling} in ${unitOf(s)}` +
+  $("spInfo").textContent = (s.envelope_band ? `envelope of ${fmtF(s.envelope_band[0])} – ${fmtF(s.envelope_band[1])} · ` : "") + `${s.segment_samples.toLocaleString()}-sample segments (${(s.segment_samples / 2.56).toFixed(0)} lines) · ${s.segments_averaged} averaged, ${Math.round(s.overlap_fraction * 100)} % overlap · ${s.window_function} window · resolution ${fmt(s.bin_width_hz, 3)} Hz (ENBW ${fmt(s.enbw_hz, 3)} Hz) · ${s.value_scaling} in ${unitOf(s)}` +
     (s.interpretation_revision != null ? ` · interpretation revision ${s.interpretation_revision}` : "") + " · drag to zoom, double-click to reset";
   const ffs = faultFrequencies(geometry());
   $("spChips").innerHTML = ffs.map((f) => `<span class="chip${ffOff.has(f.key) ? " off" : ""}" data-k="${f.key}" style="--c:${css(FF_COLORS[f.key])}">${esc(f.name)} ${fmt(f.f, 2)} Hz</span>`).join("") +
@@ -712,7 +715,7 @@ group("sgY", (b) => { AN.sgdb = b.dataset.y === "db"; drawSpectrogram(); });
 $("spClear").onclick = () => { AN.cursor.f0 = null; AN.cursor.carrier = null; drawSpectrum(); };
 // The spectrum as CSV, made in the page: the parameters it was computed with as comment lines, then one row per bin.
 function spectrumCsv(s, rec, coll) {
-  const head = [`# MorletDB spectrum of ${coll} / ${rec.recording_id}, samples [${s.range[0]}, ${s.range[1]})`,
+  const head = [`# MorletDB ${s.envelope_band ? `envelope spectrum (band ${s.envelope_band[0]}-${s.envelope_band[1]} Hz)` : "spectrum"} of ${coll} / ${rec.recording_id}, samples [${s.range[0]}, ${s.range[1]})`,
     `# sample_rate_hz=${s.sample_rate_hz} segment=${s.segment_samples} segments_averaged=${s.segments_averaged} overlap=${s.overlap_fraction}`,
     `# window=${s.window_function} scaling=${s.value_scaling} detrend=${s.trend_removal} bin_width_hz=${s.bin_width_hz} enbw_hz=${s.enbw_hz}`,
     `# unit=${unitOf(s)} interpretation_revision=${s.interpretation_revision ?? ""}`, "frequency_hz,value"];
@@ -725,7 +728,8 @@ $("spCsv").onclick = () => {
   a.download = `${st.rec.recording_id}_${s.range[0]}-${s.range[1]}_spectrum.csv`.replace(/[^\w.-]+/g, "_");
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-["spLines", "spWindow", "spScaling"].forEach((id) => $(id).addEventListener("change", () => loadSpectrum().catch(fail)));
+["spLines", "spWindow", "spScaling", "spEnv"].forEach((id) => $(id).addEventListener("change", () => loadSpectrum().catch(fail)));
+$("spBand").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && $("spEnv").checked) loadSpectrum().catch(fail); });
 ["sgLines", "sgWindow"].forEach((id) => $(id).addEventListener("change", () => loadSpectrogram().catch(fail)));
 $("sgRange").addEventListener("change", () => drawSpectrogram());
 

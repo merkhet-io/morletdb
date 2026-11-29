@@ -896,6 +896,39 @@ fn morlet_spectrum_raw(
     ))
 }
 
+/// Envelope (demodulation) spectrum of little-endian float64 samples in the band [band_low_hz, band_high_hz) (#661).
+/// Used by `morlet_envelope_spectrum`.
+#[pg_extern(immutable, parallel_safe, strict)]
+#[allow(clippy::too_many_arguments)]
+fn morlet_envelope_spectrum_raw(
+    samples: &[u8],
+    sample_rate_hz: f64,
+    segment: i32,
+    overlap: f64,
+    window: &str,
+    scaling: &str,
+    band_low_hz: f64,
+    band_high_hz: f64,
+) -> TableIterator<
+    'static,
+    (
+        name!(segments, i32),
+        name!(resolution_hz, f64),
+        name!(enbw_hz, f64),
+        name!(values, Vec<f64>),
+    ),
+> {
+    let params = spectral_params(segment, overlap, window, scaling, "mean");
+    let s = morlet_core::spectrum::envelope_spectrum(
+        &spectral_samples(samples),
+        sample_rate_hz,
+        (band_low_hz, band_high_hz),
+        params,
+    )
+    .unwrap_or_else(|e| pgrx::error!("{}", e));
+    TableIterator::once((s.segments as i32, s.resolution_hz, s.enbw_hz, s.values))
+}
+
 /// Condition indicators of little-endian float64 samples (#661): sample count, mean, peak, peak-to-peak, RMS, crest
 /// factor, skewness and kurtosis (Pearson); NULL where undefined (crest factor of a zero interval, shape of a constant
 /// one).
@@ -5535,6 +5568,31 @@ END $$"#).unwrap();
                     .unwrap();
             assert!(err.contains(msg), "{q}: {err}");
         }
+    }
+
+    /// #661: the envelope spectrum of a stored amplitude-modulated carrier shows the modulation, not the carrier.
+    #[pg_test]
+    fn envelope_spectrum_of_a_modulated_carrier() {
+        Spi::run(
+            "CREATE FUNCTION pg_temp.spectral_error(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN ''; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+             SELECT morlet_create_stream_collection('public','envs'); SELECT morlet_start_recording('envs','A',16384,'vib','g');
+             SELECT morlet_append_chunks_raw('envs','A',k*16384,morlet_float8_le_bytes(ARRAY(SELECT (1+0.4*sin(2*pi()*90*i/16384.0))
+               *sin(2*pi()*3000*i/16384.0) FROM generate_series(k*16384,k*16384+16383) i)),16384) FROM generate_series(0,3) k",
+        )
+        .unwrap();
+        let row = Spi::get_one::<bool>(
+            "SELECT segment_samples=16384 AND bin_width_hz=1 AND band_from_hz=2000 AND band_to_hz=4000 AND unit='g'
+               AND abs(spectrum[91]-0.4)<2e-3 AND spectrum[91]=(SELECT max(v) FROM unnest(spectrum[3:]) v)
+             FROM morlet_envelope_spectrum('envs','A',0,65536,2000,4000,segment=>16384,\"window\"=>'flattop')",
+        )
+        .unwrap();
+        assert_eq!(row, Some(true));
+        let err = Spi::get_one::<String>(
+            "SELECT pg_temp.spectral_error($$SELECT * FROM morlet_envelope_spectrum('envs','A',0,65536,4000,9000)$$)",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(err.contains("envelope band"), "{err}");
     }
 
     /// #661: spectrogram columns average consecutive segments, reduce bins in power and are read one by one.
