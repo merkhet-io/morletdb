@@ -125,3 +125,28 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
 - Overview requests cover at most 2^22 samples (zoom in for longer recordings).
 - One channel at a time; multichannel acquisitions are not implemented yet.
 - No editing: labels and context are added through SQL.
+
+## Assistant (optional)
+
+The ✦ Assistant button opens a side panel where you can ask about the recordings in plain language ("Find bearing
+faults", "Compare with the others"). The assistant is Claude, running a read-only tool loop on this viewer's server
+(`assistant.py`). Its tools list collections and recordings, compute spectrum or envelope-spectrum peaks and
+condition indicators in the database, work out kinematic fault frequencies, and open things in the viewer. Each answer
+shows the tool calls it made, and what it opens (recording, interval, tab, envelope band, bearing geometry) is applied
+visibly in the page. It cannot write.
+
+- **API key.** Enter it in the panel's settings. By default it stays only in the page's memory; tick "remember in this
+  browser" to keep it in this browser's local storage. Alternatively, start the viewer with `ANTHROPIC_API_KEY` set
+  (the studio passes it through from your shell). The server uses the key for each question and never stores, logs
+  or returns it.
+- **Data access.** *Metadata only* (the default) shares collection and recording names, rates, units, durations and
+  metadata. *Computed results* also shares the spectrum peaks and indicators the assistant computes. Raw samples are
+  never sent. Whatever is shared goes to the model provider under your key and its terms.
+- **Model.** `claude-opus-5-5` by default; another model id can be entered. With "fall back to another model if one
+  declines" (on by default) the provider may answer with another model when the first declines a request.
+- **Requests.** The page's POST needs a per-run session token that only the served page carries, a same-origin JSON
+  request and, beyond loopback, the access cookie. Conversations are kept in the server's memory (the newest 20) and
+  are lost when it stops.
+
+It needs the `anthropic` package (in `requirements.txt`). `test_assistant.py` tests the tool loop, the data levels,
+the page actions, the request guard and that the key is never echoed, all with a fake model client.

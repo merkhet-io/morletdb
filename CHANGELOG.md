@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Viewer assistant (optional).** An Assistant panel in the viewer answers questions about the recordings with Claude
+  and read-only tools: recordings, spectrum and envelope peaks, indicators, fault frequencies, and opening things in the
+  viewer. Each answer shows its tool calls. The API key is entered in the page (memory only, or this browser if chosen)
+  or comes from `ANTHROPIC_API_KEY`, and is never stored on the server. Data access is "metadata only" by default and
+  "computed results" when allowed. Raw samples are never sent. The request needs the page's session token. New
+  dependency: `anthropic==2.14.0` in `tools/viewer/requirements.txt`.
 - **Spectral analysis, SQL 0.3.19 (#661).** `morlet_spectrum`, `morlet_spectrogram` and `morlet_interval_indicators`
   are computed on request from the stored samples through `morlet_read_interval_raw`, so visibility, coverage and errors
   are unchanged.
