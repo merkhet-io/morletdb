@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MorletDB Studio</title>
 <meta name="morlet-write" content="">
+<meta name="morlet-session" content="">
 <style>
 :root {
   color-scheme: light;
@@ -115,6 +116,29 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
 .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
 #fleet { padding: 16px; }
 #fleet table td, #fleet table th { padding: 8px 10px; }
+#drawer { position: fixed; top: 48px; right: 0; bottom: 0; width: 400px; max-width: 100vw; height: auto; max-height: none; border-bottom: 0; background: var(--surface);
+  border-left: 1px solid var(--ring); box-shadow: -6px 0 24px rgba(0,0,0,0.10); display: flex; flex-direction: column; z-index: 15; }
+#drawer header { all: unset; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--ring); }
+#drawer header b { font-size: 14px; } #drawer header .sp { flex: 1; }
+#drawer .settings { padding: 10px 12px; border-bottom: 1px solid var(--ring); display: grid; gap: 6px; font-size: 12px; color: var(--ink-2); }
+#drawer .settings label { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: center; }
+#drawer .settings .note { margin: 0; }
+#drawer .settings input[type=checkbox] { width: auto; display: inline-block; margin: 0 6px 0 0; }
+#drawer .settings .check { display: flex; align-items: center; }
+#chat { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.msg { border-radius: 10px; padding: 8px 10px; line-height: 1.45; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
+.msg.user { background: var(--sel); align-self: flex-end; }
+.msg.bot { background: var(--page); border: 1px solid var(--ring); }
+.msg.bot p { margin: 0 0 6px; } .msg.bot p:last-child { margin: 0; } .msg.bot ul { margin: 4px 0 6px 18px; padding: 0; }
+.msg code { font: 12px ui-monospace, monospace; background: var(--wash); padding: 0 3px; border-radius: 3px; }
+.steps { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.step { font: 11px ui-monospace, monospace; border: 1px solid var(--ring); border-radius: 6px; padding: 1px 7px; color: var(--ink-2); }
+.step.bad { border-color: var(--serious); }
+.quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px; }
+.quick button { font-size: 12px; border-radius: 999px; }
+#askForm { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--ring); }
+#askForm textarea { flex: 1; resize: none; height: 54px; font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 8px; }
+header .ai { background: rgba(255,255,255,0.10); color: var(--bar-ink); border-color: rgba(255,255,255,0.2); }
 @media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } aside { max-height: 240px; border-right: 0; border-bottom: 1px solid var(--ring); } .panels { grid-template-columns: 1fr; } }
 </style>
@@ -124,7 +148,7 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
   <h1><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10h3l2-6 3 12 3-9 2 5 2-2h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>MorletDB Studio</h1>
   <nav aria-label="Views"><button id="navExplore" class="on">Explore</button><button id="navFleet">Fleet</button></nav>
   <select id="coll" aria-label="Collection"></select>
-  <span class="ro"><span id="sqlver"></span><span class="pill">read-only · local</span></span>
+  <span class="ro"><span id="sqlver"></span><span class="pill">read-only · local</span><button class="ai" id="aiToggle" title="Ask the assistant about these recordings">✦ Assistant</button></span>
 </header>
 <section id="fleet" hidden></section>
 <div class="layout" id="explore">
@@ -206,6 +230,25 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
     </div>
   </main>
 </div>
+<aside id="drawer" hidden aria-label="Assistant">
+  <header><b>✦ Assistant</b><span class="sp"></span><button id="aiSettingsBtn" title="Settings">Settings</button><button id="aiNew" title="Start a new conversation">New</button><button id="aiClose" title="Close" aria-label="Close assistant">×</button></header>
+  <div class="settings" id="aiSettings" hidden>
+    <label>API key <input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+    <label><span></span><span class="check"><input type="checkbox" id="aiRemember">remember in this browser</span></label>
+    <label>Model <input id="aiModel" placeholder="claude-opus-5-5"></label>
+    <label>Data access <select id="aiLevel"><option value="metadata">metadata only</option><option value="results">computed results</option></select></label>
+    <label><span></span><span class="check"><input type="checkbox" id="aiFallback" checked>fall back to another model if one declines</span></label>
+    <p class="note" id="aiKeyNote"></p>
+    <p class="note">The assistant runs on this viewer's server and only reads. It never sends raw samples. With <b>metadata only</b> it shares names, rates, units and durations. With <b>computed results</b> it also shares the spectrum peaks and indicators it computes. What it shares goes to the model provider with your key. The key stays in this browser if you choose, is used for each question and is never stored on the server.</p>
+  </div>
+  <div id="chat"><div class="msg bot"><p>Ask about the recording in front of you: what stands out, whether a bearing frequency shows up, how it compares with the others. I compute the evidence with the viewer's tools and show you where it is.</p></div></div>
+  <div class="quick" id="aiQuick">
+    <button data-q="Explain what stands out in this recording, with the evidence.">Explain this recording</button>
+    <button data-q="Look for bearing faults in this recording. Use the shaft speed and bearing geometry from its metadata if available, and mark them in the viewer.">Find bearing faults</button>
+    <button data-q="Compare this recording with the other recordings of the collection: indicators and the main spectral peaks.">Compare with the others</button>
+  </div>
+  <form id="askForm"><textarea id="aiQ" placeholder="Ask about this recording…" aria-label="Question"></textarea><button id="aiSend" type="submit">Ask</button></form>
+</aside>
 <div id="tip"></div><div id="err" role="alert"></div>
 <script>
 "use strict";
@@ -832,6 +875,93 @@ async function showView(v) {
 $("navExplore").onclick = () => showView("explore");
 $("navFleet").onclick = () => showView("fleet");
 $("fleet").addEventListener("click", (ev) => { const tr = ev.target.closest("tr[data-c]"); if (!tr) return; $("coll").value = tr.dataset.c; showView("explore"); selectCollection(tr.dataset.c).catch(fail); });
+
+// ---- Assistant: questions go to this viewer's server, which runs read-only tools and the model.
+const SESSION = document.querySelector('meta[name="morlet-session"]').content;
+const AI = { conversation: null, busy: false, status: null, gen: 0 };   // gen: New invalidates answers in flight
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* storage off */ } } };
+$("aiKey").value = store.get("morlet.ai.key") || ""; $("aiRemember").checked = !!store.get("morlet.ai.key");
+$("aiModel").value = store.get("morlet.ai.model") || ""; $("aiLevel").value = store.get("morlet.ai.level") || "metadata";
+$("aiFallback").checked = store.get("morlet.ai.fallback") !== "0";
+function saveAiSettings() {
+  store.set("morlet.ai.key", $("aiRemember").checked && $("aiKey").value ? $("aiKey").value : null);
+  store.set("morlet.ai.model", $("aiModel").value || null); store.set("morlet.ai.level", $("aiLevel").value);
+  store.set("morlet.ai.fallback", $("aiFallback").checked ? null : "0"); aiKeyNote();
+}
+["aiKey", "aiRemember", "aiModel", "aiLevel", "aiFallback"].forEach((id) => $(id).addEventListener("change", saveAiSettings));
+function aiKeyNote() {
+  const s = AI.status;
+  $("aiKeyNote").textContent = $("aiKey").value ? "Using the key entered here." : s && s.server_key ? "Using the key of the viewer's server (ANTHROPIC_API_KEY)." : "No key yet: enter one, or start the viewer with ANTHROPIC_API_KEY set.";
+}
+async function openAssistant(show) {
+  $("drawer").hidden = !show; if (!show) return;
+  if (!AI.status) { try { AI.status = await get("/api/assistant/status", {}); } catch (e) { AI.status = { server_key: false }; } }
+  aiKeyNote(); if (!$("aiKey").value && !AI.status.server_key) $("aiSettings").hidden = false;
+  $("aiQ").focus();
+}
+$("aiToggle").onclick = () => openAssistant($("drawer").hidden);
+$("aiClose").onclick = () => openAssistant(false);
+$("aiSettingsBtn").onclick = () => { $("aiSettings").hidden = !$("aiSettings").hidden; };
+$("aiNew").onclick = () => { AI.gen++; AI.conversation = null; AI.busy = false; $("aiSend").disabled = false; $("chat").innerHTML = ""; };
+$("aiQuick").addEventListener("click", (ev) => { const b = ev.target.closest("button[data-q]"); if (b) ask(b.dataset.q); });
+$("askForm").addEventListener("submit", (ev) => { ev.preventDefault(); ask($("aiQ").value); });
+$("aiQ").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); ask($("aiQ").value); } });
+// A small, escaped subset of Markdown: paragraphs, bullet lists, **bold** and `code`.
+function renderMd(text) {
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  return text.split(/\n{2,}/).map((block) => {
+    const lines = block.split("\n");
+    if (lines.every((l) => /^\s*[-*] /.test(l))) return "<ul>" + lines.map((l) => `<li>${inline(l.replace(/^\s*[-*] /, ""))}</li>`).join("") + "</ul>";
+    return `<p>${lines.map(inline).join("<br>")}</p>`;
+  }).join("");
+}
+function addMsg(cls, html) { const d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = html; $("chat").appendChild(d); $("chat").scrollTop = $("chat").scrollHeight; return d; }
+const stepText = (s) => `${s.tool}(${Object.entries(s.input).filter(([k]) => k !== "collection").map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(", ")})`;
+async function ask(question) {
+  question = (question || "").trim(); if (!question || AI.busy) return;
+  AI.busy = true; $("aiSend").disabled = true; $("aiQ").value = ""; const gen = AI.gen;
+  addMsg("user", esc(question));
+  const wait = addMsg("bot", '<span class="empty">Working… computing the evidence</span>');
+  const [a, b] = st.rec ? scopeRange() : [null, null];
+  const context = { collection: st.coll && st.coll.name, recording: st.rec && st.rec.recording_id,
+    sample_rate_hz: st.rec && st.rec.sample_rate_hz, unit: st.rec && st.rec.unit, samples: st.rec && st.rec.samples,
+    analysed_interval: st.rec ? `[${a}, ${b})` : null, metadata: st.rec ? JSON.stringify(st.rec.metadata) : null };
+  try {
+    const r = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Session": SESSION },
+      body: JSON.stringify({ question, conversation: AI.conversation, context, api_key: $("aiKey").value || undefined,
+        model: $("aiModel").value || undefined, level: $("aiLevel").value, fallback: $("aiFallback").checked }) });
+    const out = await r.json(); if (gen !== AI.gen) return;   // New was pressed meanwhile: this answer is dropped
+    if (!r.ok) throw new Error(out.error || r.statusText);
+    AI.conversation = out.conversation;
+    // The page may have moved on while the model worked: then the answer is labelled and its actions are not applied.
+    const moved = (st.coll && st.coll.name) !== context.collection || (st.rec && st.rec.recording_id) !== context.recording; $("aiSettings").hidden = true;
+    wait.innerHTML = (out.steps.length ? `<div class="steps">${out.steps.map((s) => `<span class="step${s.ok ? "" : " bad"}" title="${esc(JSON.stringify(s.input))}">${esc(stepText(s))}</span>`).join("")}</div>` : "") +
+      renderMd(out.answer || "(no answer)") +
+      (moved && context.recording ? `<p class="empty">About ${esc(context.recording)}; you have since changed the selection, so its view changes were not applied.</p>` : "");
+    if (!moved) for (const act of out.actions || []) await applyAction(act);
+  } catch (e) { if (gen !== AI.gen) return; wait.innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+  AI.busy = false; $("aiSend").disabled = false;
+}
+// What the assistant asked the page to show; validated against what the page knows.
+async function applyAction(act) {
+  if (!st.colls.some((c) => c.name === act.collection)) return;
+  const switched = !st.coll || st.coll.name !== act.collection;
+  if (switched) { $("coll").value = act.collection; await selectCollection(act.collection); }
+  const rec = st.recs.find((r) => r.recording_id === act.recording); if (!rec) return;
+  const ok = Number.isInteger(act.start) && Number.isInteger(act.end) && 0 <= act.start && act.start < act.end &&
+    act.end <= rec.samples && act.end - act.start <= (1 << 22);
+  const range = ok ? [act.start, act.end] : null;
+  // A fresh selection supersedes the collection's automatic one (st.pick), so the requested interval holds.
+  if (switched || !st.rec || st.rec.recording_id !== act.recording) await selectRecording(act.recording, range);
+  else if (range) setView(range[0], range[1]);
+  const g = act.geometry || {}, set = (id, v) => { if (Number.isFinite(v) && v >= 0) $(id).value = v; };
+  set("ffSpeed", g.shaft_rpm); set("ffBalls", g.rolling_elements); set("ffBd", g.element_diameter_mm);
+  set("ffPd", g.pitch_diameter_mm); set("ffAngle", g.contact_angle_deg); set("ffTeeth", g.gear_teeth);
+  const b = act.envelope_band_hz;
+  if (Array.isArray(b) && b.length === 2 && b.every(Number.isFinite) && 0 <= b[0] && b[0] < b[1] && b[1] <= rec.sample_rate_hz / 2) { $("spEnv").checked = true; $("spBand").value = `${act.envelope_band_hz[0]}-${act.envelope_band_hz[1]}`; }
+  showView("explore"); showTab(act.tab || "spectrum");
+}
 
 loadCollections().catch(fail);
 </script>

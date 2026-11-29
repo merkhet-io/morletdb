@@ -28,6 +28,8 @@ from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import numpy as np
+
+import assistant as assistant_mod
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -335,10 +337,31 @@ def write_label(db: Database, path: str, body: dict):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def assistant_post(self):
+        origin = self.headers.get("Origin")
+        allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
+        if (not self.host_ok() or (origin is not None and origin not in allowed)
+                or not hmac.compare_digest(self.headers.get("X-Morlet-Session", ""), self.session)
+                or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+            return self.send(403, b'{"error": "the request is not from this viewer"}', "application/json")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= n <= 20_000:
+                raise ValueError("the request must have 0 to 20000 bytes")
+            payload = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(payload, dict):
+                raise ValueError("the request must be a JSON object")
+            body, code = assistant_reply(self, payload)
+        except (ValueError, TypeError) as e:
+            body, code = {"error": str(e)}, 400
+        self.send(code, json.dumps(body, default=str).encode(), "application/json")
+
     db: Database = None
     port: int = 0
     token: str = None   # set only with --allow-labels
     access: str = None  # set when listening beyond loopback: every request needs this token (cookie)
+    session: str = secrets.token_urlsafe(32)   # per run: the assistant's POST needs it (only the served page has it)
+    assistant: assistant_mod.Assistant = None
 
     def host_ok(self):
         return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
@@ -384,10 +407,16 @@ class Handler(BaseHTTPRequestHandler):
                                  "text/plain")
         if url.path in ("/", "/index.html"):
             page = (HERE / "index.html").read_text().replace('<meta name="morlet-write" content="">',
-                                                             f'<meta name="morlet-write" content="{self.token or ""}">')
+                                                             f'<meta name="morlet-write" content="{self.token or ""}">'
+                                                             ).replace('<meta name="morlet-session" content="">',
+                                                                       f'<meta name="morlet-session" content="{self.session}">')
             return self.send(200, page.encode(), "text/html; charset=utf-8")
         if not url.path.startswith("/api/"):
             return self.send(404, b"not found", "text/plain")
+        if url.path == "/api/assistant/status":
+            return self.send(200, json.dumps({"server_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
+                                              "default_model": assistant_mod.DEFAULT_MODEL,
+                                              "levels": list(assistant_mod.LEVELS)}).encode(), "application/json")
         try:
             body = api(self.db, url.path, parse_qs(url.query))
             code = 200
@@ -401,6 +430,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if not self.access_ok():
             return self.send(401, b'{"error": "missing access token"}', "application/json")
+        if url.path == "/api/assistant":
+            return self.assistant_post()
         origin = self.headers.get("Origin")
         allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
         if (not self.token or not self.host_ok() or (origin is not None and origin not in allowed)
@@ -420,6 +451,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code, json.dumps(body, default=str).encode(), "application/json")
 
 
+def assistant_reply(handler, body: dict):
+    """The assistant's answer to one question. The API key comes from the request (the page's settings) or the
+    server's ANTHROPIC_API_KEY; it is passed to the client only, never stored, logged or returned."""
+    try:
+        import anthropic
+    except ImportError:
+        return {"error": "the assistant needs the anthropic package: pip install -r tools/viewer/requirements.txt"}, 501
+    key = str(body.get("api_key") or "") or os.environ.get("ANTHROPIC_API_KEY", "")
+    try:
+        return handler.assistant.ask(question=str(body.get("question", "")), conversation=body.get("conversation"),
+                                     context=body.get("context") if isinstance(body.get("context"), dict) else None,
+                                     api_key=key, model=str(body.get("model") or "") or None,
+                                     level=str(body.get("level") or "metadata"),
+                                     fallback=body.get("fallback", True) is not False), 200
+    except anthropic.AuthenticationError:
+        return {"error": "the API key was rejected"}, 400
+    except anthropic.RateLimitError:
+        return {"error": "rate limited by the model provider; try again shortly"}, 429
+    except anthropic.BadRequestError as e:
+        return {"error": "the model provider refused the request: " + (e.message.replace(key, "…") if key else e.message)}, 400
+    except anthropic.APIStatusError as e:
+        return {"error": f"the model provider answered {e.status_code}"}, 502
+    except anthropic.APIConnectionError:
+        return {"error": "cannot reach the model provider"}, 502
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8765)
@@ -433,6 +490,7 @@ def main():
     if not a.dsn:
         sys.exit("set DATABASE_URL or pass --dsn")
     Handler.db = Database(a.dsn)
+    Handler.assistant = assistant_mod.Assistant(lambda path, q: api(Handler.db, path, q))
     Handler.port = a.port
     Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
     loopback = a.listen in ("127.0.0.1", "localhost", "::1")
