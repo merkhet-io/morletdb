@@ -150,8 +150,8 @@ visibly in the page. It cannot write.
   request and, beyond loopback, the access cookie. Conversations are kept in the server's memory (the newest 20, at
   most 80 messages each, one question at a time) and are lost when it stops.
 - **Page actions.** The server checks what the assistant asks the page to show (the recording exists, the interval
-  lies inside it and spans at most 4,194,304 samples, the band lies below half the sample rate, the geometry is
-  positive), and the page checks again. An answer that arrives after you changed the recording is labelled as such,
+  lies inside it and spans at most 4,194,304 samples, the band satisfies 0 ≤ low < high ≤ half the sample rate, the speed,
+  counts and diameters are positive and the contact angle lies in [0°, 90°)), and the page checks again. An answer that arrives after you changed the recording is labelled as such,
   and its view changes are not applied.
 
 It needs the `anthropic` package (in `requirements.txt`). `test_assistant.py` tests the tool loop, the data levels,
