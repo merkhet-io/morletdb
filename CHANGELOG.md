@@ -10,9 +10,10 @@ unchanged since beta.7. The chunk format, the steward and the codec are unchange
 the viewer, an optional viewer assistant, a metric bridge to InfluxDB 1.x, 2.x and 3 and to PostgreSQL or TimescaleDB,
 and Debian packages that install next to TimescaleDB, including Ubuntu 22.04.
 
-- **MCP: schema discovery and native evidence tools for agents (experimental, #637, #643).** `list_operations`,
-  `describe_operation` and `describe_collection` return versioned schemas with contract hashes, semantic notes and the
-  caller's catalog capabilities; catalog availability never implies searchable coverage. `investigate_interval_v2` and
+- **MCP: schema discovery and native evidence tools for agents (experimental, #637, #643).** `list_operations`
+  lists the operations with summaries and versioned contract hashes; `describe_operation` returns one operation's
+  schemas and semantic notes; `describe_collection` returns the caller's catalog capabilities for a collection, and
+  catalog availability never implies searchable coverage. `investigate_interval_v2` and
   `read_interval_v2` take native JSON objects instead of string-encoded filters, and the read tells samples from min/max
   summaries with exact bucket coordinates. `tools/mcp/morlet_cli.py` runs the same read-only tools from the command
   line. Existing tools, snapshots, permissions and budgets are unchanged; the new tools need the Python SDK.

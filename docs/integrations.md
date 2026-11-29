@@ -135,7 +135,7 @@ Verification levels:
 - **Run:** [`tools/viewer`](../tools/viewer/README.md); in Docker with demo data:
   [`examples/studio`](../examples/studio/README.md).
 - **Verified:** CI (viewer and assistant tests with a fake model client, spectral SQL tests); Manual, links from
-  Grafana and the studio tour. No call to a real model is made in CI.
+  Grafana. No call to a real model is made in CI.
 
 ## Monitoring
 

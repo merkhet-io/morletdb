@@ -78,7 +78,9 @@ a leading v; GHCR image tags do not.
     read-only tools and never sends stored samples.
   - **Metric bridge (experimental, #639):** interval metrics with a provenance ledger, delivered to InfluxDB 1.x, 2.x
     and 3 or to a PostgreSQL or TimescaleDB table on another server, with read-back verification; one point per
-    downstream identity (#657).
+    downstream identity (#657). Existing bridge installations upgrade their bridge schema to version 2 before their
+    next publication; older bridge code then refuses to publish, and if existing ledger rows collide the upgrade stops
+    and names them. `ALTER EXTENSION` does not do this; the bridge does.
   - **Packages:** the Debian packages require glibc 2.35 instead of 2.36, so they install on Ubuntu 22.04 and in
     Timescale's HA image, where the release trials them next to TimescaleDB ([TimescaleDB](timescaledb.md)).
   - **Import and MCP:** trials from InfluxDB exports, a live InfluxDB 3 server or a PostgreSQL table; MCP schema
@@ -219,7 +221,7 @@ subsequent trial is not an approved release. Do not use it.
 
 From 0.3.5-alpha.1, each release has Debian packages
 for servers that run the PostgreSQL project's packages (apt.postgresql.org) on
-Debian 12 or later, for example:
+Debian 12 or later; from 0.4.0-beta.8 also on Ubuntu 22.04 or later (glibc 2.35), for example:
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
@@ -232,7 +234,8 @@ package version has `~` (`0.3.5.alpha.1` for version `0.3.5~alpha.1-1`), because
 GitHub release assets cannot contain `~`. (0.3.5-alpha.1 was first published with a
 `SHA256SUMS` that listed the names with `~`; it was replaced with the same hashes under
 the served names.) The packages are trialled
-only on Debian bookworm images; other distributions are not tested. pgvector
+on Debian bookworm images and, from 0.4.0-beta.8, the PostgreSQL 17 and 18 packages also in Timescale's HA image
+(Ubuntu 22.04) next to TimescaleDB ([TimescaleDB](timescaledb.md)); other distributions are not tested. pgvector
 (for probe search) is a separate package, for example `postgresql-17-pgvector`.
 An existing database is upgraded with `ALTER EXTENSION pg_morlet UPDATE`.
 

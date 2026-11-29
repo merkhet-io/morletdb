@@ -318,7 +318,8 @@ shown.
 pixel, context and label lanes, and an analysis workspace for the selection: spectrum, envelope spectrum,
 spectrogram, condition indicators (crest factor, kurtosis, band RMS), harmonic, sideband and bearing or gear
 fault-frequency cursors, comparison with the machine's own history and similar windows. Everything is computed on
-request from the stored samples (SQL 0.3.19), and every result states its segment, window, resolution and unit. An
+request from the stored samples (SQL 0.3.19); spectra state their segment, window, resolution and unit, and
+indicators their unit and band segment. An
 optional assistant answers questions with Claude through read-only tools that never send stored samples.
 [Try it in one command](examples/studio/README.md) · [viewer](tools/viewer/README.md) ·
 [spectral analysis](docs/spectral-analysis.md)
@@ -334,7 +335,7 @@ docker compose logs viewer          # the address to open, with its access token
 ![A spectrogram of a CNC spindle: each program block has its own tooth-passing line, and block N20 adds chatter at 870 Hz; above it the waveform with program, block, tool and part lanes.](assets/screenshots/studio-spectrogram.jpg)
 
 Also: [compare a machine with its own history](docs/context-workflow.md) under the
-same operating context · [sleep staging by example](examples/sleep/README.md) (a research demo) ·
+same operating context · [sleep staging by example](examples/sleep/README.md) (a research demo, not a medical device) ·
 [visual notebook](examples/notebooks/README.md) · [Parquet importer](tools/ingest/README.md)
 
 ## What has been measured

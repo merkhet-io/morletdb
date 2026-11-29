@@ -35,7 +35,8 @@ cookie; anything else is refused at start).
    tooth-passing line, and block N20 adds chatter at 870 Hz. Click the N20 segment for **Compare with history**.
 
 Everything is computed on request from the stored samples (`morlet_spectrum`, `morlet_spectrogram`,
-`morlet_interval_indicators`, SQL 0.3.19), and every result says which segment, window, resolution and unit it used.
+`morlet_interval_indicators`, SQL 0.3.19). Spectra say which segment, window, resolution and unit they used; indicators
+their unit and band segment.
 See [docs/spectral-analysis.md](../../docs/spectral-analysis.md) and the [viewer](../../tools/viewer/README.md).
 
 ## Assistant (optional)

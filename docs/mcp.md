@@ -423,16 +423,20 @@ This starts the server over stdio as an MCP client would, lists its tools and ru
 Three places compute spectra; their numbers are not interchangeable.
 
 - **These MCP tools** (`describe_interval`, `envelope_spectrum`, `compare_intervals`, `trend`) read the samples of the
-  interval and compute in the MCP server: one Hann-windowed transform of the whole interval, without Welch averaging.
-  Band power is a share of the variance in unit²; envelope levels are dB above the envelope spectrum's median. They
-  work on any SQL version the server supports.
+  intervals and compute in the MCP server: one Hann-windowed transform per measured interval, without Welch averaging.
+  `trend` measures each point separately, and `compare_intervals` measures the interval and its reference or
+  background windows separately. `band_power` is each band's variance in unit², and `band_energy_fraction` its
+  dimensionless share; envelope levels are dB above the envelope spectrum's median. They work on any SQL version the
+  server supports.
 - **The SQL functions** `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram` and
   `morlet_interval_indicators` (experimental, SQL 0.3.19) compute in the database with Welch averaging, a chosen window
   and scaling, and report peak or RMS amplitude in the recording's unit or a PSD, with segment, resolution and
   interpretation revision ([spectral analysis](spectral-analysis.md)). The MCP server does not call them yet; an
   agent with SQL access can.
 - **The viewer's assistant** ([tools/viewer](../tools/viewer/README.md#assistant-optional)) is a separate agent inside
-  the viewer, not an MCP client. Its tools call the SQL functions above and never read or send stored samples.
+  the viewer, not an MCP client. Its spectrum and indicator tools call the SQL functions above, and only at the
+  "computed results" data access level; its other tools return metadata or compute fault frequencies from the
+  geometry given. None reads or sends stored samples.
 
 So an amplitude from `morlet_spectrum` and a level from `envelope_spectrum` describe the same interval on different
 scales; compare like with like.
