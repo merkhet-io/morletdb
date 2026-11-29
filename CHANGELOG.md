@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Spectral analysis, SQL 0.3.19 (#661).** `morlet_spectrum`, `morlet_spectrogram` and `morlet_interval_indicators`
+  are computed on request from the stored samples through `morlet_read_interval_raw`, so visibility, coverage and errors
+  are unchanged.
+  - **Spectrum:** Welch averaging with five periodic windows, peak or RMS amplitude, or a one-sided PSD.
+  - **Segment:** given directly, by resolution or by analysis lines, or derived from the sample rate (1 Hz or finer).
+  - **Spectrogram:** columns average their segments; bins are reduced in power for display.
+  - **Indicators:** crest factor, kurtosis, skewness and band RMS.
+  - **Reporting:** every result states its parameters, the unit and the interpretation revision.
+  - **Upgrade:** the 0.3.18 -> 0.3.19 update adds functions only, tested from 0.4.0-beta.7. Docs:
+    [docs/spectral-analysis.md](docs/spectral-analysis.md).
+- **Viewer: an analysis workspace.**
+  - Tabs under the waveform for spectrum, spectrogram, indicators, comparison with history and similar windows.
+  - Harmonic, sideband and bearing or gear fault-frequency cursors, from shaft speed and geometry entered in the page.
+  - A Fleet view of all collections.
+  - The demo adds a bearing with an outer-race defect.
+
 - **Fixes from #657, #658 and #659 (bridge and trial):**
   - **One point per downstream identity, enforced by the database (#657).** Two ledger rows could share an asset,
     channel, calculation and timestamp in two cases: concurrent transactions whose snapshots could not see each

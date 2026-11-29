@@ -1,6 +1,6 @@
-# MorletDB viewer
+# MorletDB viewer (MorletDB Studio)
 
-![The viewer on the synthetic demo: waveform, context lanes, segments, an air-cut label and the comparison of the selected segment with history.](../../assets/screenshots/viewer-demo.jpg)
+![The spectrum of a bearing with an outer-race defect: the comb of outer-race harmonics lines up with the fault-frequency markers computed from shaft speed and bearing geometry.](../../assets/screenshots/studio-spectrum.jpg)
 
 A local, read-only web page for looking at recordings the way the context workflow
 sees them:
@@ -33,6 +33,37 @@ database first. Unlike the viewer, the demo script writes: it drops and recreate
 context, an air cut in part 6 (labelled) and chatter in part 7. Each part is an
 acquisition with two channels: spindle vibration (5 kHz) and spindle current
 (500 Hz, a separately clocked logger, +2 ms ± 1 ms).
+
+## Spectral analysis (SQL 0.3.19 or later)
+
+Under the waveform, tabs analyse the selection, or the visible range without one:
+
+- **Spectrum** (`morlet_spectrum`): analysis lines (or automatic: 1 Hz or finer), window, peak or RMS amplitude or power
+  density, a linear or dB axis. Drag to zoom into a frequency range and double-click to reset. The hover shows the
+  nearest peak. Cursors:
+  - **Harmonics:** click a peak to mark its multiples.
+  - **Sidebands:** click a carrier, then give the spacing Δf, to mark carrier ± k·Δf.
+  - **Fault frequencies:** enter the shaft speed and the bearing geometry (rolling elements, element and pitch diameter,
+    contact angle) or a gear's tooth count to mark the outer and inner race, rolling element, cage and gear mesh
+    frequencies with their harmonics. The chips turn each family on or off.
+  The table lists every marker with the nearest peak and its value. The geometry stays in the page; nothing is
+  written.
+- **Spectrogram** (`morlet_spectrogram`): columns that average their segments (never a subsample), on a single-hue
+  scale in dB or linear, with the time and frequency of each cell on hover.
+- **Indicators** (`morlet_interval_indicators`): RMS, peak, peak-to-peak, crest factor, kurtosis, skewness, mean, and
+  the RMS in frequency bands you give (for example `10-1000, 1000-5000`).
+- **Compare with history** and **Similar windows**: as before.
+
+Every result states the segment, the averaging, the window, the resolution and the unit it used. Against a database
+before SQL 0.3.19 the tabs say so and the rest of the viewer works as before.
+
+![A spectrogram of the spindle demo: tooth-passing lines per program block and, in block N20, chatter at 870 Hz.](../../assets/screenshots/studio-spectrogram.jpg)
+
+**Fleet** lists every collection the role can read, with recordings, channels, duration and the highest sample
+rate. Click a collection to explore it.
+
+To try it, `tools/viewer/demo.py` also creates `demo_bearing`: a healthy and a defective drive-end bearing, 30 s at
+25.6 kHz. Enter 1476 rpm, 9 rolling elements, 7.94 mm, 39.04 mm and 0° to mark the outer-race frequency at 88.2 Hz.
 
 ## Labels from the page (opt-in)
 

@@ -137,4 +137,13 @@ approval role. See the <a href="https://github.com/merkhet-io/morletdb/blob/main
 <li><code>morlet_approve_calibration_set</code>: approve the reviewed digest and freeze the revision.</li>
 <li><code>morlet_get_calibration_set</code>: read a complete visible revision.</li>
 <li><code>morlet_resolve_calibration_set</code>: compare current evidence to the saved manifest.</li></ul>
+<h2 id="spectral-analysis">Spectral analysis <small>(experimental, SQL 0.3.19)</small></h2>
+<p>Spectra, spectrograms and condition indicators, computed on request from the stored samples through the raw interval read,
+so visibility, coverage and errors are those of <code>morlet_read_interval_raw</code>. Nothing is stored or resampled. Each
+result reports the parameters it used, the recording's unit and its interpretation revision. The segment is given directly,
+by a resolution in Hz or by analysis lines, or derived from the sample rate (1 Hz resolution or finer). See the
+<a href="https://github.com/merkhet-io/morletdb/blob/main/docs/spectral-analysis.md">definitions, limits and examples</a>.</p>
+<ul><li><code>morlet_spectrum</code>: Welch spectrum of an interval, as peak or RMS amplitude or power density.</li>
+<li><code>morlet_spectrogram</code>: columns of averaged segments over an interval, bins reduced in power to a display size.</li>
+<li><code>morlet_interval_indicators</code>: peak, peak-to-peak, RMS, crest factor, skewness, kurtosis and band RMS.</li></ul>
 </article></main><footer><p>MorletDB / Beta / <a href="https://github.com/merkhet-io/morletdb/releases">Release <span data-version="release">0.4.0-beta.7</span></a> / PostgreSQL 17, 18 &amp; 19</p><a href="./">Back to the project ↑</a></footer></body></html>

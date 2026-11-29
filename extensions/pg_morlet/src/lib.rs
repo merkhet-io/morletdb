@@ -777,7 +777,7 @@ fn morlet_envelope_distance(
 }
 
 fn spectral_samples(raw: &[u8]) -> Vec<f64> {
-    if raw.len() % 8 != 0 {
+    if !raw.len().is_multiple_of(8) {
         pgrx::error!("samples must be little-endian float64 bytes");
     }
     raw.chunks_exact(8)
@@ -935,7 +935,7 @@ fn morlet_band_rms_raw(
         .into_iter()
         .map(|v| v.unwrap_or_else(|| pgrx::error!("NULL band limits are unsupported")))
         .collect();
-    if flat.len() % 2 != 0 {
+    if !flat.len().is_multiple_of(2) {
         pgrx::error!("bands must be pairs [low, high)");
     }
     let pairs: Vec<(f64, f64)> = flat.chunks_exact(2).map(|p| (p[0], p[1])).collect();

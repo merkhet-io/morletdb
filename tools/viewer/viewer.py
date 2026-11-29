@@ -37,6 +37,47 @@ ENVELOPE_WINDOWS = (512, 1024, 2048, 4096, 8192, 16384, 32768)
 PUBLIC = ("name", "context", "envelopes", "acquisitions")
 SCORE_VALUES = ["duration_s", "std", "crest", "kurtosis"]   # evaluated default (C2, C3)
 LEVEL_VALUES = ["p75"]                                      # level signals such as current (C1)
+SPECTRUM_SPAN = 1 << 22     # samples per spectrum or indicator request (the SQL functions' limit)
+SPECTROGRAM_SPAN = 1 << 26  # samples per spectrogram request
+WINDOWS = ("hann", "hamming", "blackman-harris", "flattop", "rectangular")
+SCALINGS = ("amplitude", "rms", "psd")
+
+
+def spectral_args(q: dict, arg):
+    """The optional spectrum arguments of a request, validated before they reach SQL."""
+    out = {}
+    for k, cast in (("segment", int), ("lines", int), ("resolution_hz", float)):
+        v = q.get(k, [None])[0]
+        if v not in (None, ""):
+            out[k] = cast(v)
+    if len(out) > 1:
+        raise ValueError("give at most one of segment, lines and resolution_hz")
+    window, scaling = arg("window", str, "hann"), arg("scaling", str, "amplitude")
+    if window not in WINDOWS or scaling not in SCALINGS:
+        raise ValueError("unknown window or scaling")
+    overlap = arg("overlap", float, "0.5")
+    if not 0 <= overlap < 1:
+        raise ValueError("overlap must be in [0, 1)")
+    return out, window, scaling, overlap
+
+
+def parse_bands(text: str):
+    """Bands as "lo-hi,lo-hi" in Hz, for example "10-1000,1000-5000"."""
+    bands = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, sep, hi = part.partition("-")
+        if not sep:
+            raise ValueError(f"band {part!r}: use low-high in Hz")
+        lo, hi = float(lo), float(hi)
+        if not 0 <= lo < hi:
+            raise ValueError(f"band {part!r}: need 0 <= low < high")
+        bands.append([lo, hi])
+    if len(bands) > 32:
+        raise ValueError("at most 32 bands")
+    return bands
 
 
 def min_max_buckets(samples: np.ndarray, buckets: int):
@@ -109,7 +150,21 @@ def api(db: Database, path: str, q: dict):
 
     with db.connect() as conn:
         if path == "/api/collections":
-            return {"collections": [{k: c[k] for k in PUBLIC} for c in db.collections(conn)]}
+            spectral = conn.execute("SELECT to_regprocedure('public.morlet_spectrum(regclass,text,bigint,bigint,"
+                                    "integer,double precision,integer,double precision,text,text,text)') IS NOT NULL AS ok"
+                                    ).fetchone()["ok"]
+            version = conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'pg_morlet'").fetchone()
+            return {"collections": [{k: c[k] for k in PUBLIC} for c in db.collections(conn)],
+                    "spectral": spectral, "sql_version": version and version["extversion"]}
+        if path == "/api/fleet":
+            out = []
+            for c in db.collections(conn):
+                r = conn.execute(f"""SELECT count(*) AS recordings, count(DISTINCT channel) AS channels,
+                        coalesce(sum((checkpoint->>'end')::bigint), 0) AS samples,
+                        coalesce(sum((checkpoint->>'end')::bigint / sample_rate_hz), 0) AS seconds,
+                        max(sample_rate_hz) AS max_rate_hz FROM {c['name']}""").fetchone()
+                out.append({**{k: c[k] for k in PUBLIC}, **r})
+            return {"collections": out}
         coll = db.collection(conn, arg("collection"))
         name = coll["name"]
         if path == "/api/recordings":
@@ -208,6 +263,31 @@ def api(db: Database, path: str, q: dict):
                 WHERE recording_id = %s AND NOT retracted AND start_sample < %s AND end_sample > %s
                 ORDER BY start_sample LIMIT 5000""", (rec, end, start)).fetchall()
             return out
+        if path in ("/api/spectrum", "/api/spectrogram", "/api/indicators"):
+            start, end = max(0, arg("start", int)), min(meta["samples"], arg("end", int))
+            if end <= start:
+                raise ValueError("empty interval")
+            limit = SPECTROGRAM_SPAN if path == "/api/spectrogram" else SPECTRUM_SPAN
+            if end - start > limit:
+                raise ValueError(f"interval longer than {limit} samples; zoom in")
+            if path == "/api/indicators":
+                bands = parse_bands(arg("bands", str, ""))
+                row = conn.execute("SELECT * FROM morlet_interval_indicators(%s, %s, %s, %s, %s)",
+                                   (name, rec, start, end, bands or None)).fetchone()
+                return {"start": start, "end": end, "bands": bands, "indicators": row}
+            extra, window, scaling, overlap = spectral_args(q, arg)
+            named = "".join(f", {k} => %s" for k in extra)
+            common = (name, rec, start, end, *extra.values(), overlap, window, scaling)
+            if path == "/api/spectrum":
+                row = conn.execute(f"""SELECT * FROM morlet_spectrum(%s, %s, %s, %s{named}, overlap => %s,
+                                         "window" => %s, scaling => %s)""", common).fetchone()
+                return {"start": start, "end": end, "spectrum": row}
+            columns = max(1, min(arg("columns", int, "600"), 2000))
+            bins = max(16, min(arg("bins", int, "256"), 2048))
+            rows = conn.execute(f"""SELECT * FROM morlet_spectrogram(%s, %s, %s, %s{named}, overlap => %s,
+                                      "window" => %s, scaling => %s, max_columns => %s, max_bins => %s)""",
+                                (*common, columns, bins)).fetchall()
+            return {"start": start, "end": end, "columns": rows}
         if path == "/api/similar":
             if not coll["envelopes"]:
                 raise ValueError("envelopes are not enabled for this collection (morlet_enable_envelopes)")
