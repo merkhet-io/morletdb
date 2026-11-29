@@ -6,7 +6,11 @@ script is stale)
 morlet_spectrogram and morlet_interval_indicators, computed on request from the stored samples through morlet_read_interval_raw, with their
 Rust helpers. Everything is taken verbatim from the generated schema, so tests/upgrade.sh and
 tests/upgrade_from_release.sh find an upgraded catalog equal to a fresh 0.3.19 installation. No table changes. The
-scripts of earlier steps are frozen."""
+scripts of earlier steps are frozen.
+
+0.3.19 is released (0.4.0-beta.8), so sql/pg_morlet--0.3.18--0.3.19.sql is frozen as well. The next SQL version keeps
+this file as gen_upgrade_0.3.19.py (marked HISTORICAL), writes a new gen_upgrade.py for 0.3.19 -> next, and adds a
+0.3.19 BLOCKER (a function new in that step) to tests/upgrade_from_release.sh."""
 import re
 import sys
 from pathlib import Path

@@ -7,7 +7,8 @@
 # 0.2.0 API (encoded chunks, envelopes, context, segments, values, labels), installs this
 # checkout, then checks that:
 #  1. the old SQL keeps working with the new shared library (before UPDATE);
-#  2. ALTER EXTENSION ... UPDATE reaches the control file's default version and every
+#  2. ALTER EXTENSION ... UPDATE reaches the control file's default version (a no-op when the release already has
+#     it) and every
 #     read, search and comparison returns identical results;
 #  3. the new acquisition API works on the upgraded data (before_only included);
 #  4. the upgraded catalog equals a fresh installation.
@@ -194,7 +195,11 @@ case "$OLD_VERSION" in
   0.3.3) BLOCKER="public.morlet_search_envelope_probes(regclass, text, bigint, bigint, jsonb, integer, double precision, boolean, boolean, integer, integer, integer, timestamp with time zone, timestamp with time zone, boolean, integer)" ;;
   *) BLOCKER="public.morlet_decode_interval(bytea[], bigint[], bigint, bigint)" ;;
 esac
-if [ -z "$BLOCKER" ]; then
+if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
+  # The latest release has the checkout's SQL version: no update step exists yet, so this run checks the checkout's
+  # library against the released catalog (above) and that a fresh install still equals it (below).
+  echo "skip: $OLD_VERSION is this checkout's SQL version, so there is no update step to block"
+elif [ -z "$BLOCKER" ]; then
   echo "skip: the update from $OLD_VERSION creates no function, so a failed update cannot be provoked by a blocker"
 else
 psql -d morlet_upgrade_rel_old -c "CREATE FUNCTION $BLOCKER RETURNS void LANGUAGE sql AS ''"
