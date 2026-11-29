@@ -780,6 +780,13 @@ fn spectral_samples(raw: &[u8]) -> Vec<f64> {
     if !raw.len().is_multiple_of(8) {
         pgrx::error!("samples must be little-endian float64 bytes");
     }
+    if raw.len() / 8 > morlet_core::spectrum::MAX_SPECTRUM_SAMPLES {
+        // refused before anything is allocated: these helpers can be called directly
+        pgrx::error!(
+            "{}",
+            morlet_core::spectrum::SpectrumError::TooManySamples(raw.len() / 8)
+        );
+    }
     raw.chunks_exact(8)
         .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
         .collect()
@@ -850,12 +857,13 @@ fn morlet_spectrum_step(segment: i32, overlap: f64) -> i32 {
     if !(overlap.is_finite() && (0.0..1.0).contains(&overlap)) {
         pgrx::error!("{}", morlet_core::spectrum::SpectrumError::Overlap);
     }
-    let starts = morlet_core::spectrum::segment_starts(
-        2 * segment.max(1) as usize,
-        segment.max(1) as usize,
-        overlap,
-    );
-    (starts.get(1).copied().unwrap_or(segment.max(1) as usize)) as i32
+    let n = usize::try_from(segment).unwrap_or(0);
+    if !(morlet_core::spectrum::MIN_SEGMENT..=morlet_core::spectrum::MAX_SEGMENT).contains(&n)
+        || !n.is_power_of_two()
+    {
+        pgrx::error!("{}", morlet_core::spectrum::SpectrumError::Segment(n));
+    }
+    morlet_core::spectrum::segment_step(n, overlap) as i32
 }
 
 /// Welch spectrum of little-endian float64 samples (#661); `max_bins` > 0 sums power over adjacent bins until at most
@@ -5560,6 +5568,15 @@ END $$"#).unwrap();
             (
                 "SELECT * FROM morlet_spectrum('spec','A',0,16384,overlap=>1)",
                 "overlap",
+            ),
+            (
+                "SELECT * FROM morlet_spectrogram('spec','A',0,16384,segment=>1000,overlap=>0.99999)",
+                "power of two",
+            ),
+            ("SELECT morlet_spectrum_step(1000000000, 0.99999)", "power of two"),
+            (
+                "SELECT * FROM morlet_spectrum('spec','A',0,16384,segment=>8192,overlap=>0.9999)",
+                "work limit",
             ),
         ] {
             let err =

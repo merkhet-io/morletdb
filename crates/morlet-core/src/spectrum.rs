@@ -25,6 +25,9 @@ pub const MAX_SEGMENT: usize = 1 << 17;
 pub const MIN_SEGMENT: usize = 16;
 /// The most samples one spectrum reads.
 pub const MAX_SPECTRUM_SAMPLES: usize = 1 << 22;
+/// The most samples one spectrum transforms: segments x segment length. With heavy overlap a legal interval could
+/// otherwise mean millions of transforms in one call; this bounds the work to 16 times the largest interval.
+pub const MAX_WORK_SAMPLES: usize = 1 << 26;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Window {
@@ -56,6 +59,7 @@ pub enum SpectrumError {
     SampleRate,
     TooFewSamples { samples: usize, segment: usize },
     TooManySamples(usize),
+    TooMuchWork { segments: usize, segment: usize },
     NonFinite,
     Name(&'static str, String),
     Band,
@@ -83,6 +87,11 @@ impl fmt::Display for SpectrumError {
                     "the interval has {n} samples; at most {MAX_SPECTRUM_SAMPLES} per spectrum"
                 )
             }
+            Self::TooMuchWork { segments, segment } => write!(
+                f,
+                "{segments} segments of {segment} samples exceed the work limit of {MAX_WORK_SAMPLES} transformed \
+                 samples: lower the overlap, or shorten the interval"
+            ),
             Self::NonFinite => f.write_str("the interval contains a NaN or infinite sample"),
             Self::Name(what, v) => write!(f, "unknown {what} {v:?}"),
             Self::Band => f.write_str("bands must be pairs [low, high) with 0 <= low < high"),
@@ -276,12 +285,24 @@ fn check(rate: f64, params: &Params, samples: usize) -> Result<(), SpectrumError
             segment: n,
         });
     }
+    let segments = (samples - n) / segment_step(n, params.overlap) + 1;
+    if segments.saturating_mul(n) > MAX_WORK_SAMPLES {
+        return Err(SpectrumError::TooMuchWork {
+            segments,
+            segment: n,
+        });
+    }
     Ok(())
+}
+
+/// The distance between the starts of consecutive segments: `segment * (1 - overlap)`, rounded, at least 1.
+pub fn segment_step(segment: usize, overlap: f64) -> usize {
+    ((segment as f64) * (1.0 - overlap)).round().max(1.0) as usize
 }
 
 /// The start offsets of the segments of an interval: every `step` samples, as many whole segments as fit.
 pub fn segment_starts(samples: usize, segment: usize, overlap: f64) -> Vec<usize> {
-    let step = ((segment as f64) * (1.0 - overlap)).round().max(1.0) as usize;
+    let step = segment_step(segment, overlap);
     let mut out = Vec::new();
     let mut s = 0;
     while s + segment <= samples {
@@ -420,6 +441,10 @@ pub fn envelope_spectrum(
     if !(lo.is_finite() && hi.is_finite() && lo >= 0.0 && lo < hi && hi <= rate / 2.0) {
         return Err(SpectrumError::EnvelopeBand);
     }
+    let params = Params {
+        detrend: Detrend::Mean,
+        ..params
+    }; // the envelope always has its mean removed
     let n = params.segment;
     let df = rate / n as f64;
     let mut acc = Accumulator::new(n, params.window, Detrend::Mean);
@@ -459,7 +484,7 @@ pub fn envelope_spectrum(
 
 /// Reduce `values` to at most `max_bins` by summing power over runs of adjacent bins (amplitude-like values are
 /// combined as the root of the summed squares). Returns the reduced values and the factor (bins per output value);
-/// bin j of the result covers input bins [j * factor, (j + 1) * factor).
+/// value j covers input bins [j * factor, min((j + 1) * factor, n)): the last value may cover fewer than `factor`.
 pub fn reduce_bins(values: &[f64], scaling: Scaling, max_bins: usize) -> (Vec<f64>, usize) {
     if max_bins == 0 || values.len() <= max_bins {
         return (values.to_vec(), 1);
@@ -509,20 +534,33 @@ pub fn indicators(samples: &[f64]) -> Result<Indicators, SpectrumError> {
         return Err(SpectrumError::NonFinite);
     }
     let n = samples.len() as f64;
-    let (mut s, mut c, mut sq, mut csq) = (0.0, 0.0, 0.0, 0.0);
     let (mut lo, mut hi, mut peak) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
     for &v in samples {
-        neumaier(&mut s, &mut c, v);
-        neumaier(&mut sq, &mut csq, v * v);
         lo = lo.min(v);
         hi = hi.max(v);
         peak = peak.max(v.abs());
     }
-    let mean = (s + c) / n;
-    let rms = ((sq + csq) / n).sqrt();
+    // Sums run on the samples scaled by a power of two that brings the peak near 1: exact (no rounding), and squares
+    // of very small or very large recordings neither underflow nor overflow. Shape measures are scale-invariant;
+    // mean and RMS are scaled back.
+    let e = if peak > 0.0 {
+        peak.log2().floor() as i32
+    } else {
+        0
+    };
+    let up = |v: f64, k: i32| v * 2f64.powi(k / 2) * 2f64.powi(k - k / 2);
+    let (mut s, mut c, mut sq, mut csq) = (0.0, 0.0, 0.0, 0.0);
+    for &v in samples {
+        let y = up(v, -e);
+        neumaier(&mut s, &mut c, y);
+        neumaier(&mut sq, &mut csq, y * y);
+    }
+    let mean_y = (s + c) / n;
+    let mean = up(mean_y, e);
+    let rms = up(((sq + csq) / n).sqrt(), e);
     let (mut m2, mut c2, mut m3, mut c3, mut m4, mut c4) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for &v in samples {
-        let d = v - mean;
+        let d = up(v, -e) - mean_y;
         let d2 = d * d;
         neumaier(&mut m2, &mut c2, d2);
         neumaier(&mut m3, &mut c3, d2 * d);
@@ -742,6 +780,30 @@ mod tests {
     }
 
     #[test]
+    fn heavy_overlap_is_refused_before_any_work() {
+        let x = vec![0.0; 1 << 22];
+        let p = Params {
+            segment: 1 << 17,
+            overlap: 0.99999,
+            window: Window::Hann,
+            scaling: Scaling::Amplitude,
+            detrend: Detrend::Mean,
+        };
+        assert!(matches!(
+            spectrum(&x, 1000.0, p),
+            Err(SpectrumError::TooMuchWork { .. })
+        ));
+        assert!(matches!(
+            envelope_spectrum(&x, 1000.0, (10.0, 100.0), p),
+            Err(SpectrumError::TooMuchWork { .. })
+        ));
+        assert_eq!(segment_step(1 << 17, 0.99999), 1);
+        assert_eq!(segment_step(1024, 0.5), 512);
+        // the largest interval at half overlap with the largest segment stays within the budget
+        assert!(spectrum(&x, 1000.0, Params { overlap: 0.5, ..p }).is_ok());
+    }
+
+    #[test]
     fn segments_and_refusals() {
         assert_eq!(
             segment_starts(4096, 1024, 0.5),
@@ -841,6 +903,23 @@ mod tests {
         let c = indicators(&[2.0; 10]).unwrap();
         assert!(c.skewness.is_nan() && c.kurtosis.is_nan() && close(c.crest_factor, 1.0, 0.0));
         assert!(indicators(&[0.0; 4]).unwrap().crest_factor.is_nan());
+        // subnormal and huge scales: the same shape as at unit scale, RMS and mean scaled exactly
+        let unit = indicators(&x).unwrap();
+        for scale in [1e-310, 5e-324 * 2f64.powi(20), 1e300] {
+            let y: Vec<f64> = x.iter().map(|v| v * scale).collect();
+            let i = indicators(&y).unwrap();
+            assert!(
+                close(i.rms, unit.rms * scale, 1e-6),
+                "{scale}: {} vs {}",
+                i.rms,
+                unit.rms * scale
+            );
+            assert!(
+                close(i.crest_factor, unit.crest_factor, 1e-6)
+                    && close(i.kurtosis, unit.kurtosis, 1e-6),
+                "{scale}"
+            );
+        }
         assert_eq!(indicators(&[f64::INFINITY]), Err(SpectrumError::NonFinite));
         // signed zero counts as zero, bit-exact input is not altered
         assert_eq!(indicators(&[-0.0, 0.0]).unwrap().peak, 0.0);

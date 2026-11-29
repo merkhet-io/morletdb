@@ -3,7 +3,7 @@
 
     DATABASE_URL=postgresql://... python tools/viewer/viewer.py [--port 8765]
 
-Binds to 127.0.0.1 (--listen for a container) and answers only requests addressed to 127.0.0.1/localhost on its port
+Binds to 127.0.0.1 and answers only requests addressed to 127.0.0.1/localhost on its port
 (DNS-rebinding guard). Reads use read-only sessions (default_transaction_read_only) with a
 statement timeout. With --allow-labels it also accepts two writes, adding and retracting
 labels, on a separate connection; each write needs this run's random token (only the served
@@ -22,7 +22,8 @@ import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from http.cookies import SimpleCookie
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import numpy as np
 import psycopg
@@ -335,9 +336,18 @@ class Handler(BaseHTTPRequestHandler):
     db: Database = None
     port: int = 0
     token: str = None   # set only with --allow-labels
+    access: str = None  # set when listening beyond loopback: every request needs this token (cookie)
 
     def host_ok(self):
         return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+
+    def access_ok(self):
+        """Loopback-only servers rely on the Host check; a server reachable from other hosts (--listen 0.0.0.0, a
+        container) additionally needs the access token, which a Host header cannot fake."""
+        if not self.access:
+            return True
+        cookie = SimpleCookie(self.headers.get("Cookie") or "").get("morlet_access")
+        return cookie is not None and hmac.compare_digest(cookie.value, self.access)
 
     def log_message(self, fmt, *args):  # quiet; errors are returned to the page
         pass
@@ -357,6 +367,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():
             return self.send(421, b"misdirected request", "text/plain")
         url = urlparse(self.path)
+        if self.access:
+            q = parse_qs(url.query)
+            given = q.pop("access", [""])[0]
+            if given and hmac.compare_digest(given, self.access):   # the printed address: set the cookie, drop it
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"morlet_access={self.access}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Location", "/" + ("?" + urlencode(q, doseq=True) if q else ""))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if not self.access_ok():
+                return self.send(401, b"open the address the viewer printed at startup (it carries ?access=...)",
+                                 "text/plain")
         if url.path in ("/", "/index.html"):
             page = (HERE / "index.html").read_text().replace('<meta name="morlet-write" content="">',
                                                              f'<meta name="morlet-write" content="{self.token or ""}">')
@@ -374,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if not self.access_ok():
+            return self.send(401, b'{"error": "missing access token"}', "application/json")
         origin = self.headers.get("Origin")
         allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
         if (not self.token or not self.host_ok() or (origin is not None and origin not in allowed)
@@ -397,8 +422,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--listen", default="127.0.0.1",
-                   help="address to bind (default 127.0.0.1). In a container use 0.0.0.0 and publish the port on "
-                        "127.0.0.1 only; requests must still be addressed to 127.0.0.1 or localhost on --port")
+                   help="address to bind (default 127.0.0.1). Any other address (a container: 0.0.0.0) also requires "
+                        "an access token: MORLET_VIEWER_ACCESS_TOKEN or a random one, printed in the address to open")
     p.add_argument("--dsn", default=os.environ.get("DATABASE_URL"))
     p.add_argument("--allow-labels", action="store_true",
                    help="allow adding and retracting labels from the page (the only writes)")
@@ -408,11 +433,14 @@ def main():
     Handler.db = Database(a.dsn)
     Handler.port = a.port
     Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
+    loopback = a.listen in ("127.0.0.1", "localhost", "::1")
+    Handler.access = None if loopback else (os.environ.get("MORLET_VIEWER_ACCESS_TOKEN") or secrets.token_urlsafe(24))
     with Handler.db.connect() as conn:
         conn.execute("SELECT morlet_version()")
     server = ThreadingHTTPServer((a.listen, a.port), Handler)
     mode = "labels can be added and retracted" if a.allow_labels else "read-only"
-    print(f"MorletDB viewer on http://127.0.0.1:{a.port} ({mode}; listening on {a.listen})", flush=True)
+    url = f"http://127.0.0.1:{a.port}" + (f"/?access={Handler.access}" if Handler.access else "")
+    print(f"MorletDB viewer on {url} ({mode}; listening on {a.listen})", flush=True)
     server.serve_forever()
 
 

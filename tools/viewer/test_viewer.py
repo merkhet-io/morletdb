@@ -220,6 +220,37 @@ class Spectral(unittest.TestCase):
                                                   "end": ["900000"]})
 
 
+class AccessToken(unittest.TestCase):
+    """A viewer listening beyond loopback needs the access token: a Host header alone does not open it."""
+
+    def setUp(self):
+        import threading
+        from http.server import ThreadingHTTPServer
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), viewer.Handler)
+        viewer.Handler.port, viewer.Handler.access = self.server.server_address[1], "secret-access"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{viewer.Handler.port}"
+        self.addCleanup(lambda: (self.server.shutdown(), setattr(viewer.Handler, "access", None)))
+
+    def get(self, path, headers=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", viewer.Handler.port, timeout=10)
+        c.request("GET", path, headers=headers or {})
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+
+    def test_requests_without_the_token_are_refused(self):
+        for path in ("/", "/api/collections", "/?access=wrong"):
+            self.assertEqual(self.get(path)[0], 401, path)
+        status, headers, _ = self.get("/?access=secret-access&collection=public.c")
+        self.assertEqual((status, headers["Location"]), (302, "/?collection=public.c"))
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        self.assertIn("SameSite=Strict", headers["Set-Cookie"])
+        self.assertEqual(self.get("/", {"Cookie": "morlet_access=secret-access"})[0], 200)
+        self.assertEqual(self.get("/", {"Cookie": "morlet_access=other"})[0], 401)
+        self.assertEqual(self.get("/", {"Cookie": "morlet_access=secret-access", "Host": "x.example"})[0], 421)
+
+
 @unittest.skipUnless(os.environ.get("MORLET_VIEWER_TEST_DSN"), "needs MORLET_VIEWER_TEST_DSN with demo data")
 class Api(unittest.TestCase):
     def test_demo_round_trip(self):

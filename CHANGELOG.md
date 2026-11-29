@@ -6,12 +6,17 @@
   are computed on request from the stored samples through `morlet_read_interval_raw`, so visibility, coverage and errors
   are unchanged.
   - **Spectrum:** Welch averaging with five periodic windows, peak or RMS amplitude, or a one-sided PSD.
-  - **Segment:** given directly, by resolution or by analysis lines, or derived from the sample rate (1 Hz or finer).
+  - **Segment:** given directly, by resolution or by analysis lines, or derived from the sample rate (1 Hz or finer
+    up to 131,072 Hz when the interval holds a whole segment, coarser otherwise).
   - **Envelope spectrum:** `morlet_envelope_spectrum` demodulates a band, for bearing and gear impacts that ring a
     resonance.
   - **Spectrogram:** columns average their segments; bins are reduced in power for display.
   - **Indicators:** crest factor, kurtosis, skewness and band RMS.
-  - **Reporting:** every result states its parameters, the unit and the interpretation revision.
+  - **Reporting:** spectra report segment, averaging, window, scaling and resolution; spectrogram columns their segment
+    and resolution; indicators their band segment. All carry the unit and, when the caller can read the interpretation
+    history completely, the revision (otherwise NULL).
+  - **Limits:** at most 4,194,304 samples per spectrum and 67,108,864 transformed samples per call (268,435,456 per
+    spectrogram), so heavy overlap is refused instead of monopolising a worker. Collections need encoded chunks.
   - **Upgrade:** the 0.3.18 -> 0.3.19 update adds functions only, tested from 0.4.0-beta.7. Docs:
     [docs/spectral-analysis.md](docs/spectral-analysis.md).
 - **Viewer: an analysis workspace.**

@@ -5,7 +5,7 @@ The viewer with its analysis workspace on synthetic demo data, in Docker:
 ```sh
 cd examples/studio
 docker compose up -d --build        # the first build compiles pg_morlet from this checkout (about 10 minutes)
-open http://127.0.0.1:8765          # or paste the address into a browser
+docker compose logs viewer          # prints the address to open: http://127.0.0.1:8765/?access=...
 docker compose down -v              # removes everything
 ```
 
@@ -16,6 +16,10 @@ It starts three services:
 | `morletdb` | PostgreSQL 17 with pg_morlet, built from this checkout (`deploy/Dockerfile`) |
 | `demo` | `tools/viewer/demo.py`, once: a CNC spindle (8 parts, two channels, context, an air cut and chatter) and a pump bearing, healthy and with an outer-race defect |
 | `viewer` | `tools/viewer/viewer.py`, read-only, published on 127.0.0.1:8765 only (another port: `STUDIO_PORT=8800`) |
+
+Inside its container the viewer listens on all interfaces, so it also requires an access token: the address in its log
+carries it, and opening that address once sets a cookie for this browser. Set `MORLET_VIEWER_ACCESS_TOKEN` to choose the
+token instead of a random one per start.
 
 ## A tour
 

@@ -171,6 +171,9 @@ BEGIN
     RAISE EXCEPTION 'the interval has % samples, fewer than one segment of %',n,seg;
   END IF;
   total:=(n-seg)/step+1;
+  IF total*seg>268435456 THEN
+    RAISE EXCEPTION '% segments of % samples exceed the spectrogram work limit of 268435456 transformed samples: lower the overlap or shorten the interval',total,seg;
+  END IF;
   per:=(total+max_columns-1)/max_columns;
   cols:=(total+per-1)/per;
   IF (per-1)*step+seg>4194304 THEN

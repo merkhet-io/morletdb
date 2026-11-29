@@ -46,7 +46,7 @@ Under the waveform, tabs analyse the selection, or the visible range without one
   - **Fault frequencies:** enter the shaft speed and the bearing geometry (rolling elements, element and pitch diameter,
     contact angle) or a gear's tooth count to mark the outer and inner race, rolling element, cage and gear mesh
     frequencies with their harmonics. The chips turn each family on or off.
-  The table lists every marker with the nearest peak and its value. The geometry stays in the page; nothing is
+  The table lists the first 40 markers by frequency with the nearest peak and its value. The geometry stays in the page; nothing is
   written.
   **Envelope of** a band (`morlet_envelope_spectrum`) shows the repetition rate of impacts that ring a resonance; for
   the demo bearing, 2000-5000 Hz. **CSV** downloads the spectrum with its parameters.
@@ -58,7 +58,8 @@ Under the waveform, tabs analyse the selection, or the visible range without one
   the RMS in frequency bands you give (for example `10-1000, 1000-5000`).
 - **Compare with history** and **Similar windows**: as before.
 
-Every result states the segment, the averaging, the window, the resolution and the unit it used. Against a database
+The spectrum states its segment, averaging, window, resolution and unit; the spectrogram its segment, window and
+resolution; the indicators their band segment. Against a database
 before SQL 0.3.19 the tabs say so and the rest of the viewer works as before.
 
 ![A spectrogram of the spindle demo: tooth-passing lines per program block and, in block N20, chatter at 870 Hz.](../../assets/screenshots/studio-spectrogram.jpg)

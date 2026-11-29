@@ -571,8 +571,9 @@ function niceTicks(lo, hi, n) {
 }
 const fmtF = (f) => f >= 1000 ? `${+(f / 1000).toPrecision(4)} kHz` : `${+f.toPrecision(4)} Hz`;
 const dB = (v) => `${Math.round(v) || 0} dB`;
-const scopeRange = () => st.sel && st.sel[1] - st.sel[0] >= 16 ? st.sel : st.view;
-const scopeText = () => { const [a, b] = scopeRange(); return `${st.sel ? "selection" : "visible range"} · ${fmtT(a)} – ${fmtT(b)} · ${(b - a).toLocaleString()} samples`; };
+const useSel = () => !!(st.sel && st.sel[1] - st.sel[0] >= 16);
+const scopeRange = () => useSel() ? st.sel : st.view;
+const scopeText = () => { const [a, b] = scopeRange(); return `${useSel() ? "selection" : "visible range"} · ${fmtT(a)} – ${fmtT(b)} · ${(b - a).toLocaleString()} samples`; };
 function needSpectral(el) { el.innerHTML = `<span class="empty">Spectral analysis needs pg_morlet SQL 0.3.19 or later (morlet_spectrum); this database has ${esc(st.sqlver || "an older version")}.</span>`; }
 function showTab(t) {
   AN.tab = t;
@@ -590,6 +591,8 @@ async function runAnalysis() {
   if (AN.tab === "indicators") return loadIndicators();
 }
 const params = () => ({ collection: st.coll.name, recording: st.rec.recording_id, start: scopeRange()[0], end: scopeRange()[1] });
+// A response counts only if it is the latest request and the page still shows the recording it was asked for.
+const current = (req, p) => req === AN.req && st.rec && st.coll && st.coll.name === p.collection && st.rec.recording_id === p.recording;
 
 // Fault frequencies of a rolling bearing and a gear mesh from shaft speed (Hz) and geometry: the usual kinematic
 // formulas (no slip). Returns [] when the inputs are incomplete.
@@ -618,10 +621,10 @@ async function loadSpectrum() {
   if ($("spLines").value) p.lines = $("spLines").value;
   if ($("spEnv").checked) p.envelope = $("spBand").value;
   $("spInfo").textContent = "Computing…";
-  try { const r = await get("/api/spectrum", p); if (req !== AN.req) return;
+  try { const r = await get("/api/spectrum", p); if (!current(req, p)) return;
     if (!AN.spec || AN.spec.rid !== st.rec.recording_id) AN.fzoom = null;
     AN.spec = r.spectrum; AN.spec.range = [r.start, r.end]; AN.spec.rid = st.rec.recording_id; }
-  catch (e) { if (req === AN.req) { AN.spec = null; $("spInfo").textContent = e.message; drawSpectrum(); } return; }
+  catch (e) { if (current(req, p)) { AN.spec = null; $("spInfo").textContent = e.message; drawSpectrum(); } return; }
   drawSpectrum();
 }
 const unitOf = (s) => s.value_scaling === "psd" ? `${s.unit}²/Hz` : s.unit;
@@ -682,7 +685,7 @@ function drawSpectrum() {
   $("spChips").innerHTML = ffs.map((f) => `<span class="chip${ffOff.has(f.key) ? " off" : ""}" data-k="${f.key}" style="--c:${css(FF_COLORS[f.key])}">${esc(f.name)} ${fmt(f.f, 2)} Hz</span>`).join("") +
     (AN.cursor.f0 ? `<span class="chip" style="--c:${css("--s2")}">harmonics of ${fmt(AN.cursor.f0, 2)} Hz</span>` : "") +
     (AN.cursor.carrier ? `<span class="chip" style="--c:${css("--s3")}">sidebands around ${fmt(AN.cursor.carrier, 2)} Hz</span>` : "");
-  const rows = mk.filter((m) => m.f <= G.fmax).slice(0, 40).map((m) => { const p = peakNear(s, m.f); return { ...m, p }; });
+  const rows = mk.filter((m) => m.f <= G.fmax).sort((p, q) => p.f - q.f).slice(0, 40).map((m) => { const p = peakNear(s, m.f); return { ...m, p }; });
   $("spTable").innerHTML = rows.length ? `<table style="margin-top:8px"><thead><tr><th>marker</th><th>frequency</th><th>nearest peak</th><th>value</th></tr></thead><tbody>` +
     rows.map((r) => `<tr><td>${esc(r.label)}</td><td>${fmt(r.f, 2)} Hz</td><td>${fmt(r.p.f, 2)} Hz</td><td>${fmt(r.p.v, 4)} ${esc(unitOf(s))}</td></tr>`).join("") + "</tbody></table>" : "";
   $("ffOut").innerHTML = ffs.length ? ffs.map((f) => `<div>${esc(f.name)}: <b>${fmt(f.f, 3)} Hz</b></div>`).join("") + '<div class="note">Kinematic frequencies without slip; kept in this page only.</div>'
@@ -729,7 +732,7 @@ $("spCsv").onclick = () => {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 ["spLines", "spWindow", "spScaling", "spEnv"].forEach((id) => $(id).addEventListener("change", () => loadSpectrum().catch(fail)));
-$("spBand").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && $("spEnv").checked) loadSpectrum().catch(fail); });
+$("spBand").addEventListener("change", () => { if ($("spEnv").checked) loadSpectrum().catch(fail); });
 ["sgLines", "sgWindow"].forEach((id) => $(id).addEventListener("change", () => loadSpectrogram().catch(fail)));
 $("sgRange").addEventListener("change", () => drawSpectrogram());
 
@@ -739,8 +742,8 @@ async function loadSpectrogram() {
     columns: Math.max(50, Math.min(2000, Math.round(c.clientWidth - SP_L - SP_R))), bins: 300 };
   if ($("sgLines").value) p.lines = $("sgLines").value;
   $("sgInfo").textContent = "Computing…";
-  try { const r = await get("/api/spectrogram", p); if (req !== AN.req) return; AN.sgram = r; }
-  catch (e) { if (req === AN.req) { AN.sgram = null; $("sgInfo").textContent = e.message; drawSpectrogram(); } return; }
+  try { const r = await get("/api/spectrogram", p); if (!current(req, p)) return; AN.sgram = { ...r, window: p.window }; }
+  catch (e) { if (current(req, p)) { AN.sgram = null; $("sgInfo").textContent = e.message; drawSpectrogram(); } return; }
   drawSpectrogram();
 }
 function seqColor(t) {   // the sequential ramp from --seq-lo (low) to --seq-hi (high), in the page's theme
@@ -754,6 +757,7 @@ function drawSpectrogram() {
   const t0 = cols[0].start_sample, t1 = cols[cols.length - 1].end_sample, x = (sm) => SP_L + (sm - t0) / (t1 - t0) * (w - SP_L - SP_R);
   const conv = (v) => AN.sgdb ? (v > 0 ? 20 * Math.log10(v) : -Infinity) : v;
   let hi = -Infinity; cols.forEach((c) => c.spectrum.forEach((v) => { hi = Math.max(hi, conv(v)); }));
+  if (!isFinite(hi)) hi = AN.sgdb ? 0 : 1;          // an all-zero interval (constant samples, mean removed)
   const lo = AN.sgdb ? hi - parseFloat($("sgRange").value) : 0;
   const img = g.createImageData(Math.max(1, Math.round(w - SP_L - SP_R)), Math.max(1, bot - top));
   const lut = Array.from({ length: 256 }, (_, i) => seqColor(i / 255).match(/\d+/g).map(Number));
@@ -761,7 +765,7 @@ function drawSpectrogram() {
     const sm = t0 + (px + 0.5) / img.width * (t1 - t0); let ci = cols.findIndex((c) => c.end_sample > sm); if (ci < 0) ci = cols.length - 1;
     const sp = cols[ci].spectrum;
     for (let py = 0; py < img.height; py++) {
-      const k = Math.min(nb - 1, Math.floor((1 - (py + 0.5) / img.height) * nb)), t = Math.max(0, Math.min(1, (conv(sp[k]) - lo) / (hi - lo || 1)));
+      const k = Math.min(nb - 1, Math.floor((1 - (py + 0.5) / img.height) * nb)), t = Math.max(0, Math.min(1, ((conv(sp[k]) - lo) / (hi - lo || 1)) || 0));
       const c = lut[Math.round(t * 255)], o = 4 * (py * img.width + px); img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
     }
   }
@@ -777,7 +781,7 @@ function drawSpectrogram() {
   const c0 = cols[0];
   const per = [...new Set(cols.map((c) => c.segments_averaged))].sort((p, q) => p - q), avg = per.length > 1 ? `${per[0]}–${per[per.length - 1]}` : `${per[0]}`;
   $("sgInfo").textContent = `${cols.length} columns · ${avg} averaged ${c0.segment_samples.toLocaleString()}-sample segment${per[per.length - 1] > 1 ? "s" : ""} each · ${fmt(bw, 2)} Hz per row` +
-    (c0.bin_factor > 1 ? ` (${c0.bin_factor} bins summed in power)` : "") + ` · RMS amplitude in ${c0.unit}` + (c0.interpretation_revision != null ? ` · interpretation revision ${c0.interpretation_revision}` : "");
+    (c0.bin_factor > 1 ? ` (${c0.bin_factor} bins summed in power; the top row may cover fewer)` : "") + ` · ${r.window} window · RMS amplitude in ${c0.unit}` + (c0.interpretation_revision != null ? ` · interpretation revision ${c0.interpretation_revision}` : "");
 }
 $("sgram").addEventListener("mousemove", (ev) => {
   const r = AN.sgram; if (!r || !r.columns.length) return; const rect = $("sgram").getBoundingClientRect(), xx = ev.clientX - rect.left, yy = ev.clientY - rect.top;
@@ -785,15 +789,16 @@ $("sgram").addEventListener("mousemove", (ev) => {
   if (xx < SP_L || yy < top || yy > bot) return tip(ev, null);
   const sm = t0 + (xx - SP_L) / (rect.width - SP_L - SP_R) * (t1 - t0); let ci = cols.findIndex((c) => c.end_sample > sm); if (ci < 0) ci = cols.length - 1;
   const nb = cols[ci].spectrum.length, k = Math.min(nb - 1, Math.floor((bot - yy) / (bot - top) * nb)), v = cols[ci].spectrum[k];
-  tip(ev, `${fmtT(cols[ci].start_sample)} – ${fmtT(cols[ci].end_sample)}<br>${fmt(k * cols[ci].bin_width_hz, 1)} – ${fmt((k + 1) * cols[ci].bin_width_hz, 1)} Hz<br><b>${fmt(v, 4)} ${esc(cols[ci].unit)}</b> <span class="k">(${v > 0 ? (20 * Math.log10(v)).toFixed(1) : "−∞"} dB)</span>`);
+  const nyq = cols[ci].sample_rate_hz / 2;
+  tip(ev, `${fmtT(cols[ci].start_sample)} – ${fmtT(cols[ci].end_sample)}<br>${fmt(k * cols[ci].bin_width_hz, 1)} – ${fmt(Math.min((k + 1) * cols[ci].bin_width_hz, nyq), 1)} Hz<br><b>${fmt(v, 4)} ${esc(cols[ci].unit)}</b> <span class="k">(${v > 0 ? (20 * Math.log10(v)).toFixed(1) : "−∞"} dB)</span>`);
 });
 $("sgram").addEventListener("mouseleave", (ev) => tip(ev, null));
 
 async function loadIndicators() {
   if (!st.spectral) return needSpectral($("indOut"));
-  const req = ++AN.req; $("indOut").innerHTML = '<span class="empty">Computing…</span>';
+  const req = ++AN.req, p = { ...params(), bands: $("indBands").value }; $("indOut").innerHTML = '<span class="empty">Computing…</span>';
   try {
-    const r = await get("/api/indicators", { ...params(), bands: $("indBands").value }); if (req !== AN.req) return;
+    const r = await get("/api/indicators", p); if (!current(req, p)) return;
     const i = r.indicators, u = esc(i.unit);
     const kpi = (v, l, unit = "") => `<div class="kpi"><div class="v">${fmt(v, 4)}${unit ? `<span class="u">${unit}</span>` : ""}</div><div class="l">${l}</div></div>`;
     $("indOut").innerHTML = `<div class="kpis">${kpi(i.rms, "RMS", u)}${kpi(i.peak, "peak", u)}${kpi(i.peak_to_peak, "peak-to-peak", u)}${kpi(i.crest_factor, "crest factor (peak / RMS)")}` +
@@ -802,7 +807,7 @@ async function loadIndicators() {
         r.bands.map((b, k) => { const v = i.band_rms[k]; return `<tr><td>${b[0]} – ${b[1]} Hz</td><td>${fmt(v, 4)} ${u}</td><td>${v == null || !i.rms ? "—" : (100 * (v * v) / (i.rms * i.rms - i.mean * i.mean || 1)).toFixed(1) + " %"}</td></tr>`; }).join("") +
         `</tbody></table><div class="note">From the Welch power density (Hann, half overlap, mean removed, ${i.band_segment.toLocaleString()}-sample segments). A band with no bin below half the sample rate shows —.</div>` : "") +
       `<div class="note">${i.sample_count.toLocaleString()} samples · computed from the stored samples on request${i.interpretation_revision != null ? ` · interpretation revision ${i.interpretation_revision}` : ""}.</div>`;
-  } catch (e) { if (req === AN.req) $("indOut").innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+  } catch (e) { if (current(req, p)) $("indOut").innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
 }
 $("indGo").onclick = () => loadIndicators().catch(fail);
 $("indBands").addEventListener("keydown", (ev) => { if (ev.key === "Enter") loadIndicators().catch(fail); });
