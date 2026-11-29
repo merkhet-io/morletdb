@@ -418,6 +418,25 @@ DATABASE_URL=... python tools/mcp/smoke_stdio.py public.r2 PB01.d14.0 7579648
 
 This starts the server over stdio as an MCP client would, lists its tools and runs the steps above.
 
+## Spectra here, in SQL and in the viewer
+
+Three places compute spectra; their numbers are not interchangeable.
+
+- **These MCP tools** (`describe_interval`, `envelope_spectrum`, `compare_intervals`, `trend`) read the samples of the
+  interval and compute in the MCP server: one Hann-windowed transform of the whole interval, without Welch averaging.
+  Band power is a share of the variance in unit²; envelope levels are dB above the envelope spectrum's median. They
+  work on any SQL version the server supports.
+- **The SQL functions** `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram` and
+  `morlet_interval_indicators` (experimental, SQL 0.3.19) compute in the database with Welch averaging, a chosen window
+  and scaling, and report peak or RMS amplitude in the recording's unit or a PSD, with segment, resolution and
+  interpretation revision ([spectral analysis](spectral-analysis.md)). The MCP server does not call them yet; an
+  agent with SQL access can.
+- **The viewer's assistant** ([tools/viewer](../tools/viewer/README.md#assistant-optional)) is a separate agent inside
+  the viewer, not an MCP client. Its tools call the SQL functions above and never read or send stored samples.
+
+So an amplitude from `morlet_spectrum` and a level from `envelope_spectrum` describe the same interval on different
+scales; compare like with like.
+
 ## Notes
 
 - **Speed:** with SQL 0.3.2 (`morlet_search_similar`), search uses probe search where it is enabled

@@ -38,6 +38,13 @@ Everything is computed on request from the stored samples (`morlet_spectrum`, `m
 `morlet_interval_indicators`, SQL 0.3.19), and every result says which segment, window, resolution and unit it used.
 See [docs/spectral-analysis.md](../../docs/spectral-analysis.md) and the [viewer](../../tools/viewer/README.md).
 
+## Assistant (optional)
+
+The ✦ Assistant button asks Claude about the recordings ("Find bearing faults"), with read-only tools that compute
+peaks and indicators in the database and never send stored samples. Enter an API key in its settings, or start with
+`ANTHROPIC_API_KEY` set in your shell; compose passes it to the viewer. What is shared, and with whom, is in the
+[viewer's README](../../tools/viewer/README.md#assistant-optional).
+
 ## With a released image
 
 With 0.4.0-beta.8 (SQL 0.3.19) or later, pull its image first; compose then builds only the small viewer image:

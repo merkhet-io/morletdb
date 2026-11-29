@@ -262,6 +262,7 @@ More: [SQL reference](extensions/pg_morlet/README.md) · [search contract](docs/
 | Search similar intervals (probes if enabled, else exact) | `morlet_search_similar` |
 | Search bounded-lag envelopes exactly | `morlet_search_envelopes`, `morlet_search_envelope_interval` |
 | Enable and query optional indexed probes | `morlet_enable_envelope_probes`, `morlet_search_envelope_probes` |
+| Spectra, spectrograms and condition indicators (experimental) | `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram`, `morlet_interval_indicators` |
 | Inspect storage | `morlet_recording_storage`, `morlet_collection_storage` |
 
 The [SQL guide](docs/installation-and-queries.md#store-search-read-back) walks
@@ -313,48 +314,28 @@ shown.
 
 ## Explore
 
-<table>
-<tr>
-<td width="50%">
-
-**Recording viewer.** A local, read-only page for a recording, its context lanes
-(program, block, tool, part), segments and labels; compare a segment with the same
-context on other parts, or find similar windows.
-[tools/viewer](tools/viewer/README.md)
+**Waveform analysis in the browser.** A local viewer on top of the database: waveforms with zoom and min/max per
+pixel, context and label lanes, and an analysis workspace for the selection: spectrum, envelope spectrum,
+spectrogram, condition indicators (crest factor, kurtosis, band RMS), harmonic, sideband and bearing or gear
+fault-frequency cursors, comparison with the machine's own history and similar windows. Everything is computed on
+request from the stored samples (SQL 0.3.19), and every result states its segment, window, resolution and unit. An
+optional assistant answers questions with Claude through read-only tools that never send stored samples.
+[Try it in one command](examples/studio/README.md) · [viewer](tools/viewer/README.md) ·
+[spectral analysis](docs/spectral-analysis.md)
 
 ```sh
-python -m pip install -r tools/viewer/requirements.txt
-DATABASE_URL=postgresql://... python tools/viewer/demo.py
-DATABASE_URL=postgresql://... python tools/viewer/viewer.py
+cd examples/studio
+docker compose up -d --build        # synthetic spindle and pump-bearing data
+docker compose logs viewer          # the address to open, with its access token
 ```
 
-</td>
-<td>
+![The envelope spectrum of a pump bearing with an outer-race defect: the outer-race frequency (88 Hz) and its harmonics are the highest peaks and sit on the fault-frequency markers computed from shaft speed and bearing geometry.](assets/screenshots/studio-envelope.jpg)
 
-![MorletDB viewer on the synthetic demo: a part's waveform with context lanes, segments and a label; the selected segment compared with the same block on other parts.](assets/screenshots/viewer-demo.jpg)
-
-</td>
-</tr>
-<tr>
-<td>
-
-**Sleep staging by example.** 153 Sleep-EDF nights stored as raw recordings; click an
-epoch of a held-out night and see the 40 most similar expert-scored epochs from other
-people, each read back from its interval. A research demo, not a medical device.
-[examples/sleep](examples/sleep/README.md)
-
-</td>
-<td>
-
-![MorletDB sleep example: a hypnogram, expert scoring above and staging by the 40 nearest examples below, and the nearest expert-scored epochs with their waveforms.](assets/screenshots/sleep-demo.jpg)
-
-</td>
-</tr>
-</table>
+![A spectrogram of a CNC spindle: each program block has its own tooth-passing line, and block N20 adds chatter at 870 Hz; above it the waveform with program, block, tool and part lanes.](assets/screenshots/studio-spectrogram.jpg)
 
 Also: [compare a machine with its own history](docs/context-workflow.md) under the
-same operating context · [visual notebook](examples/notebooks/README.md) ·
-[Parquet importer](tools/ingest/README.md)
+same operating context · [sleep staging by example](examples/sleep/README.md) (a research demo) ·
+[visual notebook](examples/notebooks/README.md) · [Parquet importer](tools/ingest/README.md)
 
 ## What has been measured
 
@@ -396,9 +377,9 @@ to that transform, and our evaluations have not shown a general advantage for it
 | [crates/morlet-core](crates/morlet-core) | portable Rust core: envelopes, features, checkpoints; re-exports the codec |
 | [crates/morlet-sqlite](crates/morlet-sqlite) · [crates/morlet-ffi](crates/morlet-ffi) | the [embedded edition](docs/embedded-edition.md) (experimental); a C chunk decoder for [compressed transfer](docs/compressed-transfer.md) |
 | [sdk/python](sdk/python) | the [Python SDK](docs/python-sdk.md) (beta) |
-| [tools](tools) | importers and the edge shipper, the [steward](tools/steward/README.md), the read-only [MCP server](docs/mcp.md), recording viewer, independent numerical reference |
+| [tools](tools) | importers and the edge shipper, the [steward](tools/steward/README.md), the read-only [MCP server](docs/mcp.md), the [viewer and analysis workspace](tools/viewer/README.md), the [metric bridge](tools/bridge/README.md), independent numerical reference |
 | [integrations/winccoa](integrations/winccoa) | WinCC OA companion and adapter (experimental) |
-| [examples](examples) | sleep staging, notebooks and other worked examples |
+| [examples](examples) | the [analysis workspace in Docker](examples/studio/README.md), agent and machine demos, InfluxDB and edge setups, sleep staging, notebooks |
 | [evaluation](evaluation) · [benchmarks](benchmarks) | frozen evaluations and workload benchmarks |
 | [research/paper](research/paper) | the paper, supplement and reproduction package |
 

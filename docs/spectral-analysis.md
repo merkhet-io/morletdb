@@ -143,6 +143,8 @@ and the metric bridge's `interval-stats-v1` calculation are unchanged.
   read completely. It is not revision 0, and it does not mean unchanged.
 - Not included yet: order tracking (it needs a tachometer channel), spectral masks against a baseline, and alarms. The
   viewer exports a spectrum as CSV.
+- The MCP server's `describe_interval` and `envelope_spectrum` compute their own, unaveraged spectra on other scales and
+  do not call these functions yet; the viewer's assistant does ([MCP: spectra](mcp.md#spectra-here-in-sql-and-in-the-viewer)).
 - Tests compare against independent values: tones centred on a bin in every window, a tone between bins in the flat-top
   window, Parseval and white-noise levels, the known equivalent noise bandwidths, closed-form indicators (a sine's crest
   factor √2 and kurtosis 1.5), the band RMS of two tones, and the modulation depth recovered by the envelope spectrum.

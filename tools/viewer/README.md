@@ -86,12 +86,19 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
 
 ## Safety
 
-- **Local only.** The server binds to 127.0.0.1. It answers only requests
+- **Local by default.** The server binds to 127.0.0.1. It answers only requests
   addressed to `127.0.0.1` or `localhost` on its port (421 otherwise), which
   guards against DNS rebinding.
+- **Access token beyond loopback.** With `--listen` on another address (for example `0.0.0.0` in a container, as in
+  [examples/studio](../../examples/studio/README.md)), every request also needs an access token. It is
+  `MORLET_VIEWER_ACCESS_TOKEN` (16 to 256 characters of letters, digits, `_` or `-`; anything else is refused at start)
+  or a random one per start. The address printed at start carries it as `?access=…`; opening it once sets an HttpOnly,
+  SameSite=Strict cookie and drops the token from the address. Without the cookie the server answers 401. Publish the
+  port only where you would accept that the token holder sees what the database role sees; there is no TLS.
 - **Read-only by default.** Every reading session starts with
   `default_transaction_read_only=on` and a 20 s statement timeout. Without
-  `--allow-labels` the server accepts no writes at all.
+  `--allow-labels` the server writes nothing to the database. The only other POST is
+  the optional assistant, which reads through the same read-only sessions.
 - **Guarded writes.** With `--allow-labels`, a write must carry a random token
   generated for this run. Only the served page knows it, and sends it as a custom
   header. A write must also be JSON, at most 10 kB, and come from this server's
@@ -102,7 +109,8 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
   discovered stream collections the role can read. All values go through query
   parameters.
 - **Self-contained page.** It loads nothing from the network: no CDN, no fonts,
-  and a restrictive Content-Security-Policy.
+  and a restrictive Content-Security-Policy. Only the server talks to the network,
+  and only when you ask the optional assistant a question (to the model provider).
 
 ## Reading the comparison
 
@@ -123,8 +131,12 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
 ## Limits
 
 - Overview requests cover at most 2^22 samples (zoom in for longer recordings).
-- One channel at a time; multichannel acquisitions are not implemented yet.
-- No editing: labels and context are added through SQL.
+- Spectral analysis takes at most 4,194,304 samples per spectrum and 67,108,864 per spectrogram, with work limits
+  ([details](../../docs/spectral-analysis.md)); select a shorter range otherwise.
+- Analysis tabs work on the open channel. Other channels of an acquisition are drawn and compared, not analysed
+  together; there is no order tracking (it needs a tachometer channel), no alarm and no spectral mask yet.
+- Fault-frequency geometry and cursors stay in the page; nothing is saved.
+- No editing: context is added through SQL, labels with `--allow-labels` or SQL.
 
 ## Assistant (optional)
 
