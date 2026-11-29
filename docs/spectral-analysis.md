@@ -142,7 +142,7 @@ and the metric bridge's `interval-stats-v1` calculation are unchanged.
   shows up as a new revision. NULL means no revision could be established: no history, or history the caller cannot
   read completely. It is not revision 0, and it does not mean unchanged.
 - Not included yet: order tracking (it needs a tachometer channel), spectral masks against a baseline, and alarms. The
-  viewer exports a spectrum as CSV.
+  MorletDB Studio exports a spectrum as CSV.
 - The MCP server's `describe_interval` and `envelope_spectrum` compute their own, unaveraged spectra on other scales and
   do not call these functions yet; Studio's assistant does ([MCP: spectra](mcp.md#spectra-here-in-sql-and-in-morletdb-studio)).
 - Tests compare against independent values: tones centred on a bin in every window, a tone between bins in the flat-top
