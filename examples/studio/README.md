@@ -35,12 +35,20 @@ cookie; anything else is refused at start).
    tooth-passing line, and block N20 adds chatter at 870 Hz. Click the N20 segment for **Compare with history**.
 
 Everything is computed on request from the stored samples (`morlet_spectrum`, `morlet_spectrogram`,
-`morlet_interval_indicators`, SQL 0.3.19), and every result says which segment, window, resolution and unit it used.
+`morlet_interval_indicators`, SQL 0.3.19). Spectra say which segment, window, resolution and unit they used; indicators
+state their unit and band segment.
 See [docs/spectral-analysis.md](../../docs/spectral-analysis.md) and the [viewer](../../tools/viewer/README.md).
+
+## Assistant (optional)
+
+The ✦ Assistant button asks Claude about the recordings ("Find bearing faults"), with read-only tools that compute
+peaks and indicators in the database and never send stored samples. Enter an API key in its settings, or start with
+`ANTHROPIC_API_KEY` set in your shell; compose passes it to the viewer. What is shared, and with whom, is in the
+[viewer's README](../../tools/viewer/README.md#assistant-optional).
 
 ## With a released image
 
-When a release includes SQL 0.3.19 or later, pull its image first; compose then builds only the small viewer image:
+With 0.4.0-beta.8 (SQL 0.3.19) or later, pull its image first; compose then builds only the small viewer image:
 
 ```sh
 export MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:<version>

@@ -129,9 +129,13 @@ Verification levels:
 
 ### MorletDB viewer
 - **What:** a local, read-only web page: waveform with zoom, context lanes, comparison with history and
-  similarity search; opens at a recording from a link (`?collection=…&recording=…&start=…&end=…`).
-- **Run:** [`tools/viewer`](../tools/viewer/README.md).
-- **Verified:** CI (helper tests); Manual, links from Grafana.
+  similarity search, and an analysis workspace (spectrum, envelope spectrum, spectrogram, indicators, harmonic and
+  fault-frequency cursors; SQL 0.3.19); an optional assistant (Claude, read-only tools, never sends stored samples).
+  Opens at a recording from a link (`?collection=…&recording=…&start=…&end=…`).
+- **Run:** [`tools/viewer`](../tools/viewer/README.md); in Docker with demo data:
+  [`examples/studio`](../examples/studio/README.md).
+- **Verified:** CI (viewer and assistant tests with a fake model client, spectral SQL tests); Manual, links from
+  Grafana. No call to a real model is made in CI.
 
 ## Monitoring
 

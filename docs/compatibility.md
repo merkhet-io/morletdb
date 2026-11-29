@@ -127,7 +127,7 @@ The scripts in `extensions/pg_morlet/tests` find `pg_config` through `PG_CONFIG`
   and, from 0.3.3-alpha.1, arm64. From 0.3.5-alpha.1, Debian packages (`deploy/Dockerfile.deb`) are built for
   PostgreSQL 17 and 18 on amd64 and arm64, against the PostgreSQL project's packages on Debian bookworm, and
   trialed there; for PostgreSQL 19 from 0.4.0-beta.2. Up to 0.4.0-beta.7 the packages required glibc 2.36
-  (Debian 12 or later, Ubuntu 23.04 or later). From the next release the requirement is the newest glibc symbol
+  (Debian 12 or later, Ubuntu 23.04 or later). From 0.4.0-beta.8 the requirement is the newest glibc symbol
   version the library uses (2.35 at the time of writing), so they also install on Ubuntu 22.04, and the release
   workflow trials the PostgreSQL 17 and 18 packages next to TimescaleDB in Timescale's HA image
   ([TimescaleDB](timescaledb.md)).
