@@ -26,8 +26,10 @@ int32_t morlet_sqlite_open(const char *path, int32_t durability, morlet_sqlite_s
  * than min_free_bytes, or min_free_percent [0, 100) of the filesystem (the larger; 0 = none), free. Opening is
  * refused when the file is on the same filesystem as any of the nforbid paths (NULL when nforbid is 0). When the
  * guard cannot read the filesystem (free space, a size or a filesystem identity), the operation is refused with -1
- * and "storage I/O error: ..." (fail closed). Unix (verified on Linux and macOS); on other platforms a guard
- * option is refused. */
+ * and "storage I/O error: ..." (fail closed). Also -1: a placement refusal ("... is on the same filesystem as
+ * ..."), an invalid option (min_free_percent outside [0, 100)), and a guard option with a path that is not a plain
+ * file (":memory:", "" or a "file:" URI). Unix (verified on Linux and macOS); on other platforms a guard option is
+ * refused. */
 int32_t morlet_sqlite_open_guarded(const char *path, int32_t durability, uint64_t min_free_bytes,
                                    double min_free_percent, const char *const *forbid_filesystem_of, size_t nforbid,
                                    morlet_sqlite_store **out);
@@ -36,7 +38,9 @@ int32_t morlet_sqlite_create_recording(morlet_sqlite_store *store, const char *r
                                        const char *channel, const char *unit, double sample_quantum,
                                        const char *metadata_json);
 /* Creates a recording and appends its first n samples (chunks of chunk_size) in one transaction: if the append
- * is refused, the recording is not created either. n may be 0 (the recording only). */
+ * is refused, the recording is not created either. n may be 0 (the recording only); chunk_size must be 1..32768
+ * in either case. With the storage guard, the reserve is checked for the row and all chunks before anything is
+ * written. */
 int32_t morlet_sqlite_create_recording_and_append(morlet_sqlite_store *store, const char *recording_id,
                                                   double sample_rate_hz, const char *channel, const char *unit,
                                                   double sample_quantum, const char *metadata_json,

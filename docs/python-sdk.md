@@ -346,8 +346,8 @@ or answer, `NotFoundError` for missing or invisible collections, recordings and 
 for changed replays, `UnsupportedError` for features the server's version lacks, `DatabaseError` otherwise.
 The psycopg exception is kept as `__cause__`. In the embedded edition, `StorageReserveError` is an append or a new
 recording refused by the storage guard (`morletdb.open(..., min_free_bytes=...)`,
-[embedded edition](embedded-edition.md#storage-guard)), and `StorageIOError` a refusal because the guard could not
-read the filesystem.
+[embedded edition](embedded-edition.md#storage-guard)). `StorageIOError` is raised when the guard cannot read the
+filesystem (its free space, a file size or a filesystem identity).
 
 ## Limitations
 

@@ -259,27 +259,21 @@ impl Store {
         };
         rec.validate()?;
         let lengths = chunk_lengths(samples.len(), chunk_size)?;
-        let guard = self.guard()?;
+        // encode and estimate the whole operation (row and chunks), and check the reserve, before the transaction
+        let (rows, payload) = if samples.is_empty() {
+            (Vec::new(), 0)
+        } else {
+            check_layout(samples, &lengths)?;
+            encode_rows(recording_id, samples, &lengths, sample_quantum)?
+        };
+        if let Some(g) = self.guard()? {
+            check_space(&self.conn, &g, payload + rec.payload())?;
+        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         rec.insert(&tx)?;
-        let end = if samples.is_empty() {
-            if let Some(g) = &guard {
-                check_space(&tx, g, rec.payload())?;
-            }
-            0
-        } else {
-            append_in(
-                &tx,
-                guard.as_ref(),
-                recording_id,
-                0,
-                samples,
-                &lengths,
-                rec.payload(),
-            )?
-        };
+        let end = write_rows(&tx, recording_id, 0, &rows)?;
         tx.commit()?;
         Ok(end)
     }
@@ -352,7 +346,6 @@ impl Store {
             start_sample,
             samples,
             lengths,
-            0,
         )?;
         tx.commit()?;
         Ok(end)
@@ -596,18 +589,10 @@ struct Guard {
     path: PathBuf,
 }
 
-/// Appends inside `tx` (see `Store::append_chunks`). Every chunk is encoded, verified and summarized before
-/// anything is written, so the storage guard can refuse the whole append; `extra` bytes written by the same
-/// transaction (a new recording row) are added to the estimate.
-fn append_in(
-    tx: &Connection,
-    guard: Option<&Guard>,
-    recording_id: &str,
-    start_sample: i64,
-    samples: &[f64],
-    lengths: &[usize],
-    extra: u64,
-) -> Result<i64> {
+/// One encoded chunk: its length, encoding and summary.
+type ChunkRow = (usize, Vec<u8>, Vec<u8>);
+
+fn check_layout(samples: &[f64], lengths: &[usize]) -> Result<()> {
     if samples.is_empty() {
         return invalid("no samples to append");
     }
@@ -616,6 +601,84 @@ fn append_in(
     {
         return invalid("chunk lengths must be 1..32768 each and add up to the number of samples");
     }
+    Ok(())
+}
+
+/// Encodes, verifies (bit for bit) and summarizes every chunk; returns the rows and their bytes for the storage
+/// guard's estimate. Nothing is written.
+fn encode_rows(
+    recording_id: &str,
+    samples: &[f64],
+    lengths: &[usize],
+    quantum: f64,
+) -> Result<(Vec<ChunkRow>, u64)> {
+    let mut rows = Vec::with_capacity(lengths.len());
+    let mut payload = 0u64;
+    let mut at = 0usize;
+    for &len in lengths {
+        let chunk = &samples[at..at + len];
+        at += len;
+        let encoded =
+            rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
+        let back = decode_chunk(&encoded)?;
+        if back.len() != chunk.len()
+            || back
+                .iter()
+                .zip(chunk)
+                .any(|(a, b)| a.to_bits() != b.to_bits())
+        {
+            return invalid("encoded chunk does not decode to its input samples");
+        }
+        let mut s = IntervalStats::default();
+        s.add(chunk);
+        let summary = s.to_summary().to_vec();
+        payload += (encoded.len() + summary.len() + recording_id.len() + 32) as u64;
+        rows.push((len, encoded, summary));
+    }
+    Ok((rows, payload))
+}
+
+/// Writes encoded chunks from `start_sample` and moves the recording's end.
+fn write_rows(
+    tx: &Connection,
+    recording_id: &str,
+    start_sample: i64,
+    rows: &[ChunkRow],
+) -> Result<i64> {
+    let mut offset = start_sample;
+    {
+        let mut ins = tx.prepare_cached(
+            "INSERT INTO chunks(recording_id,start_sample,sample_count,encoded,summary) VALUES (?1,?2,?3,?4,?5)",
+        )?;
+        for (len, encoded, summary) in rows {
+            ins.execute(params![
+                recording_id,
+                offset,
+                *len as i64,
+                encoded,
+                summary.as_slice()
+            ])?;
+            offset += *len as i64;
+        }
+    }
+    tx.execute(
+        "UPDATE recordings SET end_sample=?2 WHERE recording_id=?1",
+        params![recording_id, offset],
+    )?;
+    Ok(offset)
+}
+
+/// Appends inside `tx` (see `Store::append_chunks`). An identical retry is settled first; then every chunk is
+/// encoded, verified and summarized before anything is written, so the storage guard can refuse the whole append.
+fn append_in(
+    tx: &Connection,
+    guard: Option<&Guard>,
+    recording_id: &str,
+    start_sample: i64,
+    samples: &[f64],
+    lengths: &[usize],
+) -> Result<i64> {
+    check_layout(samples, lengths)?;
     let (end, quantum): (i64, f64) = tx
         .query_row(
             "SELECT end_sample,sample_quantum FROM recordings WHERE recording_id=?1",
@@ -641,53 +704,11 @@ fn append_in(
             "append must start at the recording's end ({end}), not {start_sample}"
         ));
     }
-    let mut rows = Vec::with_capacity(lengths.len());
-    let mut payload = extra;
-    let mut at = 0usize;
-    for &len in lengths {
-        let chunk = &samples[at..at + len];
-        at += len;
-        let encoded =
-            rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
-        let back = decode_chunk(&encoded)?;
-        if back.len() != chunk.len()
-            || back
-                .iter()
-                .zip(chunk)
-                .any(|(a, b)| a.to_bits() != b.to_bits())
-        {
-            return invalid("encoded chunk does not decode to its input samples");
-        }
-        let mut s = IntervalStats::default();
-        s.add(chunk);
-        let summary = s.to_summary();
-        payload += (encoded.len() + summary.len() + recording_id.len() + 32) as u64;
-        rows.push((len, encoded, summary));
-    }
+    let (rows, payload) = encode_rows(recording_id, samples, lengths, quantum)?;
     if let Some(g) = guard {
         check_space(tx, g, payload)?;
     }
-    {
-        let mut ins = tx.prepare_cached(
-            "INSERT INTO chunks(recording_id,start_sample,sample_count,encoded,summary) VALUES (?1,?2,?3,?4,?5)",
-        )?;
-        let mut offset = start_sample;
-        for (len, encoded, summary) in &rows {
-            ins.execute(params![
-                recording_id,
-                offset,
-                *len as i64,
-                encoded,
-                summary.as_slice()
-            ])?;
-            offset += *len as i64;
-        }
-    }
-    tx.execute(
-        "UPDATE recordings SET end_sample=?2 WHERE recording_id=?1",
-        params![recording_id, new_end],
-    )?;
-    Ok(new_end)
+    write_rows(tx, recording_id, start_sample, &rows)
 }
 
 fn check_interval(conn: &Connection, recording_id: &str, a: i64, b: i64, max: i64) -> Result<()> {

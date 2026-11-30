@@ -103,8 +103,10 @@ db.storage_status()
 
 Rust: `Store::open_with_options(path, &OpenOptions { durability, min_free_bytes, min_free_percent,
 forbid_filesystem_of })`. C: `morlet_sqlite_open_guarded(path, durability, min_free_bytes, min_free_percent,
-paths, npaths, &store)`; its refusals return -1 like other refused operations, told apart by the message
-(`storage reserve reached` or `storage I/O error`). The guard is available on Unix (verified on Linux and macOS);
+paths, npaths, &store)`; its refusals return -1 like other refused operations, told apart by the message:
+`storage reserve reached` (Python `StorageReserveError`), `storage I/O error` (`StorageIOError`), and for a
+placement refusal (`... is on the same filesystem as ...`), an invalid option (such as `min_free_percent` outside
+[0, 100)) or a path that is not a plain file, the plain message (`InvalidInputError`). The guard is available on Unix (verified on Linux and macOS);
 on other platforms a guard option is refused, not ignored. It needs a plain file path (not `:memory:` or a
 `file:` URI).
 

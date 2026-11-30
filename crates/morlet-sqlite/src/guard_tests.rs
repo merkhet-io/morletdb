@@ -376,6 +376,21 @@ fn a_refused_first_append_creates_no_recording() {
         s.recording("r").unwrap().is_none(),
         "no empty recording is left"
     );
+    // the reserve is checked before the transaction: the refused operation writes no WAL frame
+    let wal = s.storage_status().unwrap().wal_bytes;
+    assert!(s
+        .create_recording_and_append("r", 1000.0, "x", "V", 1.0, "{}", &x, 4096)
+        .is_err());
+    assert_eq!(s.storage_status().unwrap().wal_bytes, wal);
+    // an empty recording is estimated as its row: refused when even that does not fit
+    set_free(Some(1_000_000));
+    assert!(s
+        .create_recording_and_append("r", 1000.0, "x", "V", 1.0, "{}", &[], 4096)
+        .unwrap_err()
+        .to_string()
+        .starts_with("storage reserve reached"));
+    assert!(s.recording("r").unwrap().is_none());
+    set_free(Some(1_000_000 + 50_000));
     // two steps instead: the row is created, the append refused (why ingest uses the atomic call)
     s.create_recording("r", 1000.0, "x", "V", 1.0, "{}")
         .unwrap();
