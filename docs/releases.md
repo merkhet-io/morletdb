@@ -72,7 +72,7 @@ a leading v; GHCR image tags do not.
   functions); Python SDK 0.1.0b7. The chunk format, the steward and the codec are unchanged.
   - **Fixes:** spectrogram power after bin reduction (#672) and interval checks (#674); time conversion between
     distant timestamps (#677); synchronous appends with arrays not subscripted from 1 (#682); the importer refuses
-    truncated WAV files (#681); the embedded SDK refuses NUL in identifiers (#675) and coordinates outside int64
+    truncated WAV files (#681); the embedded SDK refuses NUL in identifiers (#675) and sample coordinates outside 0..2^63-1
     (#676); the WinCC OA archive reader reads once more before completing (#673).
   - **New:** the WinCC OA companion reads context from the NextGen Archiver database (experimental, #668); the viewer
     is named MorletDB Studio.
