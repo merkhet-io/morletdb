@@ -466,7 +466,8 @@ false-alarm rate is acceptable to them at the chosen budget.
 2. Overlap enforcement for one key: `btree_gist` exclusion constraint (a new
    extension dependency) or validation in the ingest function?
 3. Several recordings per role in one acquisition (after gaps): allowed with
-   non-overlapping time ranges, or one acquisition per gap-free span?
+   non-overlapping time ranges, or one acquisition per gap-free span? For triggered captures the
+   [capture design](triggered-captures.md) proposes one acquisition per capture (#688).
 4. Clock drift: is a single offset per channel enough for the pilot machine, or
    are sync points needed in phase 1?
 5. Where derived values are computed: in the Rust core inside Postgres
