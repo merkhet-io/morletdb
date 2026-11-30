@@ -10,17 +10,24 @@ statement timeout. With --allow-labels it also accepts two writes, adding and re
 labels, on a separate connection; each write needs this run's random token (only the served
 page has it, sent as a custom header), a JSON body and, if the browser sends one, this
 server's Origin. It uses the caller's role, so table permissions and row-level security apply
-unchanged. Collection names are only accepted if they are discovered stream collections; all
-values go through query parameters.
+unchanged. Behind a reverse proxy (#690) it can listen on a Unix socket, serve under a base path and take
+the proxy's login instead (--auth jwt: a bearer token verified offline; --auth header: the proxy's identity header,
+Unix socket or loopback only); see README.md. Collection names are only accepted if they are discovered stream
+collections; all values go through query parameters.
 """
 from __future__ import annotations
 
 import argparse
+import grp
 import hmac
+import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
+import socketserver
+import stat
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +37,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import numpy as np
 
 import assistant as assistant_mod
+import proxyauth
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -338,9 +346,7 @@ def write_label(db: Database, path: str, body: dict):
 
 class Handler(BaseHTTPRequestHandler):
     def assistant_post(self):
-        origin = self.headers.get("Origin")
-        allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
-        if (not self.host_ok() or (origin is not None and origin not in allowed)
+        if (not self.origin_ok()
                 or not hmac.compare_digest(self.headers.get("X-Morlet-Session", ""), self.session)
                 or not (self.headers.get("Content-Type") or "").startswith("application/json")):
             return self.send(403, b'{"error": "the request is not from this viewer"}', "application/json")
@@ -362,9 +368,64 @@ class Handler(BaseHTTPRequestHandler):
     access: str = None  # set when listening beyond loopback: every request needs this token (cookie)
     session: str = secrets.token_urlsafe(32)   # per run: the assistant's POST needs it (only the served page has it)
     assistant: assistant_mod.Assistant = None
+    auth = None           # a proxyauth mode (#690): every request needs a delegated identity, not the Host check
+    base_path = ""        # for example "/morlet": stripped from request paths when the proxy forwards it
+    public_origins = ()   # Origin values a POST may come from in a delegated mode (default: the forwarded host)
+    identity = None       # the delegated identity of the current request
+
+    listen: str = "127.0.0.1"
+
+    def local_hosts(self):
+        """Host values (host:port) of this server in the loopback and access-token modes."""
+        return {f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"{host_literal(self.listen)}:{self.port}"}
 
     def host_ok(self):
-        return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+        return self.headers.get("Host") in self.local_hosts()
+
+    def origin_ok(self):
+        """A POST's Origin, if the browser sends one, must be this server's. Loopback mode also checks the Host
+        (DNS rebinding); a delegated mode relies on the authentication instead, since behind a proxy the Host is the
+        proxy's name."""
+        origin = self.headers.get("Origin")
+        if self.auth:
+            if origin is None:
+                return True
+            if self.public_origins:
+                return origin in self.public_origins
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
+            return bool(host) and origin in (f"https://{host}", f"http://{host}")
+        allowed = {f"http://{h}" for h in self.local_hosts()}
+        return self.host_ok() and (origin is None or origin in allowed)
+
+    def route(self):
+        """The request path without the base path, and whether to redirect to the base path's slash form (relative
+        API addresses in the page need it)."""
+        path = urlparse(self.path).path
+        if self.base_path:
+            if path == self.base_path:
+                return path, True
+            if path.startswith(self.base_path + "/"):
+                path = path[len(self.base_path):]
+        return path, False
+
+    def delegated(self):
+        """In a delegated mode: the request's identity, or None after answering 401 or 403."""
+        try:
+            ident = self.auth.identify(self.headers, SimpleCookie(self.headers.get("Cookie") or ""))
+        except proxyauth.AuthError as e:
+            self.send(e.status, json.dumps({"error": str(e)}).encode(), "application/json")
+            return None
+        if not ident.can_read:
+            self.send(403, b'{"error": "the identity lacks the scope or group needed to read"}', "application/json")
+            return None
+        self.identity = ident
+        return ident
+
+    def redirect(self, location):
+        self.send_response(301)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def access_ok(self):
         """Loopback-only servers rely on the Host check; a server reachable from other hosts (--listen 0.0.0.0, a
@@ -389,36 +450,48 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if not self.host_ok():
-            return self.send(421, b"misdirected request", "text/plain")
+        path, slash = self.route()
         url = urlparse(self.path)
+        if self.auth:
+            if self.delegated() is None:
+                return
+            if slash:
+                return self.redirect(self.base_path + "/" + ("?" + url.query if url.query else ""))
+        elif not self.host_ok():
+            return self.send(421, b"misdirected request", "text/plain")
+        elif slash:
+            return self.redirect(self.base_path + "/" + ("?" + url.query if url.query else ""))
         if self.access:
             q = parse_qs(url.query)
             given = q.pop("access", [""])[0]
             if given and hmac.compare_digest(given, self.access):   # the printed address: set the cookie, drop it
                 self.send_response(302)
-                self.send_header("Set-Cookie", f"morlet_access={self.access}; HttpOnly; SameSite=Strict; Path=/")
-                self.send_header("Location", "/" + ("?" + urlencode(q, doseq=True) if q else ""))
+                self.send_header("Set-Cookie", f"morlet_access={self.access}; HttpOnly; SameSite=Strict; "
+                                 f"Path={self.base_path or '/'}")
+                self.send_header("Location", self.base_path + "/" + ("?" + urlencode(q, doseq=True) if q else ""))
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             if not self.access_ok():
                 return self.send(401, b"open the address the viewer printed at startup (it carries ?access=...)",
                                  "text/plain")
-        if url.path in ("/", "/index.html"):
+        if path in ("/", "/index.html"):
             page = (HERE / "index.html").read_text().replace('<meta name="morlet-write" content="">',
                                                              f'<meta name="morlet-write" content="{self.token or ""}">'
                                                              ).replace('<meta name="morlet-session" content="">',
-                                                                       f'<meta name="morlet-session" content="{self.session}">')
+                                                                       f'<meta name="morlet-session" content="{self.session}">'
+                                                                       ).replace('<meta name="morlet-base" content="">',
+                                                                                 f'<meta name="morlet-base" content="'
+                                                                                 f'{self.base_path + "/" if self.base_path else ""}">')
             return self.send(200, page.encode(), "text/html; charset=utf-8")
-        if not url.path.startswith("/api/"):
+        if not path.startswith("/api/"):
             return self.send(404, b"not found", "text/plain")
-        if url.path == "/api/assistant/status":
+        if path == "/api/assistant/status":
             return self.send(200, json.dumps({"server_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
                                               "default_model": assistant_mod.DEFAULT_MODEL,
                                               "levels": list(assistant_mod.LEVELS)}).encode(), "application/json")
         try:
-            body = api(self.db, url.path, parse_qs(url.query))
+            body = api(self.db, path, parse_qs(url.query))
             code = 200
         except (LookupError, ValueError) as e:
             body, code = {"error": str(e)}, 400
@@ -427,14 +500,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code, json.dumps(body, default=str).encode(), "application/json")
 
     def do_POST(self):
-        url = urlparse(self.path)
-        if not self.access_ok():
+        path, _ = self.route()
+        if self.auth:
+            if self.delegated() is None:
+                return
+        elif not self.access_ok():
             return self.send(401, b'{"error": "missing access token"}', "application/json")
-        if url.path == "/api/assistant":
+        if path == "/api/assistant":
             return self.assistant_post()
-        origin = self.headers.get("Origin")
-        allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
-        if (not self.token or not self.host_ok() or (origin is not None and origin not in allowed)
+        if self.auth and self.token and not self.identity.can_label:
+            return self.send(403, b'{"error": "the identity lacks the scope or group needed for labels"}',
+                             "application/json")
+        if (not self.token or not self.origin_ok()
                 or not hmac.compare_digest(self.headers.get("X-Morlet-Token", ""), self.token)
                 or not (self.headers.get("Content-Type") or "").startswith("application/json")):
             return self.send(403, b'{"error": "writes are disabled or the request is not from this viewer"}',
@@ -443,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             if n > 10_000:
                 raise ValueError("request too large")
-            body, code = write_label(self.db, url.path, json.loads(self.rfile.read(n) or b"{}")), 200
+            body, code = write_label(self.db, path, json.loads(self.rfile.read(n) or b"{}")), 200
         except (LookupError, ValueError, KeyError, TypeError) as e:
             body, code = {"error": str(e)}, 400
         except psycopg.Error as e:
@@ -477,7 +554,107 @@ def assistant_reply(handler, body: dict):
         return {"error": "cannot reach the model provider"}, 502
 
 
-def main():
+class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """Studio on a Unix socket (#690), created with mode 0660 so that only the owner and its group (the proxy) can
+    connect. A stale socket file is replaced; a live one (another server answers) or any other file is refused."""
+    daemon_threads = True
+
+    def __init__(self, path: str, handler, group: str | None = None):
+        p = Path(path)
+        if p.is_symlink() or p.exists():
+            if not stat.S_ISSOCK(p.lstat().st_mode):
+                raise SystemExit(f"{path} exists and is not a socket")
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                probe.connect(str(p))
+            except ConnectionRefusedError:   # nobody listens: a stale socket file
+                p.unlink()
+            except OSError as e:             # permissions or anything else: never remove what may be live
+                raise SystemExit(f"cannot check whether {path} is in use ({e}); remove it yourself if it is stale")
+            else:
+                raise SystemExit(f"another server is listening on {path}")
+            finally:
+                probe.close()
+        old = os.umask(0o117)
+        try:
+            super().__init__(str(p), handler)
+        finally:
+            os.umask(old)
+        if group:
+            os.chown(p, -1, grp.getgrnam(group).gr_gid)
+        os.chmod(p, 0o660)
+
+
+def host_literal(host: str) -> str:
+    """A host as it appears in a URL or a Host header: IPv6 literals in brackets."""
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def is_loopback(host: str) -> bool:
+    """Whether every address the listen host resolves to is a loopback address (127.0.0.0/8, ::1)."""
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_loopback for i in infos)
+    except (OSError, ValueError):
+        return False
+
+
+def configure(a, error):
+    """Checks the command line and sets up the handler (everything except the database). ``error`` reports a usage
+    error and does not return."""
+    loopback = is_loopback(a.listen)
+    if a.socket_group and not a.unix_socket:
+        error("--socket-group needs --unix-socket")
+    if a.socket_group:
+        try:
+            grp.getgrnam(a.socket_group)
+        except KeyError:
+            error(f"--socket-group: no group named {a.socket_group!r}")
+    if a.base_path and not re.fullmatch(r"(/[A-Za-z0-9._~-]+)+", a.base_path):
+        error("--base-path must look like /morlet or /apps/morlet (no trailing slash)")
+    if a.unix_socket and a.auth == "none":
+        error("--unix-socket needs a delegated login (--auth jwt or --auth header): behind a proxy the Host check "
+              "and the access token do not apply")
+    if a.auth == "header" and not (a.unix_socket or loopback):
+        error("--auth header trusts a header anyone could send; use it only with --unix-socket or a loopback --listen")
+    if a.auth == "jwt" and not a.jwt_key:
+        error("--auth jwt needs --jwt-key (a PEM public key or certificate, or a JWKS file)")
+    if a.auth == "none" and (a.public_origin or a.jwt_key or a.read_scope or a.label_scope):
+        error("--public-origin, --jwt-key, --read-scope and --label-scope need --auth jwt or --auth header")
+    Handler.port = a.port
+    Handler.listen = a.listen
+    Handler.base_path = a.base_path or ""
+    Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
+    Handler.public_origins = tuple(a.public_origin or ())
+    if a.auth == "jwt":
+        try:
+            Handler.auth = proxyauth.JwtAuth(a.jwt_key, issuer=a.jwt_issuer, audience=a.jwt_audience,
+                                             scope_claim=a.scope_claim, user_claim=a.user_claim,
+                                             read_scopes=a.read_scope or (), label_scopes=a.label_scope or (),
+                                             cookie=a.jwt_cookie)
+        except ImportError:
+            error("--auth jwt needs PyJWT and cryptography: pip install -r tools/viewer/requirements.txt")
+        except (OSError, ValueError) as e:
+            error(f"--jwt-key: {e}")
+    elif a.auth == "header":
+        try:
+            Handler.auth = proxyauth.HeaderAuth(a.user_header, groups_header=a.groups_header,
+                                                read_groups=a.read_scope or (), label_groups=a.label_scope or ())
+        except ValueError as e:
+            error(str(e))
+    else:
+        Handler.auth = None
+    if a.allow_labels and Handler.auth and not a.label_scope:
+        error("--allow-labels with a delegated login needs --label-scope (the scope or group that may write labels)")
+    configured = os.environ.get("MORLET_VIEWER_ACCESS_TOKEN") or ""
+    if configured and not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", configured):
+        error("MORLET_VIEWER_ACCESS_TOKEN must be 16 to 256 characters of A-Z, a-z, 0-9, '_' or '-' "
+              "(it goes into a URL and a cookie)")
+    # The access token guards a TCP port beyond loopback when nothing else authenticates.
+    Handler.access = None if (loopback or Handler.auth) else (configured or secrets.token_urlsafe(24))
+
+
+def build_parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--listen", default="127.0.0.1",
@@ -486,25 +663,58 @@ def main():
     p.add_argument("--dsn", default=os.environ.get("DATABASE_URL"))
     p.add_argument("--allow-labels", action="store_true",
                    help="allow adding and retracting labels from the page (the only writes)")
+    g = p.add_argument_group("behind a reverse proxy (#690)")
+    g.add_argument("--unix-socket", metavar="PATH", help="listen on this Unix socket (mode 0660) instead of TCP")
+    g.add_argument("--socket-group", metavar="GROUP",
+                   help="give the socket to this group (the proxy's), so that the proxy can connect")
+    g.add_argument("--base-path", metavar="/PREFIX", default="",
+                   help="the path the proxy serves Studio under, for example /morlet; works whether or not the proxy "
+                        "strips it")
+    g.add_argument("--auth", choices=("none", "jwt", "header"), default="none",
+                   help="delegated login: jwt verifies a bearer token, header trusts the proxy's identity header "
+                        "(Unix socket or loopback only); none keeps the loopback and access-token modes")
+    g.add_argument("--jwt-key", metavar="FILE", help="PEM public key or certificate, or a JWKS file")
+    g.add_argument("--jwt-issuer", help="required issuer (iss)")
+    g.add_argument("--jwt-audience", help="required audience (aud)")
+    g.add_argument("--jwt-cookie", metavar="NAME", help="also accept the token from this cookie")
+    g.add_argument("--user-claim", default="sub", help="claim with the user name (default sub)")
+    g.add_argument("--scope-claim", default="scope",
+                   help="claim with the scopes, as a list or a space-separated string; a dotted path reaches nested "
+                        "claims (default scope)")
+    g.add_argument("--user-header", default="X-Forwarded-User", help="identity header for --auth header")
+    g.add_argument("--groups-header", help="groups header for --auth header (comma- or space-separated)")
+    g.add_argument("--read-scope", action="append", metavar="SCOPE",
+                   help="scope (jwt) or group (header) that may read; repeat for alternatives; default: any "
+                        "authenticated identity")
+    g.add_argument("--label-scope", action="append", metavar="SCOPE",
+                   help="scope or group that may add and retract labels (with --allow-labels)")
+    g.add_argument("--public-origin", action="append", metavar="URL",
+                   help="origin the page is served from, for example https://studio.example; "
+                        "default: the forwarded host")
+    return p
+
+
+def main():
+    p = build_parser()
     a = p.parse_args()
     if not a.dsn:
         sys.exit("set DATABASE_URL or pass --dsn")
+    configure(a, p.error)
     Handler.db = Database(a.dsn)
     Handler.assistant = assistant_mod.Assistant(lambda path, q: api(Handler.db, path, q))
-    Handler.port = a.port
-    Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
-    loopback = a.listen in ("127.0.0.1", "localhost", "::1")
-    configured = os.environ.get("MORLET_VIEWER_ACCESS_TOKEN") or ""
-    if configured and not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", configured):
-        p.error("MORLET_VIEWER_ACCESS_TOKEN must be 16 to 256 characters of A-Z, a-z, 0-9, '_' or '-' "
-                "(it goes into a URL and a cookie)")
-    Handler.access = None if loopback else (configured or secrets.token_urlsafe(24))
     with Handler.db.connect() as conn:
         conn.execute("SELECT morlet_version()")
-    server = ThreadingHTTPServer((a.listen, a.port), Handler)
     mode = "labels can be added and retracted" if a.allow_labels else "read-only"
-    url = f"http://127.0.0.1:{a.port}" + (f"/?access={Handler.access}" if Handler.access else "")
-    print(f"MorletDB Studio on {url} ({mode}; listening on {a.listen})", flush=True)
+    login = {"jwt": "bearer tokens", "header": f"the {a.user_header} header"}.get(a.auth)
+    if a.unix_socket:
+        server = UnixHTTPServer(a.unix_socket, Handler, a.socket_group)
+        print(f"MorletDB Studio on unix:{a.unix_socket}{Handler.base_path}/ ({mode}; login by {login})", flush=True)
+    else:
+        server = ThreadingHTTPServer((a.listen, a.port), Handler)
+        shown = "127.0.0.1" if a.listen in ("0.0.0.0", "::", "") else host_literal(a.listen)
+        url = f"http://{shown}:{a.port}{Handler.base_path}/" + (f"?access={Handler.access}" if Handler.access else "")
+        print(f"MorletDB Studio on {url} ({mode}; listening on {a.listen}"
+              + (f"; login by {login}" if login else "") + ")", flush=True)
     server.serve_forever()
 
 

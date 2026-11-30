@@ -12,6 +12,21 @@
   The Debian packages for PostgreSQL 17, 18 and 19 and the extension-only images are unchanged. Published
   measurements stay labelled with the PostgreSQL version they ran on (17 for the paper and the benchmarks page).
 
+- **Studio behind a reverse proxy (#690).** `tools/viewer/viewer.py` can now run behind a proxy that already logs
+  people in:
+  - `--unix-socket PATH` listens on a Unix socket (mode 0660, `--socket-group` for the proxy's group) instead of TCP.
+  - `--base-path /morlet` serves Studio under a prefix, whether or not the proxy strips it. The page now calls the API
+    by relative paths.
+  - `--auth jwt` verifies a bearer token (header or cookie) against a local public key, certificate or JWKS file:
+    only asymmetric algorithms that match the key's type, expiry required, issuer and audience when configured, and
+    the scopes needed for reading and for labels.
+  - `--auth header` trusts the proxy's identity and group headers, and only on a Unix socket or a loopback address.
+
+  In both delegated modes the login replaces the Host check and the access token; label writes still need
+  `--allow-labels`, the label scope or group, and the page's per-run token. The loopback and access-token modes are
+  unchanged. Labels are still written under Studio's database role, so behind a proxy the label's author is that role,
+  not the person. `tools/viewer/requirements.txt` adds PyJWT and cryptography.
+
 ## 0.4.0-beta.9
 
 
