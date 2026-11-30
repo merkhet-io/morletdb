@@ -869,6 +869,7 @@ dependencies = [
 name = "morlet-sqlite"
 version = "0.3.20"
 dependencies = [
+ "libc",
  "morlet-core",
  "rusqlite",
 ]

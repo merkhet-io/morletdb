@@ -18,7 +18,7 @@ use morlet_core::intervalstats::IntervalStats;
 use morlet_core::{rawcodec, MAX_SAMPLES};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
 /// `PRAGMA application_id`: "MRLT".
@@ -73,6 +73,11 @@ impl From<rusqlite::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub mod ffi;
+mod guard;
+#[cfg(test)]
+mod guard_tests;
+
+pub use guard::{OpenOptions, StorageState, StorageStatus};
 
 /// Decodes one stored chunk. File format 1 holds chunk format versions 2 and 3 only (docs/file-format.md), so a
 /// chunk of a later version (version 5, Grizzbit 2.1 under study B6) is refused although the codec could decode
@@ -114,6 +119,8 @@ pub struct Recording {
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    reserve: guard::Reserve,
+    space: guard::SpaceProbe,
 }
 
 impl Store {
@@ -123,6 +130,21 @@ impl Store {
     }
 
     pub fn open_with(path: impl AsRef<Path>, durability: Durability) -> Result<Store> {
+        Self::open_with_options(
+            path,
+            &OpenOptions {
+                durability,
+                ..OpenOptions::default()
+            },
+        )
+    }
+
+    /// Opens (or creates) a MorletDB file with the storage guard (#689): a free-space reserve that appends may
+    /// not use, and filesystems the file must not be on (checked before the file is opened or created).
+    pub fn open_with_options(path: impl AsRef<Path>, options: &OpenOptions) -> Result<Store> {
+        let path = path.as_ref();
+        let reserve = guard::validate(path, options)?;
+        let durability = options.durability;
         let conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -135,7 +157,11 @@ impl Store {
             },
         )?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let store = Store { conn };
+        let store = Store {
+            conn,
+            reserve,
+            space: guard::statvfs_space,
+        };
         store.init()?;
         Ok(store)
     }
@@ -197,6 +223,17 @@ impl Store {
         }
         if !(sample_quantum > 0.0 && sample_quantum.is_finite()) {
             return invalid("sample_quantum must be positive and finite");
+        }
+        if self.reserve.is_set() {
+            let payload =
+                recording_id.len() + channel.len() + unit.len() + metadata_json.len() + 64;
+            check_space(
+                &self.conn,
+                self.reserve,
+                self.space,
+                &self.file_path()?,
+                payload as u64,
+            )?;
         }
         self.conn
             .execute(
@@ -287,6 +324,12 @@ impl Store {
                 "chunk lengths must be 1..32768 each and add up to the number of samples",
             );
         }
+        let (reserve, probe) = (self.reserve, self.space);
+        let guarded = if reserve.is_set() {
+            Some(self.file_path()?)
+        } else {
+            None
+        };
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -315,36 +358,48 @@ impl Store {
                 "append must start at the recording's end ({end}), not {start_sample}"
             ));
         }
+        // Encode, verify and summarize every chunk before anything is written, so the storage guard can refuse
+        // the whole append (the transaction then rolls back without a change).
+        let mut rows = Vec::with_capacity(lengths.len());
+        let mut payload = 0u64;
+        let mut at = 0usize;
+        for &len in lengths {
+            let chunk = &samples[at..at + len];
+            at += len;
+            let encoded =
+                rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
+            let back = decode_chunk(&encoded)?;
+            if back.len() != chunk.len()
+                || back
+                    .iter()
+                    .zip(chunk)
+                    .any(|(a, b)| a.to_bits() != b.to_bits())
+            {
+                return invalid("encoded chunk does not decode to its input samples");
+            }
+            let mut s = IntervalStats::default();
+            s.add(chunk);
+            let summary = s.to_summary();
+            payload += (encoded.len() + summary.len() + recording_id.len() + 32) as u64;
+            rows.push((len, encoded, summary));
+        }
+        if let Some(path) = guarded {
+            check_space(&tx, reserve, probe, &path, payload)?;
+        }
         {
             let mut ins = tx.prepare_cached(
                 "INSERT INTO chunks(recording_id,start_sample,sample_count,encoded,summary) VALUES (?1,?2,?3,?4,?5)",
             )?;
             let mut offset = start_sample;
-            let mut at = 0usize;
-            for &len in lengths {
-                let chunk = &samples[at..at + len];
-                at += len;
-                let encoded =
-                    rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
-                let back = decode_chunk(&encoded)?;
-                if back.len() != chunk.len()
-                    || back
-                        .iter()
-                        .zip(chunk)
-                        .any(|(a, b)| a.to_bits() != b.to_bits())
-                {
-                    return invalid("encoded chunk does not decode to its input samples");
-                }
-                let mut s = IntervalStats::default();
-                s.add(chunk);
+            for (len, encoded, summary) in &rows {
                 ins.execute(params![
                     recording_id,
                     offset,
-                    chunk.len() as i64,
+                    *len as i64,
                     encoded,
-                    s.to_summary().as_slice()
+                    summary.as_slice()
                 ])?;
-                offset += chunk.len() as i64;
+                offset += *len as i64;
             }
         }
         tx.execute(
@@ -452,6 +507,62 @@ impl Store {
             items.join(",")
         ))
     }
+}
+
+impl Store {
+    /// The file's path as SQLite opened it (absolute), or an error for an in-memory database.
+    fn file_path(&self) -> Result<PathBuf> {
+        match self.conn.path() {
+            Some(p) if !p.is_empty() => Ok(PathBuf::from(p)),
+            _ => invalid("the storage guard needs a database file, not an in-memory database"),
+        }
+    }
+
+    /// The storage guard's view of the file's filesystem (#689): free and total bytes, the reserve, the file and
+    /// WAL sizes and the state. Cheap enough to poll (one statvfs and two stat calls).
+    pub fn storage_status(&self) -> Result<StorageStatus> {
+        let path = self.file_path()?;
+        let space = free_space(self.space, &path)?;
+        let size = |p: &Path| match std::fs::metadata(p) {
+            Ok(m) => Ok(m.len()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => invalid(format!("cannot read the size of {p:?}: {e}")),
+        };
+        let mut wal = path.clone().into_os_string();
+        wal.push("-wal");
+        Ok(StorageStatus::new(
+            space,
+            self.reserve.of(space.total),
+            size(&path)?,
+            size(Path::new(&wal))?,
+        ))
+    }
+
+    /// `Store::storage_status` as one JSON object.
+    pub fn storage_status_json(&self) -> Result<String> {
+        Ok(self.storage_status()?.to_json())
+    }
+}
+
+/// The storage guard's check before a write of about `payload` bytes (#689).
+fn check_space(
+    conn: &Connection,
+    reserve: guard::Reserve,
+    probe: guard::SpaceProbe,
+    path: &Path,
+    payload: u64,
+) -> Result<()> {
+    let page_size: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    let need = guard::commit_estimate(payload, page_size.max(512) as u64);
+    guard::check_reserve(free_space(probe, path)?, reserve, need)
+}
+
+fn free_space(probe: guard::SpaceProbe, path: &Path) -> Result<guard::Space> {
+    probe(path).map_err(|e| {
+        Error::Invalid(format!(
+            "cannot read the free space of the filesystem of {path:?}: {e}"
+        ))
+    })
 }
 
 fn check_interval(conn: &Connection, recording_id: &str, a: i64, b: i64, max: i64) -> Result<()> {

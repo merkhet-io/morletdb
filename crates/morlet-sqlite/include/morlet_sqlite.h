@@ -20,6 +20,13 @@ typedef struct morlet_sqlite_store morlet_sqlite_store;
 uint32_t morlet_sqlite_abi_version(void);
 size_t morlet_sqlite_last_error(char *buf, size_t cap);
 int32_t morlet_sqlite_open(const char *path, int32_t durability, morlet_sqlite_store **out);
+/* As open, with the storage guard (#689). Appends are refused ("storage reserve reached: ...") while they would
+ * leave less than min_free_bytes, or min_free_percent [0, 100) of the filesystem (the larger; 0 = none), free.
+ * Opening is refused when the file is on the same filesystem as any of the nforbid paths (NULL when nforbid is 0),
+ * or when a filesystem identity cannot be read. Unix only: elsewhere a guard option is refused. */
+int32_t morlet_sqlite_open_guarded(const char *path, int32_t durability, uint64_t min_free_bytes,
+                                   double min_free_percent, const char *const *forbid_filesystem_of, size_t nforbid,
+                                   morlet_sqlite_store **out);
 void morlet_sqlite_close(morlet_sqlite_store *store);
 int32_t morlet_sqlite_create_recording(morlet_sqlite_store *store, const char *recording_id, double sample_rate_hz,
                                        const char *channel, const char *unit, double sample_quantum,
@@ -39,6 +46,9 @@ int32_t morlet_sqlite_stats(morlet_sqlite_store *store, const char *recording_id
                             double *out);
 /* The recordings as JSON; *out_len gets the length. If *out_len >= cap, call again with a larger buffer. */
 int32_t morlet_sqlite_info_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
+/* {"free_bytes","total_bytes","reserve_bytes","file_bytes","wal_bytes","state"} as JSON, state "ok", "warning"
+ * (less than twice the reserve free) or "refusing" (less than the reserve free); same buffer convention. */
+int32_t morlet_sqlite_storage_status_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
 
 #ifdef __cplusplus
 }

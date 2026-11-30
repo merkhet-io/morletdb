@@ -13,6 +13,10 @@ crate-type = ["rlib", "cdylib"]
 morlet-core = { path = "../morlet-core" }
 rusqlite = { version = "0.37", features = ["bundled"] }
 
+[target.'cfg(unix)'.dependencies]
+# statvfs for the storage guard (#689)
+libc = "0.2.191"
+
 [lints]
 workspace = true
 

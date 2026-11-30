@@ -121,6 +121,75 @@ class LocalStoreTest(unittest.TestCase):
             self.assertEqual((iv.ref.start_sample, iv.ref.end_sample, iv.samples.tolist()), (1, 3, [2., 3.]))
             self.assertEqual(type(iv.ref.start_sample), int)
 
+    def _chunk_rows(self):
+        c = sqlite3.connect(self.path)
+        try:
+            return c.execute("SELECT recording_id, start_sample, sample_count, encoded FROM chunks "
+                             "ORDER BY 1, 2").fetchall()
+        finally:
+            c.close()
+
+    def test_storage_guard_reserve_refuses_without_a_change(self):
+        # #689: a reserve larger than any disk refuses every append; nothing changes and reads go on
+        x = np.arange(10_000, dtype=np.float64)
+        with morletdb.open(self.path) as db:
+            db.ingest("r", x, sample_rate_hz=1000, channel="x", unit="V")
+            st = db.storage_status()
+            self.assertEqual(set(st), {"free_bytes", "total_bytes", "reserve_bytes", "file_bytes", "wal_bytes",
+                                       "state"})
+            self.assertEqual((st["reserve_bytes"], st["state"]), (0, "ok"))
+            self.assertTrue(0 < st["free_bytes"] <= st["total_bytes"] and st["file_bytes"] > 0)
+        rows = self._chunk_rows()
+        with morletdb.open(self.path, min_free_bytes=2**64 - 1) as db:
+            with self.assertRaisesRegex(morletdb.StorageReserveError, r"^storage reserve reached: \d+ bytes free"):
+                db.append("r", 10_000, x)
+            with self.assertRaises(morletdb.StorageReserveError):
+                db.append_chunks("r", 10_000, x, [5000, 5000])
+            with self.assertRaises(morletdb.StorageReserveError):
+                db.ingest("q", x, sample_rate_hz=1000, channel="x", unit="V")
+            with self.assertRaises(morletdb.StorageReserveError):
+                db.ingest_empty("q", sample_rate_hz=1000, channel="x", unit="V")
+            self.assertEqual([r.recording_id for r in db.recordings()], ["r"])
+            self.assertEqual(db.recording("r").samples, 10_000)
+            self.assertEqual(db.read("r", 0, 10_000).samples.tobytes(), x.tobytes())
+            self.assertEqual(db.append("r", 0, x), 10_000)            # an identical replay stays a no-op
+            st = db.storage_status()
+            self.assertEqual((st["reserve_bytes"], st["state"]), (2**64 - 1, "refusing"))
+        self.assertEqual(self._chunk_rows(), rows)
+        # a percentage: 99.9 % of the disk is not free on any test machine
+        with morletdb.open(self.path, min_free_percent=99.9) as db:
+            with self.assertRaises(morletdb.StorageReserveError):
+                db.append("r", 10_000, x)
+        with morletdb.open(self.path, min_free_bytes=0, min_free_percent=0) as db:
+            self.assertEqual(db.append("r", 10_000, x), 20_000)
+
+    def test_storage_guard_placement(self):
+        # #689: a file on the same filesystem as a forbidden path is refused before it is created
+        for forbid in ([self.dir.name], [Path(self.dir.name)], ["/dev", self.dir.name]):
+            with self.assertRaisesRegex(morletdb.InvalidInputError, "same filesystem"):
+                morletdb.open(self.path, forbid_filesystem_of=forbid)
+            self.assertFalse(self.path.exists())
+        with self.assertRaisesRegex(morletdb.InvalidInputError, "cannot read the filesystem"):
+            morletdb.open(self.path, forbid_filesystem_of=[os.path.join(self.dir.name, "missing")])
+        if os.stat("/dev").st_dev != os.stat(self.dir.name).st_dev:
+            with morletdb.open(self.path, forbid_filesystem_of=["/dev"]) as db:
+                db.ingest("r", [1.0], sample_rate_hz=1, channel="x", unit="V")
+        with morletdb.open(self.path, forbid_filesystem_of=[]) as db:
+            self.assertEqual(db.storage_status()["state"], "ok")
+
+    def test_storage_guard_arguments_are_checked(self):
+        bad = [dict(min_free_bytes=-1), dict(min_free_bytes=2**64), dict(min_free_bytes=True),
+               dict(min_free_bytes=1.5), dict(min_free_bytes="1"), dict(min_free_percent=-1),
+               dict(min_free_percent=100), dict(min_free_percent=float("nan")), dict(min_free_percent=True),
+               dict(min_free_percent="5"), dict(forbid_filesystem_of="/"), dict(forbid_filesystem_of=Path("/")),
+               dict(forbid_filesystem_of=[b"/"]), dict(forbid_filesystem_of=["/\0x"]), dict(forbid_filesystem_of=5)]
+        for kw in bad:
+            with self.assertRaises(morletdb.InvalidInputError, msg=repr(kw)):
+                morletdb.open(self.path, **kw)
+        self.assertFalse(self.path.exists())
+        with morletdb.open(self.path, min_free_bytes=np.uint64(1), min_free_percent=np.float32(0.5)) as db:
+            self.assertGreaterEqual(db.storage_status()["reserve_bytes"], 1)
+
     def test_a_foreign_file_is_refused(self):
         other = Path(self.dir.name) / "other.db"
         c = sqlite3.connect(other)

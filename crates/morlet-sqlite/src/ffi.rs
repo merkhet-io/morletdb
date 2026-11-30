@@ -1,7 +1,7 @@
 //! C interface (ABI 1) for language bindings (the Python SDK loads it with ctypes). Every function returns 0 on
 //! success, -1 for invalid input or a refused operation, -2 for an SQLite error and -5 for an internal error
 //! (a caught panic); `morlet_sqlite_last_error` then gives the message of this thread's last failure.
-use crate::{Durability, Error, Store};
+use crate::{Durability, Error, OpenOptions, Store};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -77,16 +77,66 @@ pub unsafe extern "C" fn morlet_sqlite_open(
         if out.is_null() {
             return Err(Error::Invalid("out must not be NULL".into()));
         }
-        let d = match durability {
-            0 => Durability::Full,
-            1 => Durability::Normal,
-            _ => {
-                return Err(Error::Invalid(
-                    "durability must be 0 (full) or 1 (normal)".into(),
-                ))
-            }
-        };
+        let d = durability_of(durability)?;
         *out = Box::into_raw(Box::new(Store::open_with(text(path, "path")?, d)?));
+        Ok(())
+    })
+}
+
+fn durability_of(d: i32) -> crate::Result<Durability> {
+    match d {
+        0 => Ok(Durability::Full),
+        1 => Ok(Durability::Normal),
+        _ => Err(Error::Invalid(
+            "durability must be 0 (full) or 1 (normal)".into(),
+        )),
+    }
+}
+
+/// As `morlet_sqlite_open`, with the storage guard (#689): appends are refused while they would leave less than
+/// `min_free_bytes` (or `min_free_percent` of the filesystem, the larger; 0 = none) free, and opening is refused
+/// when the file is on the same filesystem as one of the `nforbid` paths in `forbid_filesystem_of`.
+///
+/// # Safety
+/// `path` is a NUL-terminated string; `forbid_filesystem_of` is NULL (with `nforbid` 0) or holds `nforbid`
+/// NUL-terminated strings; `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_open_guarded(
+    path: *const c_char,
+    durability: i32,
+    min_free_bytes: u64,
+    min_free_percent: f64,
+    forbid_filesystem_of: *const *const c_char,
+    nforbid: usize,
+    out: *mut *mut Store,
+) -> i32 {
+    run(|| {
+        if out.is_null() {
+            return Err(Error::Invalid("out must not be NULL".into()));
+        }
+        if forbid_filesystem_of.is_null() && nforbid > 0 {
+            return Err(Error::Invalid(
+                "forbid_filesystem_of must not be NULL".into(),
+            ));
+        }
+        let forbid = if nforbid == 0 {
+            vec![]
+        } else {
+            std::slice::from_raw_parts(forbid_filesystem_of, nforbid)
+                .iter()
+                .map(|&p| text(p, "forbid_filesystem_of path").map(std::path::PathBuf::from))
+                .collect::<crate::Result<Vec<_>>>()?
+        };
+        let options = OpenOptions {
+            durability: durability_of(durability)?,
+            min_free_bytes,
+            min_free_percent,
+            forbid_filesystem_of: forbid,
+        };
+        *out = Box::into_raw(Box::new(Store::open_with_options(
+            text(path, "path")?,
+            &options,
+        )?));
         Ok(())
     })
 }
@@ -263,6 +313,28 @@ pub unsafe extern "C" fn morlet_sqlite_info_json(
 ) -> i32 {
     run(|| {
         let s = store(h)?.info_json()?;
+        if out_len.is_null() {
+            return Err(Error::Invalid("out_len must not be NULL".into()));
+        }
+        *out_len = copy_out(&s, buf, cap);
+        Ok(())
+    })
+}
+
+/// The storage guard's status (`Store::storage_status_json`: free, total, reserve, file and WAL bytes, state) into
+/// `buf`, with the convention of `morlet_sqlite_info_json`.
+///
+/// # Safety
+/// `h` is a live handle; `buf` is NULL or writable for `cap` bytes; `out_len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_storage_status_json(
+    h: *mut Store,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let s = store(h)?.storage_status_json()?;
         if out_len.is_null() {
             return Err(Error::Invalid("out_len must not be NULL".into()));
         }

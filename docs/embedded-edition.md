@@ -65,7 +65,46 @@ whose raw samples a memory level removed cannot be exported (they are no longer 
 
 Rust: `morlet_sqlite::Store`. C and every language that calls C (C++, Go, .NET, LabVIEW, Node): the shared
 library with `include/morlet_sqlite.h` (ABI 1: open, create, append, append with chunk lengths, read, stats,
-recordings as JSON, last error); `tests/c/smoke.c` is a complete example.
+recordings as JSON, last error, and the storage guard's open and status); `tests/c/smoke.c` is a complete example.
+
+## Storage guard
+
+Off by default: without these options nothing is checked, as before. On edge devices two things matter, a disk
+that fills up and a file in the wrong place (#689).
+
+```python
+db = morletdb.open("/data/line3.morlet", min_free_bytes=2 << 30,        # keep 2 GiB free
+                   min_free_percent=5,                                   # or 5 % of the disk, the larger
+                   forbid_filesystem_of=["/"])                           # never on the system's filesystem
+db.storage_status()
+# {'free_bytes': ..., 'total_bytes': ..., 'reserve_bytes': ..., 'file_bytes': ..., 'wal_bytes': ..., 'state': 'ok'}
+```
+
+- **Reserve** (`min_free_bytes`, `min_free_percent`). Before an append or a new recording writes anything, the guard
+  estimates the bytes the commit needs: twice the encoded chunks and summaries (they are written to the WAL and,
+  at a checkpoint, to the table) plus eight pages. It refuses while the free space (statvfs `f_bavail`, what a
+  process without special rights may use) minus that estimate would fall below the reserve:
+  `storage reserve reached: N bytes free, reserve M bytes (this append needs about K bytes)` (Python:
+  `StorageReserveError`). A refused append changes nothing, an identical replay of stored samples stays a no-op,
+  and reads go on. If the free space cannot be read, writes are refused.
+- **Placement** (`forbid_filesystem_of`). Opening is refused, before the file is created, when the file's directory
+  (or an existing file) is on the same filesystem (device id) as one of the listed paths, for example `/` or the
+  mount point of the internal flash of a controller or gateway, where continuous recording wears the medium out.
+  If a filesystem identity cannot be read, opening is refused too.
+- **Status** (`storage_status()`, C `morlet_sqlite_storage_status_json`, Rust `Store::storage_status`): free and
+  total bytes, the reserve, the file and WAL sizes, and the state: `ok`, `warning` (less than twice the reserve
+  free) or `refusing` (less than the reserve free). An append can be refused in `ok` or `warning` too when its own
+  estimate does not fit. It reports no time until the reserve is reached: the library does not know the write
+  rate, so the caller estimates it from successive readings if needed. One statvfs and two stat calls, cheap to poll.
+
+Rust: `Store::open_with_options(path, &OpenOptions { durability, min_free_bytes, min_free_percent,
+forbid_filesystem_of })`. C: `morlet_sqlite_open_guarded(path, durability, min_free_bytes, min_free_percent,
+paths, npaths, &store)`. The guard is available on Linux and macOS; elsewhere a guard option is refused, not
+ignored. It needs a plain file path (not `:memory:` or a `file:` URI).
+
+**Not included: a ring buffer.** Deleting the oldest recordings automatically to stay within a budget deletes raw
+samples, which needs an explicit decision; the options are discussed in #689. Until then the guard only reports
+and refuses.
 
 ## Guarantees
 

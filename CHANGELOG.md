@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Embedded edition: storage guard (#689, experimental).** `morletdb.open(path, min_free_bytes=...,
+  min_free_percent=..., forbid_filesystem_of=[...])` refuses appends and new recordings that would leave less free
+  space than the reserve (`StorageReserveError`; nothing is written, reads go on), refuses to open a file on the
+  same filesystem as a forbidden path (fail closed), and `db.storage_status()` reports free and total bytes, the
+  reserve, the file and WAL sizes and a state (`ok`, `warning`, `refusing`). The same in Rust
+  (`Store::open_with_options`, `Store::storage_status`) and C (`morlet_sqlite_open_guarded`,
+  `morlet_sqlite_storage_status_json`, additions to ABI 1). Off by default; Linux and macOS only. No automatic
+  deletion: a ring buffer awaits a decision in #689 ([embedded edition](docs/embedded-edition.md#storage-guard)).
 - **The release image moves to PostgreSQL 18.** From the next release, `ghcr.io/merkhet-io/morletdb:<version>` is
   PostgreSQL 18.7, and `<version>-pg17` is the same release on PostgreSQL 17.12. Both are built and trialled on amd64
   and arm64, with SBOMs and build provenance. PostgreSQL 18 images keep their data under `/var/lib/postgresql` (in

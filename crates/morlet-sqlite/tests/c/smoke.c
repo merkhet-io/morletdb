@@ -33,6 +33,23 @@ int main(int argc, char **argv) {
     }
     if (morlet_sqlite_append(s, "bench-1/force", 5, x, 10, 4096, &end) != -1) return 1;   /* a gap is refused */
     morlet_sqlite_close(s);
+
+    /* storage guard (#689): a reserve larger than any disk refuses appends and changes nothing; reads go on */
+    const char *forbid[] = {"/dev"};
+    check(morlet_sqlite_open_guarded(argv[1], MORLET_SQLITE_DURABILITY_FULL, UINT64_MAX, 0.0, forbid, 1, &s),
+          "open_guarded");
+    if (morlet_sqlite_append(s, "bench-1/force", N, x, 10, 4096, &end) != -1) return 1;
+    char msg[512], status[512];
+    morlet_sqlite_last_error(msg, sizeof msg);
+    size_t len = 0;
+    check(morlet_sqlite_storage_status_json(s, status, sizeof status, &len), "storage_status_json");
+    check(morlet_sqlite_read(s, "bench-1/force", 0, N, y, N), "read while refusing");
+    if (strncmp(msg, "storage reserve reached", 23) != 0 || len >= sizeof status ||
+        strstr(status, "\"state\":\"refusing\"") == NULL) {
+        fprintf(stderr, "storage guard: %s / %s\n", msg, status);
+        return 1;
+    }
+    morlet_sqlite_close(s);
     printf("C smoke: PASS (%d samples, mean %.6f, rms %.6f)\n", N, st[3], st[4]);
     free(x);
     free(y);

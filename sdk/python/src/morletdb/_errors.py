@@ -21,6 +21,11 @@ class UnsupportedError(MorletError):
     """The connected server's pg_morlet version does not provide the operation."""
 
 
+class StorageReserveError(MorletError):
+    """An append was refused by the embedded edition's storage guard: it would leave less free space than the
+    reserve given on open. Nothing was written; reads go on."""
+
+
 class DatabaseError(MorletError):
     """Any other database error, with the server's message."""
 

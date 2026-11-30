@@ -344,7 +344,8 @@ output the fields are left out when not reported, so investigation output and ev
 `MorletError` is the base class: `InvalidInputError` (also a `ValueError`) for inputs the database cannot store
 or answer, `NotFoundError` for missing or invisible collections, recordings and intervals, `ConflictError`
 for changed replays, `UnsupportedError` for features the server's version lacks, `DatabaseError` otherwise.
-The psycopg exception is kept as `__cause__`.
+The psycopg exception is kept as `__cause__`. In the embedded edition, `StorageReserveError` is an append refused
+by the storage guard (`morletdb.open(..., min_free_bytes=...)`, [embedded edition](embedded-edition.md#storage-guard)).
 
 ## Limitations
 
