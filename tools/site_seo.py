@@ -104,12 +104,12 @@ def published(path):
                 return date.fromisoformat(str(modified)[:10]).isoformat()
         except ValueError:
             continue
-    upd = re.search(r'updated\s+' + DATE.pattern, dates.byline)
+    upd = re.search(r'updated\s+' + DATE.pattern, dates.byline, re.I)
     before_update = dates.byline[:upd.start()] if upd else dates.byline
     dated = [m for m in DATE.finditer(before_update) if m.group(3)]
     if not dated and not dates.byline.strip():        # no byline: the first dated match on the page
         dated = [m for m in DATE.finditer(path.read_text()) if m.group(3)][:1]
-    pub = next((d for d in (_iso(*m.groups()) for m in dated) if d), None)
+    pub = _iso(*dated[0].groups()) if dated else None     # the first date as written; invalid fails the check
     if pub is None:
         return None
     if upd:
