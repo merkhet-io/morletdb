@@ -6,6 +6,7 @@
 <title>MorletDB Studio</title>
 <meta name="morlet-write" content="">
 <meta name="morlet-session" content="">
+<meta name="morlet-base" content="">
 <style>
 :root {
   color-scheme: light;
@@ -257,8 +258,11 @@ const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n
 const SLOTS = ["--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
 const st = { coll: null, colls: [], recs: [], rec: null, view: [0, 0], data: null, ctx: null, sel: null, seg: null, drag: null, req: 0, pick: 0, acq: null, sib: [] };
 
+// The API's base: empty (relative to the page) unless the server runs under a base path, which it then gives here
+// absolutely, so the page works whether or not the proxy strips the prefix and whether or not the URL ends in "/".
+const API_BASE = document.querySelector('meta[name="morlet-base"]').content;
 async function get(path, params) {
-  const r = await fetch(path + "?" + new URLSearchParams(params));
+  const r = await fetch(API_BASE + path + "?" + new URLSearchParams(params));
   const body = await r.json();
   if (!r.ok) throw new Error(body.error || r.statusText);
   return body;
@@ -570,7 +574,7 @@ $("similarOut").onclick = (ev) => { const tr = ev.target.closest("tr.hit"); if (
 const TOKEN = document.querySelector('meta[name="morlet-write"]').content;
 if (TOKEN) $("labelbtn").hidden = false;
 async function post(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Token": TOKEN }, body: JSON.stringify(body) });
+  const r = await fetch(API_BASE + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Token": TOKEN }, body: JSON.stringify(body) });
   const out = await r.json(); if (!r.ok) throw new Error(out.error || r.statusText); return out;
 }
 function labelRange() {
@@ -928,7 +932,7 @@ async function ask(question) {
     sample_rate_hz: st.rec && st.rec.sample_rate_hz, unit: st.rec && st.rec.unit, samples: st.rec && st.rec.samples,
     analysed_interval: st.rec ? `[${a}, ${b})` : null, metadata: st.rec ? JSON.stringify(st.rec.metadata) : null };
   try {
-    const r = await fetch("api/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Session": SESSION },
+    const r = await fetch(API_BASE + "api/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Session": SESSION },
       body: JSON.stringify({ question, conversation: AI.conversation, context, api_key: $("aiKey").value || undefined,
         model: $("aiModel").value || undefined, level: $("aiLevel").value, fallback: $("aiFallback").checked }) });
     const out = await r.json(); if (gen !== AI.gen) return;   // New was pressed meanwhile: this answer is dropped

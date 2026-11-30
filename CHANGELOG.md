@@ -14,7 +14,7 @@
 
 - **Studio behind a reverse proxy (#690).** `tools/viewer/viewer.py` can now run behind a proxy that already logs
   people in:
-  - `--unix-socket PATH` listens on a Unix socket (mode 0660) instead of TCP.
+  - `--unix-socket PATH` listens on a Unix socket (mode 0660, `--socket-group` for the proxy's group) instead of TCP.
   - `--base-path /morlet` serves Studio under a prefix, whether or not the proxy strips it. The page now calls the API
     by relative paths.
   - `--auth jwt` verifies a bearer token (header or cookie) against a local public key, certificate or JWKS file:

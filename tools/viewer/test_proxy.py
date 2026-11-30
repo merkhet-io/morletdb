@@ -1,6 +1,7 @@
 """Studio behind a reverse proxy (#690): base path, Unix socket and delegated login (JWT or proxy header), plus the
 unchanged loopback and access-token modes. No database: the requests used here stop before any query
 (/api/assistant/status, the page, refusals)."""
+import base64
 import http.client
 import json
 import os
@@ -102,6 +103,7 @@ class LegacyModes(Served):
         status, _, page = self.request("GET", "/", self.host())
         self.assertEqual(status, 200)
         self.assertIn(b'get("api/collections"', page)
+        self.assertIn(b'<meta name="morlet-base" content="">', page)   # relative without a base path
         self.assertNotIn(b'"/api/', page)
 
     def test_access_token_beyond_loopback_is_unchanged(self):
@@ -119,6 +121,9 @@ class LegacyModes(Served):
         h = self.host()
         self.assertEqual(self.request("GET", "/apps/morlet/api/assistant/status", h)[0], 200)
         self.assertEqual(self.request("GET", "/api/assistant/status", h)[0], 200)   # the proxy stripped it
+        page = self.request("GET", "/apps/morlet/", h)[2]
+        self.assertIn(b'<meta name="morlet-base" content="/apps/morlet/">', page)   # absolute: prefix stripped or not
+        self.assertIn(b'<meta name="morlet-base" content="/apps/morlet/">', self.request("GET", "/", h)[2])
         status, headers, _ = self.request("GET", "/apps/morlet", h)
         self.assertEqual((status, headers["Location"]), (301, "/apps/morlet/"))
         self.assertEqual(self.request("GET", "/apps/morlet/", h)[0], 200)
@@ -139,6 +144,14 @@ class Configuration(unittest.TestCase):
         ]:
             with self.subTest(args=args), self.assertRaisesRegex(UsageError, msg):
                 configure(*args)
+
+    def test_loopback_is_decided_by_address(self):
+        self.assertTrue(viewer.is_loopback("127.0.0.2"))
+        self.assertTrue(viewer.is_loopback("::1"))
+        self.assertFalse(viewer.is_loopback("0.0.0.0"))
+        self.assertFalse(viewer.is_loopback("192.0.2.1"))
+        configure("--auth", "header", "--listen", "127.0.0.2")     # allowed: a loopback address
+        self.assertIsNone(viewer.Handler.access)
 
     def test_delegated_modes_drop_the_access_token(self):
         configure("--auth", "header", "--listen", "127.0.0.1")
@@ -163,6 +176,22 @@ class HeaderMode(Served):
         self.assertEqual(status, 200)
         self.assertIn(b"<html", page.lower())
 
+    def test_a_stale_socket_is_replaced_and_the_group_set(self):
+        path = os.path.join(self.tmp.name, "stale.sock")
+        dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        dead.bind(path)
+        dead.close()                       # the file stays, nobody listens: connecting is refused
+        group = __import__("grp").getgrgid(os.getgid()).gr_name
+        configure("--auth", "header", "--unix-socket", path, "--socket-group", group)
+        server = viewer.UnixHTTPServer(path, viewer.Handler, group)
+        self.addCleanup(server.server_close)
+        st = os.stat(path)
+        self.assertEqual((stat.S_IMODE(st.st_mode), st.st_gid), (0o660, os.getgid()))
+        with self.assertRaisesRegex(UsageError, "no group"):
+            configure("--auth", "header", "--unix-socket", path, "--socket-group", "no-such-group-morlet")
+        with self.assertRaisesRegex(UsageError, "needs --unix-socket"):
+            configure("--auth", "header", "--socket-group", group)
+
     def test_a_live_socket_is_not_replaced(self):
         self.start("--auth", "header", unix=True)
         with self.assertRaisesRegex(SystemExit, "another server"):
@@ -185,14 +214,14 @@ class HeaderMode(Served):
         self.assertEqual(status, 403)
         status, _, _ = self.request("POST", "/api/retract_label", {**editor, "Origin": "https://evil.example"}, body)
         self.assertEqual(status, 403)
-        # Past every guard the request reaches the database (none here), which fails as a server error would.
-        viewer.Handler.db = viewer.Database("host=/nonexistent dbname=x connect_timeout=1")
-        try:
-            status, _, _ = self.request("POST", "/api/retract_label", {**editor, "Origin": "https://studio.example"},
-                                        body)
-        except (ConnectionError, http.client.RemoteDisconnected):
-            status = "reached the database"
-        self.assertNotIn(status, (401, 403))
+        # Past every guard the request reaches the database: none here, so the connection error comes back as 400.
+        old_db = viewer.Handler.db
+        self.addCleanup(setattr, viewer.Handler, "db", old_db)
+        viewer.Handler.db = viewer.Database("host=/nonexistent-morlet-test dbname=x connect_timeout=1")
+        status, _, data = self.request("POST", "/api/retract_label", {**editor, "Origin": "https://studio.example"},
+                                       body)
+        self.assertEqual(status, 400)
+        self.assertIn("nonexistent-morlet-test", json.loads(data)["error"])
 
 
 @unittest.skipUnless(jwt, "needs PyJWT and cryptography (tools/viewer/requirements.txt)")
@@ -256,6 +285,11 @@ class JwtMode(Served):
                                 "realm_access": {"roles": ["viewer"]}}, ec_key, algorithm="ES256",
                                headers={"kid": "k2"})
         self.assertEqual(self.get(wrong_kid)[0], 401)
+        b64 = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b"=").decode()   # noqa: E731
+        for kid in (["k1"], {"k": 1}, 7):    # unhashable or not a string: refused, never a crash
+            forged = f'{b64({"alg": "ES256", "kid": kid})}.{b64({"preferred_username": "ana"})}.AAAA'
+            with self.subTest(kid=kid):
+                self.assertEqual(self.get(forged)[0], 401)
         no_user = jwt.encode({"exp": int(time.time()) + 300, "realm_access": {"roles": ["viewer"]}}, ec_key,
                              algorithm="ES256", headers={"kid": "k1"})
         self.assertEqual(self.get(no_user)[0], 401)
@@ -266,7 +300,12 @@ class JwtMode(Served):
                                                       serialization.NoEncryption()))
         sym = os.path.join(self.tmp.name, "sym.json")
         Path(sym).write_text(json.dumps({"keys": [{"kty": "oct", "k": "c2VjcmV0c2VjcmV0c2VjcmV0", "kid": "s"}]}))
-        for path, msg in [(priv, "private key"), (sym, "symmetric"), (os.path.join(self.tmp.name, "none"), "")]:
+        bad = os.path.join(self.tmp.name, "bad.json")
+        Path(bad).write_text(json.dumps({"keys": []}))
+        broken = os.path.join(self.tmp.name, "broken.json")
+        Path(broken).write_text("{not json")
+        for path, msg in [(priv, "private key"), (sym, "symmetric"), (os.path.join(self.tmp.name, "none"), ""),
+                          (bad, "JWKS"), (broken, "")]:
             with self.subTest(path=path), self.assertRaisesRegex(UsageError, "--jwt-key" + (f".*{msg}" if msg else "")):
                 configure("--auth", "jwt", "--jwt-key", path)
 

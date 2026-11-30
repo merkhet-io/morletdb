@@ -85,7 +85,10 @@ class JwtAuth:
         self._keys: dict[str | None, object] = {}
         stripped = text.lstrip()
         if stripped.startswith("{"):
-            jwks = jwt.PyJWKSet.from_dict(json.loads(text))
+            try:
+                jwks = jwt.PyJWKSet.from_dict(json.loads(text))
+            except jwt.PyJWTError as e:
+                raise ValueError(f"not a usable JWKS file: {e}") from None
             for k in jwks.keys:
                 if k.algorithm_name in ("HS256", "HS384", "HS512") or k.key_type == "oct":
                     raise ValueError("the JWKS file holds a symmetric key; only public keys are accepted")
@@ -119,6 +122,8 @@ class JwtAuth:
             kid = self._jwt.get_unverified_header(token).get("kid")
         except self._jwt.PyJWTError:
             raise AuthError(401, "malformed token") from None
+        if kid is not None and not isinstance(kid, str):
+            raise AuthError(401, "malformed token: kid must be a string")
         if kid not in self._keys:
             if len(self._keys) != 1:
                 raise AuthError(401, "token signed with an unknown key")

@@ -18,7 +18,9 @@ collections; all values go through query parameters.
 from __future__ import annotations
 
 import argparse
+import grp
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -371,8 +373,11 @@ class Handler(BaseHTTPRequestHandler):
     public_origins = ()   # Origin values a POST may come from in a delegated mode (default: the forwarded host)
     identity = None       # the delegated identity of the current request
 
+    listen: str = "127.0.0.1"
+
     def host_ok(self):
-        return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+        return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}",
+                                            f"{self.listen}:{self.port}")
 
     def origin_ok(self):
         """A POST's Origin, if the browser sends one, must be this server's. Loopback mode also checks the Host
@@ -471,7 +476,10 @@ class Handler(BaseHTTPRequestHandler):
             page = (HERE / "index.html").read_text().replace('<meta name="morlet-write" content="">',
                                                              f'<meta name="morlet-write" content="{self.token or ""}">'
                                                              ).replace('<meta name="morlet-session" content="">',
-                                                                       f'<meta name="morlet-session" content="{self.session}">')
+                                                                       f'<meta name="morlet-session" content="{self.session}">'
+                                                                       ).replace('<meta name="morlet-base" content="">',
+                                                                                 f'<meta name="morlet-base" content="'
+                                                                                 f'{self.base_path + "/" if self.base_path else ""}">')
             return self.send(200, page.encode(), "text/html; charset=utf-8")
         if not path.startswith("/api/"):
             return self.send(404, b"not found", "text/plain")
@@ -548,7 +556,7 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
     connect. A stale socket file is replaced; a live one (another server answers) or any other file is refused."""
     daemon_threads = True
 
-    def __init__(self, path: str, handler):
+    def __init__(self, path: str, handler, group: str | None = None):
         p = Path(path)
         if p.is_symlink() or p.exists():
             if not stat.S_ISSOCK(p.lstat().st_mode):
@@ -556,9 +564,12 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
             probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
                 probe.connect(str(p))
-                raise SystemExit(f"another server is listening on {path}")
-            except OSError:
+            except ConnectionRefusedError:   # nobody listens: a stale socket file
                 p.unlink()
+            except OSError as e:             # permissions or anything else: never remove what may be live
+                raise SystemExit(f"cannot check whether {path} is in use ({e}); remove it yourself if it is stale")
+            else:
+                raise SystemExit(f"another server is listening on {path}")
             finally:
                 probe.close()
         old = os.umask(0o117)
@@ -566,13 +577,31 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
             super().__init__(str(p), handler)
         finally:
             os.umask(old)
+        if group:
+            os.chown(p, -1, grp.getgrnam(group).gr_gid)
         os.chmod(p, 0o660)
+
+
+def is_loopback(host: str) -> bool:
+    """Whether every address the listen host resolves to is a loopback address (127.0.0.0/8, ::1)."""
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_loopback for i in infos)
+    except (OSError, ValueError):
+        return False
 
 
 def configure(a, error):
     """Checks the command line and sets up the handler (everything except the database). ``error`` reports a usage
     error and does not return."""
-    loopback = a.listen in ("127.0.0.1", "localhost", "::1")
+    loopback = is_loopback(a.listen)
+    if a.socket_group and not a.unix_socket:
+        error("--socket-group needs --unix-socket")
+    if a.socket_group:
+        try:
+            grp.getgrnam(a.socket_group)
+        except KeyError:
+            error(f"--socket-group: no group named {a.socket_group!r}")
     if a.base_path and not re.fullmatch(r"(/[A-Za-z0-9._~-]+)+", a.base_path):
         error("--base-path must look like /morlet or /apps/morlet (no trailing slash)")
     if a.unix_socket and a.auth == "none":
@@ -585,6 +614,7 @@ def configure(a, error):
     if a.auth == "none" and (a.public_origin or a.jwt_key or a.read_scope or a.label_scope):
         error("--public-origin, --jwt-key, --read-scope and --label-scope need --auth jwt or --auth header")
     Handler.port = a.port
+    Handler.listen = a.listen
     Handler.base_path = a.base_path or ""
     Handler.token = secrets.token_urlsafe(32) if a.allow_labels else None
     Handler.public_origins = tuple(a.public_origin or ())
@@ -627,6 +657,8 @@ def build_parser():
                    help="allow adding and retracting labels from the page (the only writes)")
     g = p.add_argument_group("behind a reverse proxy (#690)")
     g.add_argument("--unix-socket", metavar="PATH", help="listen on this Unix socket (mode 0660) instead of TCP")
+    g.add_argument("--socket-group", metavar="GROUP",
+                   help="give the socket to this group (the proxy's), so that the proxy can connect")
     g.add_argument("--base-path", metavar="/PREFIX", default="",
                    help="the path the proxy serves Studio under, for example /morlet; works whether or not the proxy "
                         "strips it")
@@ -667,7 +699,7 @@ def main():
     mode = "labels can be added and retracted" if a.allow_labels else "read-only"
     login = {"jwt": "bearer tokens", "header": f"the {a.user_header} header"}.get(a.auth)
     if a.unix_socket:
-        server = UnixHTTPServer(a.unix_socket, Handler)
+        server = UnixHTTPServer(a.unix_socket, Handler, a.socket_group)
         print(f"MorletDB Studio on unix:{a.unix_socket}{Handler.base_path}/ ({mode}; login by {login})", flush=True)
     else:
         server = ThreadingHTTPServer((a.listen, a.port), Handler)

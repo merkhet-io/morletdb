@@ -133,10 +133,15 @@ python tools/viewer/viewer.py --listen 127.0.0.1 --auth header --groups-header X
 ```
 
 - **Where it listens.**
-  - `--unix-socket PATH` creates the socket with mode 0660, so only its owner and group (the proxy) can connect. A
-    stale socket file is replaced; a live one, or any other file at that path, is refused.
+  - `--unix-socket PATH` creates the socket with mode 0660, so only its owner and group can connect. Mode alone does
+    not give the proxy access: run Studio as the proxy's user, or pass `--socket-group GROUP` (the proxy's group, of
+    which Studio's user must be a member), and make sure the proxy can enter the socket's directory. A stale socket
+    file (connection refused) is replaced; a live one, any other file at that path, or a socket that cannot be
+    checked is refused.
   - `--base-path /morlet` is the prefix the proxy serves Studio under. Requests work with or without the prefix (proxies
-    differ), and `/morlet` redirects to `/morlet/`. The page calls the API by relative paths.
+    differ), and `/morlet` redirects to `/morlet/` when the proxy passes it on. The page calls the API under the base
+    path, so it also works when the proxy strips the prefix and the address has no trailing slash. Without a base
+    path the page uses relative paths.
 - **`--auth jwt`.**
   - The token comes from `Authorization: Bearer …` or, with `--jwt-cookie NAME`, from a cookie.
   - `--jwt-key` is a PEM public key, a PEM certificate or a JWKS file, read at start; nothing is fetched over the
@@ -157,8 +162,8 @@ python tools/viewer/viewer.py --listen 127.0.0.1 --auth header --groups-header X
 - **What changes, and what doesn't.**
   - In these modes the login replaces the Host check and the access token: behind a proxy the Host is the proxy's
     name.
-  - Writes keep their other guards: the page's per-run token header, JSON, and an `Origin` matching `--public-origin`
-    (repeatable) or, without it, the forwarded host.
+  - Writes keep their other guards: the page's per-run token header and JSON. If the browser sends an `Origin`, it
+    must match `--public-origin` (repeatable) or, without it, the forwarded host.
   - The database connection is unchanged: reads are read-only sessions under the `DATABASE_URL` role. Labels are
     written under that role, so their author is the role, not the person who is logged in. Recording the person needs
     a SQL change (#690).
