@@ -52,6 +52,8 @@ window-weighted power of the segments: for stationary signals, such as noise, it
 equal it for any particular interval. A tone between two bins loses amplitude in every window except `flattop` (less than
 0.02 dB there; Hann loses about 1.4 dB). Use `flattop` to read amplitudes, `hann` to separate close frequencies.
 
+`window` is a reserved word in PostgreSQL: pass it by name with quotes, `"window" => 'flattop'`.
+
 **Segment.** Give at most one of:
 - `segment`: in samples;
 - `resolution_hz`: the smallest power of two with `rate / segment ≤ resolution_hz`;
@@ -102,14 +104,19 @@ The result row is that of `morlet_spectrum` without `trend_removal` (the envelop
 The interval's segments are placed as for the spectrum and grouped into at most `max_columns` (1 to 4,096) columns of
 consecutive segments. Each column is the averaged spectrum of its group: columns are never subsampled, so a short event
 still contributes to the column that holds it. A column with more than `max_bins` values (1 to 65,537) has adjacent
-bins summed in power: amplitudes as the root of the summed squares, densities as their sum. `bin_factor` says how many
-bins each value covers, and `bin_width_hz` is the width of one value. The last value covers the bins that remain, which
-can be fewer than `bin_factor`; it ends at half the sample rate. The work limits are 268,435,456 transformed samples per
+bins combined so that their power is kept: amplitudes (`amplitude`, `rms`) as the root of the summed squares, the
+amplitude carrying the run's power; densities (`psd`) as their sum divided by `bin_factor`, so that PSD values times
+`bin_width_hz` integrate to the same power as the unreduced spectrum (#672).
+`bin_factor` says how many bins each value covers, and `bin_width_hz` is the width of one value. The last value covers
+the bins that remain, which can be fewer than `bin_factor`; it ends at half the sample rate. Its density is still
+divided by the full `bin_factor`, so the sum stays exact, but it understates the density of those few bins. The work limits are 268,435,456 transformed samples per
 spectrogram and, as for one spectrum, 67,108,864 per column; with heavy overlap raise `max_columns` so that each column
 holds fewer segments.
 
 Each column reads only its own samples, so an interval may hold up to 67,108,864 samples, while one column spans at most
-4,194,304 (otherwise raise `max_columns`). Before bin reduction, a column equals `morlet_spectrum` of its own
+4,194,304 (otherwise raise `max_columns`). The whole requested interval is still checked like a read: samples after
+the last whole segment belong to no column, but an end past the recording, unavailable samples or an invisible
+recording raise the same errors as `morlet_spectrum` (#674). Before bin reduction, a column equals `morlet_spectrum` of its own
 `[start_sample, end_sample)` with the same arguments: with `max_bins` at or above `segment / 2 + 1` it is equal as
 returned, otherwise it is that spectrum reduced as above.
 

@@ -866,8 +866,8 @@ fn morlet_spectrum_step(segment: i32, overlap: f64) -> i32 {
     morlet_core::spectrum::segment_step(n, overlap) as i32
 }
 
-/// Welch spectrum of little-endian float64 samples (#661); `max_bins` > 0 sums power over adjacent bins until at most
-/// that many remain (`bin_factor` bins each). Used by `morlet_spectrum` and `morlet_spectrogram`.
+/// Welch spectrum of little-endian float64 samples (#661); `max_bins` > 0 combines adjacent bins until at most that many
+/// remain (`bin_factor` bins each), keeping their power (#672). Used by `morlet_spectrum` and `morlet_spectrogram`.
 #[pg_extern(immutable, parallel_safe, strict)]
 #[allow(clippy::too_many_arguments)]
 fn morlet_spectrum_raw(
@@ -5661,6 +5661,121 @@ END $$"#).unwrap();
         )
         .unwrap();
         assert_eq!(same, Some(true));
+    }
+
+    /// #672: reduced densities keep the integrated power; the expected 0.5 is the closed-form mean square of a
+    /// unit sine, not this implementation's sum. Also a tone in the shorter last run of bins.
+    #[pg_test]
+    fn spectrogram_bin_reduction_keeps_integrated_power() {
+        Spi::run(
+            "SELECT morlet_create_stream_collection('public','sgp');
+             SELECT morlet_start_recording('sgp','tone',1024,'vib','g','{}',extractor=>'none');
+             SELECT morlet_append_chunk('sgp','tone',0,ARRAY(SELECT sin(2*pi()*64*n/1024) FROM generate_series(0,1023) n));
+             SELECT morlet_start_recording('sgp','high',1024,'vib','g','{}',extractor=>'none');
+             SELECT morlet_append_chunk('sgp','high',0,ARRAY(SELECT sin(2*pi()*511*n/1024) FROM generate_series(0,1023) n))",
+        )
+        .unwrap();
+        for (rec, max_bins, factor) in [
+            ("tone", 513, 1),
+            ("tone", 100, 6),
+            ("tone", 60, 9),
+            ("high", 100, 6),
+        ] {
+            let ok = Spi::get_one_with_args::<bool>(
+                "SELECT bin_factor=$3 AND abs((SELECT sum(v) FROM unnest(spectrum) v)*bin_width_hz-0.5)<1e-12
+                 FROM morlet_spectrogram('sgp',$1,0,1024,segment=>1024,overlap=>0,\"window\"=>'rectangular',
+                   scaling=>'psd',max_bins=>$2)",
+                &[rec.into(), max_bins.into(), factor.into()],
+            )
+            .unwrap();
+            assert_eq!(ok, Some(true), "{rec} max_bins {max_bins}");
+        }
+        // amplitudes are unchanged: a bin-centred unit tone keeps amplitude 1 in its run
+        let amp = Spi::get_one::<bool>(
+            "SELECT abs(spectrum[11]-1)<1e-12 FROM morlet_spectrogram('sgp','tone',0,1024,segment=>1024,overlap=>0,
+               \"window\"=>'rectangular',max_bins=>100)",
+        )
+        .unwrap();
+        assert_eq!(amp, Some(true));
+    }
+
+    /// #674: the spectrogram checks the requested interval like every read: past the end, also past the last whole
+    /// segment, is refused; an exact end and a valid tail shorter than a segment are fine; for a non-owner role too.
+    #[pg_test]
+    fn spectrogram_checks_the_whole_requested_interval() {
+        Spi::run(
+            "CREATE FUNCTION pg_temp.spectral_error(q text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; RETURN ''; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
+             SELECT morlet_create_stream_collection('public','sge');
+             SELECT morlet_start_recording('sge','tone',1024,'vib','g','{}',extractor=>'none');
+             SELECT morlet_append_chunk('sge','tone',0,ARRAY(SELECT sin(2*pi()*64*n/1024) FROM generate_series(0,1023) n));
+             SELECT morlet_start_recording('sge','long',1024,'vib','g','{}',extractor=>'none');
+             SELECT morlet_append_chunk('sge','long',0,ARRAY(SELECT sin(n/5.0) FROM generate_series(0,1499) n));
+             SELECT morlet_start_recording('sge','hidden',1024,'vib','g','{}',extractor=>'none');
+             SELECT morlet_append_chunk('sge','hidden',0,array_fill(0::float8,ARRAY[1024]));
+             ALTER TABLE sge ENABLE ROW LEVEL SECURITY; CREATE POLICY sge_visible ON sge USING (recording_id<>'hidden');
+             CREATE ROLE sge_reader; GRANT SELECT ON sge, sge_chunks, sge_segments TO sge_reader;
+             GRANT EXECUTE ON FUNCTION pg_temp.spectral_error(text) TO sge_reader;
+             DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO sge_reader', pg_my_temp_schema()::regnamespace); END $$",
+        )
+        .unwrap();
+        for role in ["", "sge_reader"] {
+            if !role.is_empty() {
+                Spi::run(&format!("SET LOCAL ROLE {role}")).unwrap();
+            }
+            for (q, msg) in [
+                (
+                    "SELECT count(*) FROM morlet_spectrogram('sge','tone',0,1025,segment=>1024)",
+                    "exceeds recording length",
+                ),
+                (
+                    "SELECT count(*) FROM morlet_spectrum('sge','tone',0,1025,segment=>1024)",
+                    "exceeds recording length",
+                ),
+                (
+                    "SELECT count(*) FROM morlet_spectrogram('sge','long',0,1501,segment=>1024)",
+                    "exceeds recording length",
+                ),
+                (
+                    "SELECT count(*) FROM morlet_spectrogram('sge','tone',0,1024,segment=>1024)",
+                    "",
+                ),
+                // a valid tail shorter than a segment: no column of its own, and no error
+                (
+                    "SELECT count(*) FROM morlet_spectrogram('sge','long',0,1500,segment=>1024)",
+                    "",
+                ),
+            ] {
+                let err = Spi::get_one_with_args::<String>(
+                    "SELECT pg_temp.spectral_error($1)",
+                    &[q.into()],
+                )
+                .unwrap()
+                .unwrap();
+                assert!(
+                    if msg.is_empty() {
+                        err.is_empty()
+                    } else {
+                        err.contains(msg)
+                    },
+                    "{role} {q}: {err}"
+                );
+            }
+            let tail = Spi::get_one::<bool>(
+                "SELECT count(*)=1 AND max(end_sample)=1024 FROM morlet_spectrogram('sge','long',0,1500,segment=>1024)",
+            )
+            .unwrap();
+            assert_eq!(tail, Some(true), "{role}");
+        }
+        let hidden = Spi::get_one::<String>(
+            "SELECT pg_temp.spectral_error($$SELECT count(*) FROM morlet_spectrogram('sge','hidden',0,1025,segment=>1024)$$)",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            hidden.contains("does not exist or is not visible"),
+            "{hidden}"
+        );
+        Spi::run("RESET ROLE").unwrap();
     }
 
     /// #661: indicators against closed forms, band RMS of two tones, undefined values as NULL, and refusals.

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+SQL version 0.3.20, with an update script from 0.3.19: run `ALTER EXTENSION pg_morlet UPDATE` after installing. It
+replaces one function; tables are unchanged.
+
+- **Spectrogram: reduced densities keep the integrated power (#672).** With `scaling => 'psd'` and fewer `max_bins`
+  than bins, each value was the sum of the merged densities while `bin_width_hz` is the merged width, so integrating
+  overstated the power by `bin_factor`. Each value is now that sum divided by `bin_factor`. Amplitude and RMS values
+  are unchanged. The fix is in the library, so it applies as soon as the new version is installed.
+- **Spectrogram: the requested interval is checked like every read (#674).** An end past the recording was accepted
+  when it lay after the last whole segment; it is now refused with the raw read's error, as by `morlet_spectrum`. A
+  valid tail shorter than a segment still gives no column and no error.
+- **WinCC OA archive reader: a final read before completion (#673).** An acquisition was marked complete without
+  reading rows archived between the last ordinary poll and the end of the late-row window. Completion now needs one
+  read after that window, which stores what it finds and records completion in the same transaction.
+- **Docs:** `window` is a reserved word in PostgreSQL; the spectral docs show it quoted as a named argument.
+
 - **The viewer is named MorletDB Studio** in the README, docs and site. Its code stays in `tools/viewer`, and commands,
   paths and the Grafana link field are unchanged.
 
