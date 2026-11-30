@@ -1,7 +1,7 @@
 # Test-only image: the MorletDB release image plus TimescaleDB from Timescale's apt repository, for the bridge's
 # hypertable tests (test_bridge_timescale.py). Build it locally; never publish it: TimescaleDB's compression and
 # continuous aggregates are under the Timescale License, and MorletDB images do not include TimescaleDB.
-ARG MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:0.4.0-beta.8@sha256:5d6493c38126129d2c0adf25ebf17b90a91fd7d69b202f4a322b690e1396332e
+ARG MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:0.4.0-beta.9@sha256:92e649969eb2b044abe4a5496b068f066c714f8920c35c3f364de72bdf74302f
 FROM ${MORLET_IMAGE}
 ARG TIMESCALEDB_VERSION=2.32.1~debian12-1712
 RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
