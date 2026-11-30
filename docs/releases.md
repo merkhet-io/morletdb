@@ -184,7 +184,10 @@ a leading v; GHCR image tags do not.
   - **The chunk codec is the `grizzbit` crate** (Grizzbit 1 = chunk format versions 2 and 3); no byte changed.
   - The chunk format is unchanged; existing collections keep their layout.
 
-Releases target PostgreSQL 17 on Linux. From 0.3.3-alpha.1, the image is published for
+Releases up to 0.4.0-beta.9 target PostgreSQL 17 on Linux. Later release images are PostgreSQL 18
+(`<version>`, data mounted at `/var/lib/postgresql`) with a PostgreSQL 17 twin (`<version>-pg17`, data mounted at
+`/var/lib/postgresql/data`, for existing PostgreSQL 17 volumes); both are trialled like the main image. From
+0.3.3-alpha.1, the image is published for
 linux/amd64 and linux/arm64: each architecture is built natively on its own CI runner, trialled from a clean
 checkout, and the release tag is one multi-architecture index of the two (the per-architecture tags
 `<version>-amd64` and `<version>-arm64` remain). 0.3.2-alpha.1 and earlier are linux/amd64 only. The compose
@@ -219,6 +222,12 @@ into a clean environment and tested from the installed package, and a pure wheel
 other platforms; they are attached, checksummed and attested with the packages.
 PRs run the candidate trial without publishing. The standalone release Compose
 file contains no build directive, so the quickstart cannot compile a local image.
+
+When a release changes the image's PostgreSQL major (the first PostgreSQL 18 release, for example), the release PR
+moves every documented volume mount together with the image tag: README, the site's quickstarts, the docs and the
+example compose files. A PostgreSQL 17 image with a volume at `/var/lib/postgresql` writes its data to an unnamed
+volume instead, which `docker compose down` discards; a PostgreSQL 18 image refuses a mount at
+`/var/lib/postgresql/data`.
 
 Use a new prerelease version for every publication; never intentionally replace
 an existing release image/tag. Before retrying a failed publishing run, inspect

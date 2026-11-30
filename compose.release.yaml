@@ -9,8 +9,9 @@ services:
     ports:
       - "127.0.0.1:54329:5432"
     volumes:
-      # postgres 18 images keep data under /var/lib/postgresql (set MORLET_DATA_PATH for them)
-      - morlet-data:${MORLET_DATA_PATH:-/var/lib/postgresql/data}
+      # postgres 18 and later keep data under /var/lib/postgresql; set MORLET_DATA_PATH=/var/lib/postgresql/data
+      # for a PostgreSQL 17 image (the release's -pg17 tag, or releases up to 0.4.0-beta.9)
+      - morlet-data:${MORLET_DATA_PATH:-/var/lib/postgresql}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U morlet -d morlet"]
       interval: 2s

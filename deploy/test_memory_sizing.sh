@@ -30,7 +30,7 @@ check() {   # check <name> <expected> <docker run options...> -- <command...>
 	[ $# -gt 0 ] && shift
 	cmd=("$@")
 	cleanup
-	docker run -d --name "$N" -e POSTGRES_PASSWORD=test -v "$N:/var/lib/postgresql/data" \
+	docker run -d --name "$N" -e POSTGRES_PASSWORD=test -v "$N:${MORLET_DATA_PATH:-/var/lib/postgresql}" \
 		${opts[@]+"${opts[@]}"} "$IMAGE" ${cmd[@]+"${cmd[@]}"} >/dev/null
 	wait_ready
 	report "$name" "$want" "$(value)"

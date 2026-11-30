@@ -230,6 +230,20 @@ old cluster offline). With that, `--copy`, `--clone` and `--link` each gave byte
 anchors, identical search results, and kept row security and notifications; optimizer statistics come across.
 Container images and Debian's `pg_upgradecluster` were not tested.
 
+**A release image volume from PostgreSQL 17 to 18.** Release images after 0.4.0-beta.9 are PostgreSQL 18; their
+`-pg17` tag keeps PostgreSQL 17. A volume from 0.4.0-beta.9 or earlier holds a PostgreSQL 17 data directory: keep it
+on the `-pg17` tag, or dump it and restore it into a new PostgreSQL 18 volume, mounted at `/var/lib/postgresql`:
+
+```sh
+docker exec morletdb pg_dump -U morlet -Fc morlet > morlet.dump        # the old container, on the -pg17 tag
+docker run -d --name morletdb18 -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=morlet \
+  -v morletdb18-data:/var/lib/postgresql ghcr.io/merkhet-io/morletdb:<version>
+docker exec -i morletdb18 pg_restore -U morlet -d morlet --clean --if-exists < morlet.dump
+```
+
+The dump carries the extension, so the new database gets the same pg_morlet version. Run
+`ALTER EXTENSION pg_morlet UPDATE` afterwards if the new image has a newer SQL version.
+
 ## Known limits
 
 - **Not yet pilot-ready** by the Stage 2 plan's own criteria: the 2-hour stability run stopped at

@@ -123,7 +123,9 @@ The scripts in `extensions/pg_morlet/tests` find `pg_config` through `PG_CONFIG`
 - The functional CI covers Linux x86_64 (ubuntu-24.04). The release workflow builds and trials the
   release image natively on Linux x86_64 and arm64 (ubuntu-24.04-arm); macOS (development and the
   evaluation machine) is not tested in CI.
-- Release images (`deploy/Dockerfile`, `postgres:17.12-bookworm` from 0.4.0-beta.2; 0.4.0-beta.1 was built on 17.6) target PostgreSQL 17 on Linux, for amd64
+- Release images (`deploy/Dockerfile`): `postgres:17.12-bookworm` from 0.4.0-beta.2 to 0.4.0-beta.9 (0.4.0-beta.1 was
+  built on 17.6); later releases are `postgres:18.7-bookworm`, with a `-pg17` tag on 17.12 for existing PostgreSQL 17
+  volumes. Images are for Linux, amd64
   and, from 0.3.3-alpha.1, arm64. From 0.3.5-alpha.1, Debian packages (`deploy/Dockerfile.deb`) are built for
   PostgreSQL 17 and 18 on amd64 and arm64, against the PostgreSQL project's packages on Debian bookworm, and
   trialed there; for PostgreSQL 19 from 0.4.0-beta.2. Up to 0.4.0-beta.7 the packages required glibc 2.36

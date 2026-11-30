@@ -14,15 +14,27 @@ concurrency:
 jobs:
   # Each architecture is built natively on its own runner (no emulation), trialled from a clean checkout,
   # and pushed under an architecture tag. The release tag is then one multi-architecture index of the two.
+  # The release tag is PostgreSQL 18; <version>-pg17 is the same release on PostgreSQL 17, for existing PostgreSQL 17
+  # data directories (postgres 18 images keep data under /var/lib/postgresql, not /var/lib/postgresql/data).
   image:
     strategy:
       fail-fast: true
       matrix:
+        arch: [amd64, arm64]
+        pg: ['18', '17']
         include:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
+          - pg: '18'
+            pg_version: '18.7'
+            suffix: ''
+            data: /var/lib/postgresql
+          - pg: '17'
+            pg_version: '17.12'
+            suffix: '-pg17'
+            data: /var/lib/postgresql/data
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -32,6 +44,7 @@ jobs:
       publish: ${{ steps.publish.outputs.value }}
     env:
       MORLET_PLATFORM: linux/${{ matrix.arch }}
+      MORLET_DATA_PATH: ${{ matrix.data }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate prerelease identifier
@@ -68,6 +81,9 @@ jobs:
           context: .
           file: deploy/Dockerfile
           platforms: linux/${{ matrix.arch }}
+          build-args: |
+            PG_MAJOR=${{ matrix.pg }}
+            PG_VERSION=${{ matrix.pg_version }}
           load: true
           tags: morletdb:candidate
           labels: |
@@ -75,13 +91,13 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
             org.opencontainers.image.licenses=Apache-2.0
-          cache-from: type=gha,scope=alpha-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=alpha-${{ matrix.arch }}
+          cache-from: type=gha,scope=alpha-pg${{ matrix.pg }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=alpha-pg${{ matrix.pg }}-${{ matrix.arch }}
       # syft from its container image (pinned by digest), not from GitHub release downloads, which failed for hours on
       # 2026-11-08 (HTTP 504 for the arm64 archive). Same tool and version as anchore/sbom-action used before.
       - name: Software bill of materials of the candidate (SPDX)
         env:
-          SBOM: morletdb-${{ steps.version.outputs.value }}-${{ matrix.arch }}.spdx.json
+          SBOM: morletdb-${{ steps.version.outputs.value }}${{ matrix.suffix }}-${{ matrix.arch }}.spdx.json
         run: |
           for _ in 1 2 3; do docker pull -q anchore/syft:v1.42.3@sha256:5999d209a342e55e9edf70bf8930fb5b86d8f2a783fa401178372c50e21b1d36 && break; sleep 30; done
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" \
@@ -90,8 +106,8 @@ jobs:
       - name: Keep the SBOM for the release
         uses: actions/upload-artifact@v4
         with:
-          name: sbom-${{ matrix.arch }}
-          path: morletdb-${{ steps.version.outputs.value }}-${{ matrix.arch }}.spdx.json
+          name: sbom${{ matrix.suffix }}-${{ matrix.arch }}
+          path: morletdb-${{ steps.version.outputs.value }}${{ matrix.suffix }}-${{ matrix.arch }}.spdx.json
           if-no-files-found: error
       - name: Memory sizing under small container limits (#466)
         env:
@@ -125,8 +141,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker tag morletdb:candidate "$image:$VERSION-${{ matrix.arch }}"
-          docker push "$image:$VERSION-${{ matrix.arch }}"
+          docker tag morletdb:candidate "$image:$VERSION${{ matrix.suffix }}-${{ matrix.arch }}"
+          docker push "$image:$VERSION${{ matrix.suffix }}-${{ matrix.arch }}"
 
   # Debian packages for existing servers: one per PostgreSQL major and architecture, built natively,
   # installed with apt into a clean official postgres image (Debian bookworm, PostgreSQL project packages)
@@ -330,6 +346,7 @@ jobs:
       attestations: write
     outputs:
       digest: ${{ steps.index.outputs.digest }}
+      digest17: ${{ steps.index.outputs.digest17 }}
       version: ${{ steps.index.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -347,12 +364,21 @@ jobs:
           docker buildx imagetools create -t "$image:$version" "$image:$version-amd64" "$image:$version-arm64"
           digest=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}' | jq -r .digest)
           docker buildx imagetools inspect "$image:$version"
-          { echo "digest=$image@$digest"; echo "name=$image"; echo "sha=$digest"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          docker buildx imagetools create -t "$image:$version-pg17" "$image:$version-pg17-amd64" "$image:$version-pg17-arm64"
+          digest17=$(docker buildx imagetools inspect "$image:$version-pg17" --format '{{json .Manifest}}' | jq -r .digest)
+          { echo "digest=$image@$digest"; echo "name=$image"; echo "sha=$digest"; echo "version=$version"
+            echo "digest17=$image@$digest17"; echo "sha17=$digest17"; } >> "$GITHUB_OUTPUT"
       - name: Build provenance attestation for the release index
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ steps.index.outputs.name }}
           subject-digest: ${{ steps.index.outputs.sha }}
+          push-to-registry: true
+      - name: Build provenance attestation for the PostgreSQL 17 index
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.index.outputs.name }}
+          subject-digest: ${{ steps.index.outputs.sha17 }}
           push-to-registry: true
 
   registry-trial:
@@ -360,15 +386,22 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
+        arch: [amd64, arm64]
+        pg: ['18', '17']
         include:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
+          - pg: '18'
+            data: /var/lib/postgresql
+          - pg: '17'
+            data: /var/lib/postgresql/data
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      MORLET_IMAGE: ${{ needs.publish.outputs.digest }}
+      MORLET_IMAGE: ${{ matrix.pg == '17' && needs.publish.outputs.digest17 || needs.publish.outputs.digest }}
+      MORLET_DATA_PATH: ${{ matrix.data }}
       MORLET_PLATFORM: linux/${{ matrix.arch }}
       COMPOSE_PROJECT_NAME: registry-trial
     steps:
@@ -445,6 +478,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.publish.outputs.version }}
           DIGEST: ${{ needs.publish.outputs.digest }}
+          DIGEST17: ${{ needs.publish.outputs.digest17 }}
           EXT_DIGEST18: ${{ needs.extension-publish.outputs.digest18 }}
           EXT_DIGEST19: ${{ needs.extension-publish.outputs.digest19 }}
         run: |
@@ -454,7 +488,8 @@ jobs:
           awk -v h="## $VERSION" '$0==h{f=1;next} f&&/^## /{exit} f' CHANGELOG.md > changelog-section.md
           test -s changelog-section.md || { echo "::error::CHANGELOG.md has no section '## $VERSION'"; exit 1; }
           # shellcheck disable=SC2016  # the backticks are Markdown in the release notes, not command substitution
-          { cat changelog-section.md; printf '\nFull changelog: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"; printf '\nImage: %s (linux/amd64 and linux/arm64)\nCommit: %s\n' "$DIGEST" "$GITHUB_SHA"
+          { cat changelog-section.md; printf '\nFull changelog: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"; printf '\nImage: %s (PostgreSQL 18; linux/amd64 and linux/arm64)\nCommit: %s\n' "$DIGEST" "$GITHUB_SHA"
+            printf 'PostgreSQL 17 image, for existing PostgreSQL 17 data directories (mounted at /var/lib/postgresql/data): %s (tag %s-pg17)\n' "$DIGEST17" "$VERSION"
             printf 'SBOMs (SPDX): attached. Verify the build provenance with: gh attestation verify oci://%s --owner %s\n' "$DIGEST" "$GITHUB_REPOSITORY_OWNER"
             printf '\nDebian packages for existing PostgreSQL 17, 18 and 19 servers (PostgreSQL project packages on Debian bookworm; amd64, arm64), each installed with apt and trialled before release: `sudo apt install ./postgresql-<major>-pg-morlet_<version>_<arch>.deb` (<major> = the PostgreSQL major of the server), then `CREATE EXTENSION pg_morlet`. Checksums: SHA256SUMS. Verify with: gh attestation verify <file>.deb --owner %s\n' "$GITHUB_REPOSITORY_OWNER"
             printf '\nPython SDK wheels: with the native decoder for compressed transfer on Linux x86-64 and arm64 (manylinux: the glibc version in the file name or later) and macOS 11+ on arm64, and a pure wheel for every other platform, which reads raw samples (same results, slower long reads). Install with: `pip install morletdb-<version>-<platform>.whl`. The platform wheels include the embedded edition (experimental): `morletdb.open("x.morlet")`.\n'
