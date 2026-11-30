@@ -32,6 +32,7 @@ BATCH = 262_144
 _NAMES = {"darwin": "libmorlet_sqlite.dylib", "win32": "morlet_sqlite.dll"}
 _P, _C, _D, _I64 = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double, ctypes.c_int64
 _I64_MAX = 2**63 - 1
+MAX_READ = 1 << 24      # crates/morlet-sqlite MAX_READ: the most samples one read returns
 
 
 def _cstr(name: str, value: Any) -> bytes:
@@ -41,7 +42,10 @@ def _cstr(name: str, value: Any) -> bytes:
         raise InvalidInputError(f"{name} must be a str")
     if "\0" in value:
         raise InvalidInputError(f"{name} must not contain a NUL character")
-    return value.encode()
+    try:
+        return value.encode()
+    except UnicodeEncodeError:
+        raise InvalidInputError(f"{name} is not valid Unicode (a lone surrogate)") from None
 
 
 def _sample(name: str, value: Any) -> int:
@@ -129,7 +133,7 @@ class LocalStore:
         if durability not in ("full", "normal"):
             raise InvalidInputError("durability must be 'full' or 'normal'")
         raw = _path(path)
-        self.path = str(path)
+        self.path = os.fsdecode(raw)      # the file actually opened, also for a PathLike whose str() differs
         self._h = _P()
         _check(_lib().morlet_sqlite_open(raw, 0 if durability == "full" else 1,
                                          ctypes.byref(self._h)))
@@ -225,6 +229,8 @@ class LocalStore:
         if end_sample <= start_sample:
             raise InvalidInputError("end_sample must be greater than start_sample")
         # the recording's end bounds the allocation: an interval past it is refused like the native read does
+        if end_sample - start_sample > MAX_READ:
+            raise InvalidInputError(f"a read returns at most {MAX_READ} samples")
         rec = self.recording(recording_id)
         if end_sample > rec.samples:
             raise InvalidInputError("the interval extends past the end of the recording")

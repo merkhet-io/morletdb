@@ -76,8 +76,22 @@ class LocalStoreTest(unittest.TestCase):
             rec = db.ingest("pumpe-7/beschleunigung-ä", [1.], sample_rate_hz=1, channel="ä", unit="m/s²",
                             metadata={"note": "a\0b"})
             self.assertEqual((rec.channel, rec.unit, rec.metadata["note"]), ("ä", "m/s²", "a\0b"))
+            with self.assertRaisesRegex(morletdb.InvalidInputError, "surrogate"):
+                db.read("lone-\ud800", 0, 1)
         with self.assertRaisesRegex(morletdb.InvalidInputError, "NUL"):
             morletdb.open(str(self.path) + "\0other")
+
+        class Labelled(os.PathLike):            # str() differs from the path actually opened
+            def __init__(self, p):
+                self.p = p
+
+            def __fspath__(self):
+                return self.p
+
+            def __str__(self):
+                return "somewhere-else"
+        with morletdb.open(Labelled(str(self.path))) as db:
+            self.assertEqual((db.path, db.recording("target").collection), (str(self.path), str(self.path)))
 
     def test_sample_coordinates_outside_int64_are_refused(self):
         # #676: ctypes wrapped 2**64 + 2 to 2, so the append landed at sample 2 and the read returned [0, 2).
@@ -95,6 +109,8 @@ class LocalStoreTest(unittest.TestCase):
                 db.append("target", 2**63 - 1, [3.])
             # a huge but representable end is refused before allocating
             with self.assertRaisesRegex(morletdb.InvalidInputError, "past the end"):
+                db.read("target", 0, 1 << 24)
+            with self.assertRaisesRegex(morletdb.InvalidInputError, "at most"):
                 db.read("target", 0, 2**63 - 1)
             self.assertEqual(db.recording("target").samples, 2)
             self.assertEqual(db.read("target", 0, 2).samples.tolist(), [1., 2.])
