@@ -6,7 +6,8 @@ script is stale)
 every read, also the samples after the last whole segment. Its definition is taken verbatim from the generated schema,
 so tests/upgrade.sh and tests/upgrade_from_release.sh find an upgraded catalog equal to a fresh 0.3.20 installation.
 It also replaces morlet_time_to_samples (#677): operands are widened to numeric before
-subtracting, and a sample beyond bigint fails with its own message. The reduced densities of #672 are computed in the library and need no SQL change. No table changes. The scripts of
+subtracting, and a sample beyond bigint fails with its own message. And morlet_append_acquisition_raw (#682):
+roles and samples must have subscripts from 1, and a member append that returns NULL fails the whole append. The reduced densities of #672 are computed in the library and need no SQL change. No table changes. The scripts of
 earlier steps are frozen."""
 import re
 import sys
@@ -21,7 +22,7 @@ assert "default_version = '0.3.20'" in control, "control file"
 
 C_FUNCTIONS = ()
 NEW = ()
-REPLACED = ("morlet_spectrogram", "morlet_time_to_samples")
+REPLACED = ("morlet_spectrogram", "morlet_time_to_samples", "morlet_append_acquisition_raw")
 
 
 def definitions(name, replace):

@@ -7031,6 +7031,82 @@ END $$"#).unwrap();
     }
 
     #[pg_test]
+    fn sync_append_refuses_arrays_not_subscripted_from_one() {
+        // #682: roles and samples pair by subscript; with '[5:6]={i,v}' both lookups were NULL and the append
+        // returned NULL with nothing stored, and a conflicting retry "succeeded" the same way.
+        Spi::run("SELECT morlet_create_stream_collection('public','sy'); SELECT morlet_enable_acquisitions('sy');
+          SELECT morlet_enable_sync('sy')").unwrap();
+        sync_err_helper();
+        Spi::run(
+            "SELECT morlet_start_recording('sy',r,1000,c,u,'{}',512,256,'zscore','none')
+               FROM (VALUES ('e-v','V','V'),('e-i','I','A')) x(r,c,u);
+             SELECT morlet_create_acquisition('sy','e','M1');
+             SELECT morlet_add_acquisition_channel('sy','e','e-v','v');
+             SELECT morlet_add_acquisition_channel('sy','e','e-i','i');
+             SELECT morlet_declare_sync('sy','e',1000)",
+        )
+        .unwrap();
+        let ends = || {
+            Spi::get_one::<String>(
+                "SELECT string_agg(recording_id||'='||coalesce(checkpoint->>'end','-'),' ' ORDER BY recording_id) FROM sy",
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let msg = "roles and samples must be one-dimensional arrays of the same length, with subscripts from 1";
+        let (a, b) = (
+            "morlet_float8_le_bytes(ARRAY[1.,2.]::float8[])",
+            "morlet_float8_le_bytes(ARRAY[3.,4.]::float8[])",
+        );
+        // disjoint, 0-based and negative roles bounds; shifted samples bounds; both shifted alike
+        for (roles, samples) in [
+            (
+                "'[5:6]={i,v}'::text[]".to_string(),
+                format!("ARRAY[{a},{b}]"),
+            ),
+            (
+                "'[0:1]={v,i}'::text[]".to_string(),
+                format!("ARRAY[{a},{b}]"),
+            ),
+            (
+                "'[-1:0]={i,v}'::text[]".to_string(),
+                format!("ARRAY[{a},{b}]"),
+            ),
+            (
+                "ARRAY['i','v']".to_string(),
+                "'[2:3]={abcdefgh,ijklmnop}'::bytea[]".to_string(),
+            ),
+            (
+                "'[5:6]={i,v}'::text[]".to_string(),
+                "'[5:6]={abcdefgh,ijklmnop}'::bytea[]".to_string(),
+            ),
+        ] {
+            let q = format!("SELECT morlet_append_acquisition_raw('sy','e',0,{roles},{samples})");
+            assert_eq!(sy_err(&q), msg, "{roles} / {samples}");
+        }
+        assert_eq!(ends(), "e-i=0 e-v=0");
+        // an ordinary append, reordered roles, still works; a conflicting retry with shifted bounds is refused
+        assert_eq!(
+            Spi::get_one::<i64>(&format!(
+                "SELECT morlet_append_acquisition_raw('sy','e',0,ARRAY['v','i'],ARRAY[{b},{a}])"
+            ))
+            .unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            sy_err(&format!("SELECT morlet_append_acquisition_raw('sy','e',0,'[5:6]={{i,v}}'::text[],ARRAY[{b},{a}])")),
+            msg
+        );
+        assert_eq!(ends(), "e-i=2 e-v=2");
+        assert_eq!(
+            Spi::get_one::<String>("SELECT string_agg(role||':'||array_to_string(morlet_float8_from_le_bytes(samples),','),' ' ORDER BY role) FROM morlet_read_sync_raw('sy','e',0,2)")
+                .unwrap()
+                .unwrap(),
+            "i:1,2 v:3,4"
+        );
+    }
+
+    #[pg_test]
     fn sync_groups_refuse_partial_changes_and_fail_closed() {
         Spi::run("SELECT morlet_create_stream_collection('public','sy'); SELECT morlet_enable_acquisitions('sy');
           SELECT morlet_enable_sync('sy')").unwrap();

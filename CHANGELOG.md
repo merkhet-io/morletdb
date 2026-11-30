@@ -3,8 +3,12 @@
 ## Unreleased
 
 SQL version 0.3.20, with an update script from 0.3.19: run `ALTER EXTENSION pg_morlet UPDATE` after installing. It
-replaces two functions; tables are unchanged.
+replaces three functions; tables are unchanged.
 
+- **Synchronous append: arrays must be subscripted from 1 (#682).** `morlet_append_acquisition_raw` paired `roles`
+  and `samples` by subscript, so arrays with other lower bounds (such as `'[5:6]={i,v}'`) found no samples, stored
+  nothing and returned NULL; a conflicting retry was accepted the same way. Such arrays are now refused, and a member
+  append that returns no end fails the whole append.
 - **Time conversion: no overflow between distant timestamps (#677).** `morlet_time_to_samples` subtracted two bigint
   nanosecond values before widening them, so timestamps of opposite sign far from zero failed with "bigint out of
   range" although every argument and the result fit. The operands are now widened first. A sample index beyond
@@ -23,6 +27,13 @@ replaces two functions; tables are unchanged.
 
 - **The viewer is named MorletDB Studio** in the README, docs and site. Its code stays in `tools/viewer`, and commands,
   paths and the Grafana link field are unchanged.
+
+Importer (`tools/ingest/morlet_import.py`):
+
+- **A truncated WAV file is refused (#681).** Python's `wave` returns fewer frames than the header declares without
+  an error, so a file cut at a frame boundary imported as a complete recording (exit 0, status "complete"). The
+  reader now compares the bytes read with the declared frame count and fails, also for a dry run, naming the
+  declared and available frames and any partial frame.
 
 Python SDK, embedded edition (`morletdb.open`):
 

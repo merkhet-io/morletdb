@@ -76,6 +76,50 @@ class Readers(unittest.TestCase):
             w.setnchannels(1); w.setsampwidth(1); w.setframerate(8000); w.writeframes(bytes([0, 128, 255]))
         self.assertEqual(mi.recordings(p, opts())[0].samples.tolist(), [-128, 0, 127])
 
+    def test_a_truncated_wav_is_refused(self):
+        # #681: wave returns fewer bytes without an error; the header still declares every frame.
+        for ch in (1, 2):
+            for width in (1, 2, 3, 4):
+                p = self.tmp / f"t{ch}{width}.wav"
+                with wave.open(str(p), "wb") as w:
+                    w.setnchannels(ch); w.setsampwidth(width); w.setframerate(4096)
+                    w.writeframes(bytes(range(256)) * (100 * ch * width // 256) + bytes(100 * ch * width % 256))
+                full = p.read_bytes()
+                self.assertEqual(sum(r.samples.size for r in mi.recordings(p, opts())), 100 * ch)   # control
+                frame = ch * width
+                for cut, want in ((40 * frame, "declares 100 frames, the file holds 60$"),
+                                  (40 * frame - 1, "declares 100 frames, the file holds 60 and 1 bytes of a partial frame")):
+                    if frame == 1 and cut != 40:       # one-byte frames have no partial frame
+                        continue
+                    p.write_bytes(full[:-cut])
+                    with self.assertRaisesRegex(ValueError, "truncated WAV: the header " + want, msg=f"{ch}ch {width}B"):
+                        mi.recordings(p, opts())
+                p.write_bytes(full)
+        # a data chunk whose declared size is not a whole number of frames (wave floors it silently)
+        p = self.tmp / "odd.wav"
+        with wave.open(str(p), "wb") as w:
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(4096); w.writeframes(bytes(400))
+        b = bytearray(p.read_bytes())
+        at = b.index(b"data")
+        b[at + 4:at + 8] = (402).to_bytes(4, "little")
+        b[4:8] = (len(b) + 2 - 8).to_bytes(4, "little")
+        p.write_bytes(bytes(b) + bytes(2))
+        with self.assertRaisesRegex(ValueError, "declares 402 bytes, not a whole number of 4-byte frames"):
+            mi.recordings(p, opts())
+        # the command line, dry run or import, fails before any connection
+        p = self.tmp / "short.wav"
+        with wave.open(str(p), "wb") as w:
+            w.setparams((1, 2, 4096, 0, "NONE", "not compressed"))
+            w.writeframes(np.arange(100, dtype="<i2").tobytes())
+        p.write_bytes(p.read_bytes()[:-80])
+        for extra in (["--dry-run"], ["--create", "--no-build"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), mock.patch.dict("sys.modules", {"psycopg": None}):
+                rc = mi.main([str(p), "--collection", "public.x", *extra])
+            self.assertEqual(rc, 1, extra)
+            self.assertEqual(json.loads(err.getvalue())["status"], "failed")
+            self.assertIn("truncated WAV", err.getvalue())
+
     def test_edf_physical_values_and_quantum(self):
         d = np.array([-2048, 0, 2047, 100, -3] * 20, np.int16)
         ann = np.zeros(20 * 4, np.int16)
