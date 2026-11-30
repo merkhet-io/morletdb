@@ -220,8 +220,26 @@ fn contains(have: &Value, want: &Value) -> bool {
         (Value::Array(h), Value::Array(w)) => {
             w.iter().all(|wv| h.iter().any(|hv| contains(hv, wv)))
         }
-        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Number(a), Value::Number(b)) => same_number(a, b),
         _ => have == want,
+    }
+}
+
+/// Numeric equality as jsonb's: exact for integers of any size (no rounding through f64), and 1 equals 1.0.
+fn same_number(a: &serde_json::Number, b: &serde_json::Number) -> bool {
+    fn int(n: &serde_json::Number) -> Option<i128> {
+        n.as_i64()
+            .map(i128::from)
+            .or_else(|| n.as_u64().map(i128::from))
+    }
+    fn float_as_int(x: f64) -> Option<i128> {
+        (x.is_finite() && x.fract() == 0.0 && x.abs() < 1.7e38).then_some(x as i128)
+    }
+    match (int(a), int(b)) {
+        (Some(x), Some(y)) => x == y,
+        (Some(x), None) => b.as_f64().and_then(float_as_int) == Some(x),
+        (None, Some(y)) => a.as_f64().and_then(float_as_int) == Some(y),
+        (None, None) => a.as_f64() == b.as_f64(),
     }
 }
 
@@ -334,7 +352,7 @@ impl Plan {
     }
 }
 
-pub fn plan(conn: &Connection, policy: &Policy, now_ns: i64) -> Result<Plan> {
+pub(crate) fn plan(conn: &Connection, policy: &Policy, now_ns: i64) -> Result<Plan> {
     let recs = load(conn)?;
     let mut deleted = vec![false; recs.len()];
     let mut deletions = Vec::new();
@@ -436,8 +454,15 @@ pub fn plan(conn: &Connection, policy: &Policy, now_ns: i64) -> Result<Plan> {
     })
 }
 
-/// Deletes what `plan` lists, in the caller's transaction, and logs each deletion.
-pub fn apply(tx: &Transaction, plan: &Plan) -> Result<()> {
+/// Deletes what `plan` lists and logs each deletion, in the caller's transaction. Only `Store::apply_retention`
+/// calls it, with a plan made in that same transaction, so pins, `keep`, `min_keep` and `min_idle_s` hold for the
+/// data it deletes.
+pub(crate) fn apply(tx: &Transaction, plan: &Plan) -> Result<()> {
+    let run_id: i64 = tx.query_row(
+        "SELECT coalesce(max(run_id), 0) + 1 FROM retention_log",
+        [],
+        |r| r.get(0),
+    )?;
     for d in &plan.deletions {
         tx.execute(
             "DELETE FROM chunks WHERE recording_id = ?1",
@@ -448,12 +473,20 @@ pub fn apply(tx: &Transaction, plan: &Plan) -> Result<()> {
             [&d.recording_id],
         )?;
         tx.execute(
-            "INSERT INTO retention_log(run_ns, policy_version, recording_id, rule, reason, samples, bytes, recording)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![plan.now_ns, plan.policy_version, d.recording_id, d.rule, d.reason, d.samples, d.bytes, d.row],
+            "INSERT INTO retention_log(run_id, run_ns, policy_version, recording_id, rule, reason, samples, bytes,
+                                       recording)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![run_id, plan.now_ns, plan.policy_version, d.recording_id, d.rule, d.reason, d.samples, d.bytes, d.row],
         )?;
     }
     Ok(())
+}
+
+/// The report without a policy: nothing deleted, with the same keys as a plan's.
+pub fn empty_report(now_ns: i64, applied: bool) -> String {
+    json!({"policy_version": null, "now_ns": now_ns, "applied": applied, "deletions": [], "deleted_samples": 0,
+           "deleted_bytes": 0, "unmet": [], "without_start_time": null})
+    .to_string()
 }
 
 /// The newest policy in the file, if any.
@@ -481,6 +514,20 @@ mod tests {
         assert!(contains(&have, &json!({"n": 1})));
         assert!(!contains(&have, &json!({"capture": {"series": "b"}})));
         assert!(!contains(&have, &json!({"missing": null})));
+        // as jsonb: integers beyond 2^53 stay distinct, 1 equals 1.0, and inside an object an array does not
+        // contain a bare value (checked against PostgreSQL 17)
+        let big = json!({"n": 9007199254740993u64});
+        assert!(!contains(&big, &json!({"n": 9007199254740992u64})));
+        assert!(contains(&big, &json!({"n": 9007199254740993u64})));
+        assert!(contains(&json!({"n": 1.0}), &json!({"n": 1})));
+        assert!(contains(&json!({"n": -3}), &json!({"n": -3.0})));
+        assert!(!contains(&json!({"n": 1.5}), &json!({"n": 1})));
+        assert!(!contains(
+            &json!({"tags": ["critical"]}),
+            &json!({"tags": "critical"})
+        ));
+        assert!(!contains(&json!({"t": [[1, 2]]}), &json!({"t": [1]})));
+        assert!(contains(&json!({"t": [1, [2]]}), &json!({"t": [[2]]})));
     }
 
     #[test]

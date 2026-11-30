@@ -93,6 +93,12 @@ int main(int argc, char **argv) {
         return 1;
     }
     morlet_sqlite_close(s);
+    const char *suffixes[] = {"", "-wal", "-shm"};
+    for (int i = 0; i < 3; i++) {
+        char f[1100];
+        snprintf(f, sizeof f, "%s%s", path1, suffixes[i]);
+        remove(f);
+    }
     printf("C smoke: PASS (%d samples, mean %.6f, rms %.6f)\n", N, st[3], st[4]);
     free(x);
     free(y);

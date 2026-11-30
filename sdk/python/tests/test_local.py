@@ -23,7 +23,8 @@ GUARD = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f
                             ("open_guarded", "storage_status_json", "create_recording_and_append"))
 # file format 2 and declarative retention (#689), also additions to ABI 1
 FORMAT2 = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f) for f in
-                              ("open_with", "format_version", "set_retention_policy", "retention", "pin"))
+                              ("open_with", "format_version", "upgrade_format", "set_retention_policy",
+                               "retention_policy_json", "retention", "last_retention_json", "pin"))
 
 
 def noise(n, seed=7):

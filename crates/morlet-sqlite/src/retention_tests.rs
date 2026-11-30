@@ -314,7 +314,11 @@ fn a_policy_applied_when_the_reserve_is_reached_makes_room() {
                 )
             })
             .collect();
-        let meta = format!(r#"{{"start_ns":{}}}"#, NOW - (100 - k as i64) * 86400 * S);
+        // relative to the real clock: the automatic apply runs at the current time
+        let meta = format!(
+            r#"{{"start_ns":{}}}"#,
+            crate::now_ns() - (100 - k as i64) * 86400 * S
+        );
         s.create_recording_and_append(
             &format!("r{k:02}"),
             1000.0,
@@ -372,9 +376,84 @@ fn a_policy_applied_when_the_reserve_is_reached_makes_room() {
     let left = ids(&s);
     assert_eq!(left.len(), 5, "{left:?}");
     assert!(left.contains(&"new".to_string()));
-    let logged: i64 = s
+    let logged = |s: &Store| -> i64 {
+        s.conn
+            .query_row("SELECT count(*) FROM retention_log", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(logged(&s), 8);
+
+    // tight again: an identical retry of a stored append, and a refused append, must never delete anything
+    let _ = s
         .conn
-        .query_row("SELECT count(*) FROM retention_log", [], |r| r.get(0))
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    let st = s.storage_status().unwrap();
+    BUDGET.with(|b| b.set(st.total_bytes - st.free_bytes + (1 << 20)));
+    s.set_retention_policy(
+        r#"{"schema":"morlet-retention/1","apply":"when_reserve_reached","rules":[{"name":"all","match":{},"max_count":1}]}"#,
+        "ops",
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(
+        s.append("new", 0, &x, 32768).unwrap(),
+        131_072,
+        "an identical retry is a no-op"
+    );
+    assert!(
+        s.append("new", 5, &x[..10], 32768).is_err(),
+        "not at the end: refused"
+    );
+    assert!(s
+        .create_recording_and_append("new", 1000.0, "ch", "g", 1.0, &fresh, &x, 32768)
+        .is_err());
+    assert_eq!(
+        (ids(&s).len(), logged(&s)),
+        (5, 8),
+        "nothing was deleted for writes that do not happen"
+    );
+    // the free space cannot be read: the write is refused with an I/O error, and nothing is deleted
+    s.space = |_| Err(std::io::Error::other("probe failed"));
+    let err = s.append("new", 131_072, &x[..1000], 32768).unwrap_err();
+    assert!(matches!(err, crate::Error::Io(_)), "{err}");
+    assert_eq!((ids(&s).len(), logged(&s)), (5, 8));
+}
+
+#[test]
+fn a_reused_id_deleted_twice_at_the_same_time_is_logged_twice() {
+    let d = dir("runs");
+    let mut s = Store::open(d.join("f.morlet")).unwrap();
+    s.set_retention_policy(
+        &policy(r#"{"name":"day","match":{},"max_age_s":86400,"min_keep":0}"#),
+        "t",
+        NOW,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        rec(&mut s, "x", Some(10 * 86400), 100, "");
+        let r: Value = serde_json::from_str(&s.apply_retention(NOW).unwrap()).unwrap();
+        assert_eq!(r["deletions"][0]["recording_id"], "x");
+    }
+    let runs: Vec<i64> = s
+        .conn
+        .prepare("SELECT run_id FROM retention_log ORDER BY run_id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(logged, 8);
+    assert_eq!(runs, [1, 2]);
+    // without a policy the report has the same keys
+    let mut t = Store::open(d.join("g.morlet")).unwrap();
+    let r: Value = serde_json::from_str(&t.apply_retention(NOW).unwrap()).unwrap();
+    for k in [
+        "policy_version",
+        "applied",
+        "deletions",
+        "deleted_samples",
+        "unmet",
+        "without_start_time",
+    ] {
+        assert!(r.get(k).is_some(), "{k}");
+    }
 }

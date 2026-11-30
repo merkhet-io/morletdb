@@ -475,11 +475,12 @@ pub unsafe extern "C" fn morlet_sqlite_format_version(h: *mut Store, out: *mut i
 #[no_mangle]
 pub unsafe extern "C" fn morlet_sqlite_upgrade_format(h: *mut Store, changed: *mut i32) -> i32 {
     run(|| {
-        let c = store(h)?.upgrade_format()?;
-        changed
+        // checked before the file changes, so that an error never follows a committed upgrade
+        let out = changed
             .as_mut()
-            .map(|o| *o = c as i32)
-            .ok_or_else(|| Error::Invalid("changed must not be NULL".into()))
+            .ok_or_else(|| Error::Invalid("changed must not be NULL".into()))?;
+        *out = store(h)?.upgrade_format()? as i32;
+        Ok(())
     })
 }
 
@@ -570,6 +571,10 @@ pub unsafe extern "C" fn morlet_sqlite_retention(
     out_len: *mut usize,
 ) -> i32 {
     run(|| {
+        // checked before anything is deleted, so that an error never follows an applied policy
+        if out_len.is_null() {
+            return Err(Error::Invalid("out_len must not be NULL".into()));
+        }
         let s = store(h)?;
         let report = if apply != 0 {
             s.apply_retention(now_ns)?

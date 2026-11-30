@@ -1,5 +1,5 @@
 //! The storage guard (#689): a free-space reserve that appends may not use, a list of filesystems the file must
-//! not be on, and a status report. Off by default: `Store::open` and `Store::open_with` behave as before.
+//! not be on, and a status report. Off by default: without guard options, nothing is checked.
 //!
 //! - **Reserve.** Before an append writes anything, the guard estimates the bytes its commit needs (twice an upper
 //!   bound of the chunks: 8 bytes a sample plus header, summary and key, for the WAL and the table, plus a margin
@@ -7,8 +7,9 @@
 //!   refusal changes nothing; reads go on.
 //! - **Placement.** Opening is refused when the file's directory (or the file) is on the same filesystem as one of
 //!   the listed paths. If the guard cannot read a filesystem identity, it refuses (fail closed).
-//! - **Status.** Free and total bytes, the reserve, the file and WAL sizes and a state. No time estimate: the
-//!   library does not know a write rate, so it reports none.
+//! - **Status.** Free and total bytes, the reserve, the file and WAL sizes, the free pages inside the file
+//!   (`reusable_bytes`, which new writes reuse first) and a state. No time estimate: the library does not know a
+//!   write rate, so it reports none.
 use crate::{invalid, Durability, Error, Result};
 use std::io;
 use std::path::{Path, PathBuf};

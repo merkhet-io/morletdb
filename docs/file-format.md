@@ -61,6 +61,7 @@ CREATE TABLE pins(
   pinned_at_ns INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE retention_log(
+  run_id INTEGER NOT NULL CHECK(run_id >= 1),
   run_ns INTEGER NOT NULL,
   policy_version INTEGER NOT NULL,
   recording_id TEXT NOT NULL,
@@ -69,7 +70,7 @@ CREATE TABLE retention_log(
   samples INTEGER NOT NULL CHECK(samples >= 0),
   bytes INTEGER NOT NULL CHECK(bytes >= 0),
   recording TEXT NOT NULL CHECK(json_valid(recording)),
-  PRIMARY KEY(run_ns, recording_id)
+  PRIMARY KEY(run_id, recording_id)
 ) WITHOUT ROWID;
 ```
 
@@ -78,7 +79,8 @@ CREATE TABLE retention_log(
   version is in force. Versions are never changed or removed.
 - **`pins`:** recordings that no retention rule may delete.
 - **`retention_log`:** one row per recording deleted by retention:
-  - the time of the run (`run_ns`, UTC nanoseconds) and the policy version;
+  - the run (`run_id`, one more for each applied run that deleted something), its time (`run_ns`, UTC
+    nanoseconds, as the caller gave it) and the policy version;
   - the rule and the reason;
   - the samples and stored chunk bytes it had;
   - `recording`, the deleted recording's row as JSON: `recording_id`, `sample_rate_hz`, `channel`, `unit`,
@@ -94,8 +96,8 @@ otherwise exactly as in format 1, and `reference/python/morletfile.py` reads bot
 
 ## Meaning
 
-- **`morlet_meta`:** at least `format` = `morletdb-sqlite`, `format_version` = `1` and `created_by` (the
-  writer and its version). Other keys are free.
+- **`morlet_meta`:** at least `format` = `morletdb-sqlite`, `format_version` (`1` or `2`, equal to
+  `user_version`) and `created_by` (the writer and its version). Other keys are free.
 - **A recording** is one uniformly sampled channel. Sample `i` is at `i / sample_rate_hz` seconds after
   sample 0.
   - `sample_quantum`: the value grid the writer encoded with. It is a compression hint only; a reader never

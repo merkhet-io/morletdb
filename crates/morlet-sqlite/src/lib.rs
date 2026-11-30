@@ -62,6 +62,7 @@ CREATE TABLE pins(
   pinned_at_ns INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE retention_log(
+  run_id INTEGER NOT NULL CHECK(run_id >= 1),
   run_ns INTEGER NOT NULL,
   policy_version INTEGER NOT NULL,
   recording_id TEXT NOT NULL,
@@ -70,7 +71,7 @@ CREATE TABLE retention_log(
   samples INTEGER NOT NULL CHECK(samples >= 0),
   bytes INTEGER NOT NULL CHECK(bytes >= 0),
   recording TEXT NOT NULL CHECK(json_valid(recording)),
-  PRIMARY KEY(run_ns, recording_id)
+  PRIMARY KEY(run_id, recording_id)
 ) WITHOUT ROWID;
 ";
 
@@ -180,6 +181,9 @@ impl Store {
     /// not use, and filesystems the file must not be on (checked before the file is opened or created).
     pub fn open_with_options(path: impl AsRef<Path>, options: &OpenOptions) -> Result<Store> {
         let path = path.as_ref();
+        if !(1..=FORMAT_VERSION).contains(&options.file_format) {
+            return invalid(format!("file_format must be 1 or {FORMAT_VERSION}"));
+        }
         let reserve = guard::validate(path, options)?;
         let durability = options.durability;
         let conn = Connection::open(path)?;
@@ -200,9 +204,6 @@ impl Store {
             },
         )?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        if !(1..=FORMAT_VERSION).contains(&options.file_format) {
-            return invalid(format!("file_format must be 1 or {FORMAT_VERSION}"));
-        }
         let mut store = Store {
             conn,
             reserve,
@@ -364,7 +365,7 @@ impl Store {
         self.need_format_2("retention")?;
         match self.policy()? {
             Some(p) => Ok(retention::plan(&self.conn, &p, now_ns)?.to_json(false)),
-            None => Ok(r#"{"policy_version":null,"applied":false,"deletions":[]}"#.to_string()),
+            None => Ok(retention::empty_report(now_ns, false)),
         }
     }
 
@@ -377,7 +378,7 @@ impl Store {
     fn apply_retention_in(&self, now_ns: i64) -> Result<String> {
         self.need_format_2("retention")?;
         let Some(policy) = self.policy()? else {
-            return Ok(r#"{"policy_version":null,"applied":false,"deletions":[]}"#.to_string());
+            return Ok(retention::empty_report(now_ns, true));
         };
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let plan = retention::plan(&tx, &policy, now_ns)?;
@@ -408,8 +409,13 @@ impl Store {
         let Some(g) = self.guard()? else {
             return Ok(());
         };
-        if self.format < 2 || check_space(&self.conn, &g, payload).is_ok() {
+        if self.format < 2 {
             return Ok(());
+        }
+        match check_space(&self.conn, &g, payload) {
+            Ok(()) => return Ok(()),
+            Err(Error::Invalid(m)) if m.starts_with("storage reserve reached") => {}
+            Err(e) => return Err(e), // the free space cannot be read: never delete on a guess
         }
         if self
             .policy()?
@@ -443,7 +449,10 @@ impl Store {
             metadata_json,
         };
         rec.validate()?;
-        self.make_room(rec.payload())?;
+        if self.recording(recording_id)?.is_none() {
+            // only a write that will happen may make room (an existing ID is refused below)
+            self.make_room(rec.payload())?;
+        }
         if let Some(g) = self.guard()? {
             check_space(&self.conn, &g, rec.payload())?;
         }
@@ -479,7 +488,9 @@ impl Store {
             check_layout(samples, &lengths)?;
         }
         // the reserve is checked for the row and an estimate of the chunks before the transaction
-        self.make_room(rec.payload() + chunks_bound(recording_id, &lengths))?;
+        if self.recording(recording_id)?.is_none() {
+            self.make_room(rec.payload() + chunks_bound(recording_id, &lengths))?;
+        }
         let guard = self.guard()?;
         if let Some(g) = &guard {
             check_space(
@@ -564,7 +575,11 @@ impl Store {
         lengths: &[usize],
     ) -> Result<i64> {
         check_layout(samples, lengths)?;
-        self.make_room(chunks_bound(recording_id, lengths))?;
+        // only an append at the recording's end writes: an identical retry (which replays stored samples) and a
+        // refused append must never make room by deleting other recordings
+        if self.recording(recording_id)?.map(|r| r.end_sample) == Some(start_sample) {
+            self.make_room(chunks_bound(recording_id, lengths))?;
+        }
         let guard = self.guard()?;
         let tx = self
             .conn
@@ -674,7 +689,8 @@ impl Store {
     pub fn info_json(&self) -> Result<String> {
         let items: Vec<String> = self.recordings()?.iter().map(Recording::to_json).collect();
         Ok(format!(
-            "{{\"format_version\":{FORMAT_VERSION},\"recordings\":[{}]}}",
+            "{{\"format_version\":{},\"recordings\":[{}]}}",
+            self.format,
             items.join(",")
         ))
     }

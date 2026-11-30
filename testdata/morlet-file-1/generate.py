@@ -48,6 +48,8 @@ NOW_NS = 1_800_000_000 * 10**9   # fixed, so that format 2 is deterministic
 
 
 def main(fmt=1):
+    if fmt not in (1, 2):           # before any file is touched
+        raise SystemExit("usage: generate.py [1|2]")
     out = HERE if fmt == 1 else HERE.parent / "morlet-file-2"
     out.mkdir(exist_ok=True)
     f = out / "corpus.morlet"
@@ -86,4 +88,6 @@ def main(fmt=1):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
+    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in ("1", "2")):
+        raise SystemExit("usage: generate.py [1|2]")
+    main(int(sys.argv[1]) if len(sys.argv) == 2 else 1)

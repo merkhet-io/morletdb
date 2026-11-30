@@ -30,8 +30,8 @@
   transaction, so a refused first batch leaves no empty recording. The same in Rust (`Store::open_with_options`,
   `Store::storage_status`, `Store::create_recording_and_append`) and C (`morlet_sqlite_open_guarded`,
   `morlet_sqlite_storage_status_json`, `morlet_sqlite_create_recording_and_append`, additions to ABI 1). Off by
-  default; Unix only (verified on Linux and macOS). No automatic deletion: a ring buffer awaits a decision in #689
-  ([embedded edition](docs/embedded-edition.md#storage-guard)).
+  default; Unix only (verified on Linux and macOS). The guard itself deletes nothing; deleting is left to a retention
+  policy (above) ([embedded edition](docs/embedded-edition.md#storage-guard)).
 - **The release image moves to PostgreSQL 18.** From the next release, `ghcr.io/merkhet-io/morletdb:<version>` is
   PostgreSQL 18.7, and `<version>-pg17` is the same release on PostgreSQL 17.12. Both are built and trialled on amd64
   and arm64, with SBOMs and build provenance. PostgreSQL 18 images keep their data under `/var/lib/postgresql` (in
