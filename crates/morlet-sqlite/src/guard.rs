@@ -1,9 +1,10 @@
 //! The storage guard (#689): a free-space reserve that appends may not use, a list of filesystems the file must
 //! not be on, and a status report. Off by default: `Store::open` and `Store::open_with` behave as before.
 //!
-//! - **Reserve.** Before an append writes anything, the guard estimates the bytes its commit needs (twice the
-//!   encoded chunks and summaries, for the WAL and the table, plus a margin of pages) and refuses the append while
-//!   the free space minus that estimate would fall below the reserve. The refusal changes nothing; reads go on.
+//! - **Reserve.** Before an append writes anything, the guard estimates the bytes its commit needs (twice an upper
+//!   bound of the chunks: 8 bytes a sample plus header, summary and key, for the WAL and the table, plus a margin
+//!   of pages) and refuses the append while the free space minus that estimate would fall below the reserve. The
+//!   refusal changes nothing; reads go on.
 //! - **Placement.** Opening is refused when the file's directory (or the file) is on the same filesystem as one of
 //!   the listed paths. If the guard cannot read a filesystem identity, it refuses (fail closed).
 //! - **Status.** Free and total bytes, the reserve, the file and WAL sizes and a state. No time estimate: the
@@ -132,7 +133,7 @@ impl StorageStatus {
     }
 }
 
-/// The bytes a commit of `payload` bytes (encoded chunks, summaries and keys) needs, conservatively: the pages are
+/// The bytes a commit of `payload` bytes (an upper bound of the chunks, summaries and keys) needs, conservatively: the pages are
 /// written to the WAL first and to the table at a checkpoint, so twice the payload, plus a margin of pages for
 /// b-tree splits and the recording row.
 pub(crate) fn commit_estimate(payload: u64, page_size: u64) -> u64 {

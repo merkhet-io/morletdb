@@ -259,21 +259,32 @@ impl Store {
         };
         rec.validate()?;
         let lengths = chunk_lengths(samples.len(), chunk_size)?;
-        // encode and estimate the whole operation (row and chunks), and check the reserve, before the transaction
-        let (rows, payload) = if samples.is_empty() {
-            (Vec::new(), 0)
-        } else {
+        if !samples.is_empty() {
             check_layout(samples, &lengths)?;
-            encode_rows(recording_id, samples, &lengths, sample_quantum)?
-        };
-        if let Some(g) = self.guard()? {
-            check_space(&self.conn, &g, payload + rec.payload())?;
+        }
+        // the reserve is checked for the row and an upper bound of the chunks before the transaction
+        let guard = self.guard()?;
+        if let Some(g) = &guard {
+            check_space(
+                &self.conn,
+                g,
+                rec.payload() + chunks_bound(recording_id, &lengths),
+            )?;
         }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         rec.insert(&tx)?;
-        let end = write_rows(&tx, recording_id, 0, &rows)?;
+        let end = write_chunks(
+            &tx,
+            guard.as_ref(),
+            recording_id,
+            0,
+            samples,
+            &lengths,
+            sample_quantum,
+            rec.payload(),
+        )?;
         tx.commit()?;
         Ok(end)
     }
@@ -335,6 +346,7 @@ impl Store {
         samples: &[f64],
         lengths: &[usize],
     ) -> Result<i64> {
+        check_layout(samples, lengths)?;
         let guard = self.guard()?;
         let tx = self
             .conn
@@ -589,9 +601,6 @@ struct Guard {
     path: PathBuf,
 }
 
-/// One encoded chunk: its length, encoding and summary.
-type ChunkRow = (usize, Vec<u8>, Vec<u8>);
-
 fn check_layout(samples: &[f64], lengths: &[usize]) -> Result<()> {
     if samples.is_empty() {
         return invalid("no samples to append");
@@ -604,61 +613,77 @@ fn check_layout(samples: &[f64], lengths: &[usize]) -> Result<()> {
     Ok(())
 }
 
-/// Encodes, verifies (bit for bit) and summarizes every chunk; returns the rows and their bytes for the storage
-/// guard's estimate. Nothing is written.
-fn encode_rows(
+/// The bytes a chunk row of `len` samples takes at most, for the storage guard: its encoding (Grizzbit 1 keeps an
+/// off-grid chunk at most plain float64, 8 bytes a sample, with a header of version, kind, length and checksum),
+/// its summary and its key. Grid chunks have no such cap in the codec; `write_chunks` re-checks if one exceeds it.
+fn chunk_bound(recording_id: &str, len: usize) -> u64 {
+    (8 * len + CHUNK_HEADER_BOUND + SUMMARY_BOUND + recording_id.len() + 32) as u64
+}
+
+/// Version, kind, a length varint of up to 3 bytes (32,768 samples) and a 4-byte checksum, rounded up.
+const CHUNK_HEADER_BOUND: usize = 16;
+/// The bytes of an `IntervalStats` summary, rounded up.
+const SUMMARY_BOUND: usize = 128;
+
+fn chunks_bound(recording_id: &str, lengths: &[usize]) -> u64 {
+    lengths.iter().map(|&l| chunk_bound(recording_id, l)).sum()
+}
+
+/// Encodes, verifies (bit for bit), summarizes and inserts the chunks one at a time from `start_sample`, then moves
+/// the recording's end. The caller has checked the reserve for `extra` bytes plus `chunks_bound`; should a chunk
+/// take more than its bound, the reserve is checked again for what is written plus the rest's bound, before the
+/// chunk is written (a refusal then rolls back the whole transaction).
+#[allow(clippy::too_many_arguments)]
+fn write_chunks(
+    tx: &Connection,
+    guard: Option<&Guard>,
     recording_id: &str,
+    start_sample: i64,
     samples: &[f64],
     lengths: &[usize],
     quantum: f64,
-) -> Result<(Vec<ChunkRow>, u64)> {
-    let mut rows = Vec::with_capacity(lengths.len());
-    let mut payload = 0u64;
-    let mut at = 0usize;
-    for &len in lengths {
-        let chunk = &samples[at..at + len];
-        at += len;
-        let encoded =
-            rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
-        let back = decode_chunk(&encoded)?;
-        if back.len() != chunk.len()
-            || back
-                .iter()
-                .zip(chunk)
-                .any(|(a, b)| a.to_bits() != b.to_bits())
-        {
-            return invalid("encoded chunk does not decode to its input samples");
-        }
-        let mut s = IntervalStats::default();
-        s.add(chunk);
-        let summary = s.to_summary().to_vec();
-        payload += (encoded.len() + summary.len() + recording_id.len() + 32) as u64;
-        rows.push((len, encoded, summary));
-    }
-    Ok((rows, payload))
-}
-
-/// Writes encoded chunks from `start_sample` and moves the recording's end.
-fn write_rows(
-    tx: &Connection,
-    recording_id: &str,
-    start_sample: i64,
-    rows: &[ChunkRow],
+    extra: u64,
 ) -> Result<i64> {
     let mut offset = start_sample;
+    let mut at = 0usize;
+    let mut written = extra;
+    let mut rest = chunks_bound(recording_id, lengths);
     {
         let mut ins = tx.prepare_cached(
             "INSERT INTO chunks(recording_id,start_sample,sample_count,encoded,summary) VALUES (?1,?2,?3,?4,?5)",
         )?;
-        for (len, encoded, summary) in rows {
+        for &len in lengths {
+            let chunk = &samples[at..at + len];
+            at += len;
+            let encoded =
+                rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
+            let back = decode_chunk(&encoded)?;
+            if back.len() != chunk.len()
+                || back
+                    .iter()
+                    .zip(chunk)
+                    .any(|(a, b)| a.to_bits() != b.to_bits())
+            {
+                return invalid("encoded chunk does not decode to its input samples");
+            }
+            let mut st = IntervalStats::default();
+            st.add(chunk);
+            let summary = st.to_summary();
+            let bound = chunk_bound(recording_id, len);
+            let size = (encoded.len() + summary.len() + recording_id.len() + 32) as u64;
+            rest -= bound;
+            if let Some(g) = guard.filter(|_| size > bound) {
+                check_space(tx, g, written + size + rest)?;
+            }
+            written += size.max(bound);
             ins.execute(params![
                 recording_id,
                 offset,
-                *len as i64,
+                len as i64,
                 encoded,
                 summary.as_slice()
             ])?;
-            offset += *len as i64;
+            offset += len as i64;
         }
     }
     tx.execute(
@@ -668,8 +693,9 @@ fn write_rows(
     Ok(offset)
 }
 
-/// Appends inside `tx` (see `Store::append_chunks`). An identical retry is settled first; then every chunk is
-/// encoded, verified and summarized before anything is written, so the storage guard can refuse the whole append.
+/// Appends inside `tx` (see `Store::append_chunks`; the layout is checked there). An identical retry is settled
+/// first; then the storage guard checks the reserve for an upper bound of the chunks before anything is written,
+/// and the chunks are encoded and written one at a time (memory stays one chunk).
 fn append_in(
     tx: &Connection,
     guard: Option<&Guard>,
@@ -678,7 +704,6 @@ fn append_in(
     samples: &[f64],
     lengths: &[usize],
 ) -> Result<i64> {
-    check_layout(samples, lengths)?;
     let (end, quantum): (i64, f64) = tx
         .query_row(
             "SELECT end_sample,sample_quantum FROM recordings WHERE recording_id=?1",
@@ -704,11 +729,19 @@ fn append_in(
             "append must start at the recording's end ({end}), not {start_sample}"
         ));
     }
-    let (rows, payload) = encode_rows(recording_id, samples, lengths, quantum)?;
     if let Some(g) = guard {
-        check_space(tx, g, payload)?;
+        check_space(tx, g, chunks_bound(recording_id, lengths))?;
     }
-    write_rows(tx, recording_id, start_sample, &rows)
+    write_chunks(
+        tx,
+        guard,
+        recording_id,
+        start_sample,
+        samples,
+        lengths,
+        quantum,
+        0,
+    )
 }
 
 fn check_interval(conn: &Connection, recording_id: &str, a: i64, b: i64, max: i64) -> Result<()> {
@@ -758,4 +791,96 @@ fn read_in(conn: &Connection, recording_id: &str, a: i64, b: i64) -> Result<Vec<
         return invalid("stored chunks do not cover the interval");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod bound_tests {
+    use super::*;
+
+    fn lcg(s: &mut u64) -> u64 {
+        *s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *s
+    }
+
+    /// The guard's per-chunk bound holds for adversarial inputs (the write loop re-checks if it ever did not).
+    #[test]
+    fn encoded_chunks_stay_within_the_guard_bound() {
+        let mut seed = 1u64;
+        let n = MAX_SAMPLES;
+        let random_bits: Vec<f64> = (0..n)
+            .map(|_| loop {
+                let x = f64::from_bits(lcg(&mut seed));
+                if x.is_finite() && x.abs() <= rawcodec::MAX_AMPLITUDE {
+                    break x;
+                }
+            })
+            .collect();
+        let alternating: Vec<f64> = (0..n)
+            .map(|i| if i % 2 == 0 { 1e9 } else { -1e9 })
+            .collect();
+        let alt_ulp: Vec<f64> = (0..n)
+            .map(|i| {
+                let x: f64 = if i % 2 == 0 { 1e9 } else { -1e9 };
+                f64::from_bits(x.to_bits() - (i as u64 % 3))
+            })
+            .collect();
+        // random signs of zero, mixed with a few values so the chunk is not constant
+        let signed_zeros: Vec<f64> = (0..n)
+            .map(|i| match (i % 7, lcg(&mut seed) % 2) {
+                (0, _) => 1e9,
+                (_, 0) => 0.0,
+                _ => -0.0,
+            })
+            .collect();
+        assert!(signed_zeros
+            .iter()
+            .any(|z| z.to_bits() == (-0.0f64).to_bits()));
+        let subnormal: Vec<f64> = (0..n)
+            .map(|_| f64::from_bits(lcg(&mut seed) >> 12))
+            .collect();
+        let grid_extremes: Vec<f64> = (0..n)
+            .map(|_| ((lcg(&mut seed) >> 11) as f64 - 4.5e15) * 1e-7)
+            .collect();
+        let near_grid: Vec<f64> = (0..n)
+            .map(|i| {
+                let v = ((lcg(&mut seed) % 2_000_001) as f64 - 1e6) * 1e-3;
+                f64::from_bits(v.to_bits() ^ (i as u64 % 4))
+            })
+            .collect();
+        for (name, xs) in [
+            ("random bits", &random_bits),
+            ("alternating extremes", &alternating),
+            ("alternating extremes off by ulps", &alt_ulp),
+            ("signed zeros", &signed_zeros),
+            ("subnormals", &subnormal),
+            ("grid extremes", &grid_extremes),
+            ("near grid", &near_grid),
+        ] {
+            for quantum in [1.0, 1e-3, 1e-7, 1e-12, 0.1] {
+                for len in [1, 2, 3, 17, 4096, n] {
+                    let chunk = &xs[..len];
+                    let enc = rawcodec::encode(chunk, quantum).unwrap();
+                    let bound = 8 * len + CHUNK_HEADER_BOUND;
+                    assert!(
+                        enc.len() <= bound,
+                        "{name}, quantum {quantum}, {len} samples: {} > {bound}",
+                        enc.len()
+                    );
+                }
+            }
+        }
+        let mut st = IntervalStats::default();
+        st.add(&random_bits);
+        assert!(st.to_summary().len() <= SUMMARY_BOUND);
+        // non-finite samples (NaN payloads, infinities) are refused, never encoded
+        for bad in [
+            f64::NAN,
+            f64::from_bits(0x7ff8_dead_beef_0001),
+            f64::INFINITY,
+        ] {
+            assert!(rawcodec::encode(&[1.0, bad], 1.0).is_err());
+        }
+    }
 }
