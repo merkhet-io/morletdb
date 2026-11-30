@@ -8,7 +8,11 @@ so tests/upgrade.sh and tests/upgrade_from_release.sh find an upgraded catalog e
 It also replaces morlet_time_to_samples (#677): operands are widened to numeric before
 subtracting, and a sample beyond bigint fails with its own message. And morlet_append_acquisition_raw (#682):
 roles and samples must have subscripts from 1, and a member append that returns NULL fails the whole append. The reduced densities of #672 are computed in the library and need no SQL change. No table changes. The scripts of
-earlier steps are frozen."""
+earlier steps are frozen.
+
+0.3.20 is released (0.4.0-beta.9), so sql/pg_morlet--0.3.19--0.3.20.sql is frozen as well. The next SQL version keeps
+this file as gen_upgrade_0.3.20.py (marked HISTORICAL), writes a new gen_upgrade.py for 0.3.20 -> next, and adds a
+0.3.20 BLOCKER (a function new in that step) to tests/upgrade_from_release.sh."""
 import re
 import sys
 from pathlib import Path

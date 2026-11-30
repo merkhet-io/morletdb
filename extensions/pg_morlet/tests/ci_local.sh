@@ -106,6 +106,7 @@ case "$MODE" in
     "$TESTS/upgrade_from_release.sh" v0.4.0-beta.5 0.3.16
     "$TESTS/upgrade_from_release.sh" v0.4.0-beta.6 0.3.17
     "$TESTS/upgrade_from_release.sh" v0.4.0-beta.7 0.3.18
-    "$TESTS/upgrade_from_release.sh" v0.4.0-beta.8 0.3.19 ;;
+    "$TESTS/upgrade_from_release.sh" v0.4.0-beta.8 0.3.19
+    "$TESTS/upgrade_from_release.sh" v0.4.0-beta.9 0.3.20 ;;
 esac
 echo "== pg$MAJOR $MODE: PASS"
