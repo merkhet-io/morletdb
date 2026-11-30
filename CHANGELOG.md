@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.9
 
-SQL version 0.3.20, with an update script from 0.3.19: run `ALTER EXTENSION pg_morlet UPDATE` after installing. It
-replaces three functions; tables are unchanged.
+**The ninth beta, a correctness release.** SQL version 0.3.20, with an update script from 0.3.19: run
+`ALTER EXTENSION pg_morlet UPDATE` after installing. It replaces three functions; tables are unchanged. Python SDK
+0.1.0b7 (embedded edition input checks). The chunk format, the steward and the codec are unchanged. New: the WinCC OA
+companion reads context from the NextGen Archiver database (experimental), and the viewer is named MorletDB Studio.
+
+- **WinCC OA: context from the NextGen Archiver (experimental, #668, #669).** `python -m morlet_winccoa nga` reads the
+  configured datapoint elements from the archive's `view_events` through a read-only connection and derives context
+  like the adapter, with heartbeats, a late-row lookback and a final read before an acquisition completes. Tested
+  against a fixture of the documented schema; not yet run against a WinCC OA archive ([WinCC OA](docs/winccoa.md)).
 
 - **Synchronous append: arrays must be subscripted from 1 (#682).** `morlet_append_acquisition_raw` paired `roles`
   and `samples` by subscript, so arrays with other lower bounds (such as `'[5:6]={i,v}'`) found no samples, stored

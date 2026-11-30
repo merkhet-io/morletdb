@@ -308,7 +308,7 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
 <div class="code"><button type="button" class="copy" data-copy="install-cmd">Copy</button>
 <pre id="install-cmd"><code class="language-sh"><span class="hl-f">docker</span> run <span class="hl-t">-d</span> <span class="hl-t">--name</span> morletdb <span class="hl-t">-e</span> POSTGRES_USER=morlet <span class="hl-t">-e</span> POSTGRES_PASSWORD=change-me <span class="hl-o">\</span>
   <span class="hl-t">-e</span> POSTGRES_DB=morlet <span class="hl-t">-p</span> 127.0.0.1:54329:5432 <span class="hl-t">-v</span> morletdb-data:/var/lib/postgresql/data <span class="hl-o">\</span>
-  ghcr.io/merkhet-io/morletdb:0.4.0-beta.8
+  ghcr.io/merkhet-io/morletdb:0.4.0-beta.9
 <span class="hl-f">docker</span> exec morletdb psql <span class="hl-t">-U</span> morlet <span class="hl-t">-d</span> morlet <span class="hl-t">-c</span> <span class="hl-s">"CREATE EXTENSION pg_morlet"</span></code></pre></div>
 </div>
 </section>
@@ -319,7 +319,7 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
 <h2>Apache 2.0. All of it.</h2>
 <p class="lead">No enterprise edition, no feature gates, no contributor licence agreement. Your recordings stay in your PostgreSQL, in an open format.</p>
 <div class="actions"><a class="btn primary" href="https://github.com/merkhet-io/morletdb">View on GitHub</a><a class="btn ghost" href="benchmarks.html">Benchmarks &amp; research</a></div>
-<div class="facts"><span>Release <span data-version="release">0.4.0-beta.8</span></span><span>PostgreSQL 17 · 18 · 19</span><span>Linux amd64 · arm64</span><span>Read-only MCP server</span></div>
+<div class="facts"><span>Release <span data-version="release">0.4.0-beta.9</span></span><span>PostgreSQL 17 · 18 · 19</span><span>Linux amd64 · arm64</span><span>Read-only MCP server</span></div>
 </div>
 </section>
 </main>
