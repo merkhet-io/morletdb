@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 from html.parser import HTMLParser
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 import json
 import re
@@ -52,24 +52,63 @@ class Metadata(HTMLParser):
             self.titles[-1] += data
 
 
-DATE = re.compile(r'\b(\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|'
-                  r'December) \d{4})\b')
-LD = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
+DATE = re.compile(r'\b(\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|'
+                  r'December)(?: (\d{4}))?\b')
+
+
+class Dates(HTMLParser):
+    """The JSON-LD blocks and the byline of a post, whatever the attribute order or quoting."""
+    def __init__(self):
+        super().__init__()
+        self.ld, self.byline, self._in = [], '', None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'script' and (attrs.get('type') or '').strip().lower() == 'application/ld+json':
+            self._in = 'ld'
+            self.ld.append('')
+        elif tag == 'span' and 'byline' in (attrs.get('class') or '').split() and not self.byline:
+            self._in = 'byline'
+
+    def handle_endtag(self, tag):
+        if (self._in == 'ld' and tag == 'script') or (self._in == 'byline' and tag == 'span'):
+            self._in = None
+
+    def handle_data(self, data):
+        if self._in == 'ld':
+            self.ld[-1] += data
+        elif self._in == 'byline':
+            self.byline += data
+
+
+def _iso(day, month, year):
+    return datetime.strptime(f'{day} {month} {year}', '%d %B %Y').date().isoformat()
 
 
 def published(path):
-    """A blog post's own date, for the sitemap's lastmod: dateModified from its JSON-LD, else the first date written
-    in the page (the post's publication date). Taken from the content, so a release that only updates the version
-    shown in the footer does not mark every page as modified."""
-    for block in LD.findall(path.read_text()):
+    """A blog post's date for the sitemap's lastmod, taken from its content so that a release that only updates the
+    version in the footer does not mark every page modified: a valid dateModified in its JSON-LD; else the byline's
+    "updated <date>" (the year defaults to the publication year); else the byline's first date, then the page's."""
+    dates = Dates()
+    dates.feed(path.read_text())
+    for block in dates.ld:
         try:
             data = json.loads(block)
+            modified = data.get('dateModified') if isinstance(data, dict) else None
+            if modified:
+                return date.fromisoformat(str(modified)[:10]).isoformat()
         except ValueError:
             continue
-        if isinstance(data, dict) and data.get('dateModified'):
-            return data['dateModified'][:10]
-    m = DATE.search(path.read_text())
-    return datetime.strptime(m.group(1), '%d %B %Y').date().isoformat() if m else None
+    found = list(DATE.finditer(dates.byline)) or list(DATE.finditer(path.read_text()))[:1]
+    if not found:
+        return None
+    year = found[0].group(3)
+    if not year:
+        return None
+    upd = re.search(r'updated\s+' + DATE.pattern, dates.byline)
+    if upd:
+        return _iso(upd.group(1), upd.group(2), upd.group(3) or year)
+    return _iso(found[0].group(1), found[0].group(2), year)
 
 
 def main():
