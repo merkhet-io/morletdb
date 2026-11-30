@@ -12,6 +12,8 @@
   The Debian packages for PostgreSQL 17, 18 and 19 and the extension-only images are unchanged. Published
   measurements stay labelled with the PostgreSQL version they ran on (17 for the paper and the benchmarks page).
 
+## 0.4.0-beta.9
+
 
 **The ninth beta, a correctness release.** SQL version 0.3.20, with an update script from 0.3.19: run
 `ALTER EXTENSION pg_morlet UPDATE` after installing. It replaces three functions; tables are unchanged. Python SDK

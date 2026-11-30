@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Checks the image's shared_buffers sizing (deploy/morlet-entrypoint.sh, #466) for every case it promises:
 # limits below, at and above 512 MB, no limit, a value chosen on the command line, with ALTER SYSTEM (kept across a
-# restart), and the off switch. Usage: MORLET_IMAGE=<image> deploy/test_memory_sizing.sh
+# restart), and the off switch. Usage: MORLET_IMAGE=<image> MORLET_DATA_PATH=<mount> deploy/test_memory_sizing.sh
+# (MORLET_DATA_PATH: /var/lib/postgresql for PostgreSQL 18 and later, /var/lib/postgresql/data for 17)
 set -euo pipefail
 IMAGE=${MORLET_IMAGE:?Set MORLET_IMAGE to the image under test}
+DATA=${MORLET_DATA_PATH:?Set MORLET_DATA_PATH to the data mount of the image (/var/lib/postgresql for 18+, /var/lib/postgresql/data for 17)}
 N=morlet-memtest-$$
 fail=0
 cleanup() { docker rm -f "$N" >/dev/null 2>&1 || true; docker volume rm -f "$N" >/dev/null 2>&1 || true; }
@@ -30,7 +32,7 @@ check() {   # check <name> <expected> <docker run options...> -- <command...>
 	[ $# -gt 0 ] && shift
 	cmd=("$@")
 	cleanup
-	docker run -d --name "$N" -e POSTGRES_PASSWORD=test -v "$N:${MORLET_DATA_PATH:-/var/lib/postgresql}" \
+	docker run -d --name "$N" -e POSTGRES_PASSWORD=test -v "$N:$DATA" \
 		${opts[@]+"${opts[@]}"} "$IMAGE" ${cmd[@]+"${cmd[@]}"} >/dev/null
 	wait_ready
 	report "$name" "$want" "$(value)"

@@ -205,9 +205,11 @@ commit. `0.1.0-alpha.3` is the first image built from the rewritten history;
 ## Release process
 
 A reviewed change to VERSION on main triggers the Release workflow. The workflow builds
-one candidate image, runs import/search/inspection/replay and restart in a fresh
-Compose project, and pushes that same image to
-`ghcr.io/merkhet-io/morletdb:<VERSION>`. It then pulls the registry digest,
+one candidate image per architecture and PostgreSQL major (after 0.4.0-beta.9: 18 for `<VERSION>`, 17 for
+`<VERSION>-pg17`), runs import/search/inspection/replay and restart for each in a fresh
+Compose project, and pushes those same images to
+`ghcr.io/merkhet-io/morletdb:<VERSION>` and `:<VERSION>-pg17`; both indexes get a build provenance attestation and
+the registry trial below. It then pulls the registry digest,
 repeats the trial with a fresh volume and creates a GitHub prerelease containing
 the image digest and source commit. Failed trials prevent the GitHub release.
 In parallel it builds a Debian package of the extension for PostgreSQL 17,
@@ -225,9 +227,9 @@ file contains no build directive, so the quickstart cannot compile a local image
 
 When a release changes the image's PostgreSQL major (the first PostgreSQL 18 release, for example), the release PR
 moves every documented volume mount together with the image tag: README, the site's quickstarts, the docs and the
-example compose files. A PostgreSQL 17 image with a volume at `/var/lib/postgresql` writes its data to an unnamed
-volume instead, which `docker compose down` discards; a PostgreSQL 18 image refuses a mount at
-`/var/lib/postgresql/data`.
+example compose files, and the default `MORLET_DATA_PATH` of `compose.release.yaml`. A PostgreSQL 17 image with a
+volume at `/var/lib/postgresql` writes its data to an unnamed volume instead, which the project does not reuse after
+`docker compose down` (the data is left orphaned); a PostgreSQL 18 image refuses a mount at `/var/lib/postgresql/data`.
 
 Use a new prerelease version for every publication; never intentionally replace
 an existing release image/tag. Before retrying a failed publishing run, inspect

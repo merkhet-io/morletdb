@@ -235,7 +235,7 @@ docker run -d --name morletdb -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=chang
 docker exec morletdb psql -U morlet -d morlet -c "CREATE EXTENSION pg_morlet"
 ```
 
-**Try the walkthrough** (builds a PostgreSQL 17 preview for your machine, amd64 or arm64; imports
+**Try the walkthrough** (builds a PostgreSQL 18 preview from this checkout for your machine, amd64 or arm64; imports
 synthetic data, finds a known interval and reconstructs its matches):
 
 ```sh

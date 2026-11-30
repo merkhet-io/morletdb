@@ -238,11 +238,15 @@ on the `-pg17` tag, or dump it and restore it into a new PostgreSQL 18 volume, m
 docker exec morletdb pg_dump -U morlet -Fc morlet > morlet.dump        # the old container, on the -pg17 tag
 docker run -d --name morletdb18 -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=morlet \
   -v morletdb18-data:/var/lib/postgresql ghcr.io/merkhet-io/morletdb:<version>
+until docker exec morletdb18 pg_isready -U morlet -d morlet; do sleep 1; done
 docker exec -i morletdb18 pg_restore -U morlet -d morlet --clean --if-exists < morlet.dump
+docker exec morletdb18 psql -U morlet -d morlet -c "SELECT extversion FROM pg_extension WHERE extname = 'pg_morlet'"
 ```
 
-The dump carries the extension, so the new database gets the same pg_morlet version. Run
-`ALTER EXTENSION pg_morlet UPDATE` afterwards if the new image has a newer SQL version.
+A dump records `CREATE EXTENSION pg_morlet` without a version, so the restore installs the new image's default SQL
+version and then loads the data; check `extversion` as above. Restoring into an image with an older SQL version than
+the dump's is not supported. Checked from 0.4.0-beta.9 (PostgreSQL 17) to a PostgreSQL 18 image with the same SQL
+version: every sample, the extension version and the chunk count were identical.
 
 ## Known limits
 
