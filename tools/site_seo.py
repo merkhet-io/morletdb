@@ -3,7 +3,10 @@
 import argparse
 from collections import Counter
 from html.parser import HTMLParser
+from datetime import datetime
 from pathlib import Path
+import json
+import re
 import sys
 from xml.etree import ElementTree as ET
 
@@ -49,11 +52,31 @@ class Metadata(HTMLParser):
             self.titles[-1] += data
 
 
+DATE = re.compile(r'\b(\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|'
+                  r'December) \d{4})\b')
+LD = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
+
+
+def published(path):
+    """A blog post's own date, for the sitemap's lastmod: dateModified from its JSON-LD, else the first date written
+    in the page (the post's publication date). Taken from the content, so a release that only updates the version
+    shown in the footer does not mark every page as modified."""
+    for block in LD.findall(path.read_text()):
+        try:
+            data = json.loads(block)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get('dateModified'):
+            return data['dateModified'][:10]
+    m = DATE.search(path.read_text())
+    return datetime.strptime(m.group(1), '%d %B %Y').date().isoformat() if m else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    errors, titles, descriptions, urls = [], [], [], []
+    errors, titles, descriptions, urls, lastmod = [], [], [], [], {}
     for path in sorted(SITE.rglob('*.html')):
         rel = path.relative_to(SITE).as_posix()
         url = ORIGIN + '/' + (rel[:-10] if rel.endswith('index.html') else rel)
@@ -70,6 +93,10 @@ def main():
             else:
                 collected.append(values[0].strip())
         urls.append(url)
+        if rel.startswith('blog-'):
+            lastmod[url] = published(path)
+            if lastmod[url] is None:
+                errors.append(f'{rel}: no publication date found for the sitemap')
     for name, values in [('title', titles), ('description', descriptions)]:
         for value, count in Counter(values).items():
             if count > 1:
@@ -78,9 +105,14 @@ def main():
         errors.append('CNAME does not match SEO origin')
     if not urls:
         errors.append('no public HTML pages found')
+    if lastmod and all(lastmod.values()):
+        lastmod[ORIGIN + '/blog.html'] = max(lastmod.values())          # the index changes with its newest post
     tree = ET.Element('urlset', xmlns='http://www.sitemaps.org/schemas/sitemap/0.9')
     for url in urls:
-        ET.SubElement(ET.SubElement(tree, 'url'), 'loc').text = url
+        entry = ET.SubElement(tree, 'url')
+        ET.SubElement(entry, 'loc').text = url
+        if lastmod.get(url):
+            ET.SubElement(entry, 'lastmod').text = lastmod[url]
     ET.indent(tree, space='  ')
     outputs = {
         'sitemap.xml': '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(tree, encoding='unicode') + '\n',

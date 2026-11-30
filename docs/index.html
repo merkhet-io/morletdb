@@ -99,6 +99,7 @@ h3{font-size:18px;font-weight:600;letter-spacing:-.2px;margin:0 0 8px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px}
 .card p{margin:0;color:var(--muted);font-size:15px}
 .card .tag{font:11px var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:var(--green);display:block;margin-bottom:14px}
+a.card{display:block;color:inherit;text-decoration:none}a.card:hover{border-color:var(--green)}
 /* integrations */
 .eco{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .eco h3{font:12px var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);margin-bottom:16px}
@@ -310,6 +311,19 @@ footer{border-top:1px solid var(--line);padding:48px 0 56px;font-size:14px;color
   <span class="hl-t">-e</span> POSTGRES_DB=morlet <span class="hl-t">-p</span> 127.0.0.1:54329:5432 <span class="hl-t">-v</span> morletdb-data:/var/lib/postgresql/data <span class="hl-o">\</span>
   ghcr.io/merkhet-io/morletdb:0.4.0-beta.8
 <span class="hl-f">docker</span> exec morletdb psql <span class="hl-t">-U</span> morlet <span class="hl-t">-d</span> morlet <span class="hl-t">-c</span> <span class="hl-s">"CREATE EXTENSION pg_morlet"</span></code></pre></div>
+</div>
+</section>
+
+<section id="blog">
+<div class="wrap">
+<div class="head"><div class="kicker">From the blog</div><h2>Measured, then written up.</h2></div>
+<div class="grid4">
+<a class="card" href="blog-influxdb-alongside.html"><span class="tag">28 November 2026</span><h3>Keep InfluxDB for your trends</h3><p>InfluxDB keeps trends and alerts, MorletDB keeps the waveforms, and every trend point opens the exact recording.</p></a>
+<a class="card" href="blog-calibration-memory.html"><span class="tag">23 November 2026</span><h3>Calibration memory for machine diagnostics</h3><p>Where labelled examples help a diagnosis, where conventional models win, and what an archive should keep.</p></a>
+<a class="card" href="blog-postgresql-19.html"><span class="tag">20 November 2026</span><h3>PostgreSQL 19, barely noticed</h3><p>MorletDB on PostgreSQL 17 and 19 side by side, on a desktop and a Raspberry Pi, with one upgrade trap.</p></a>
+<a class="card" href="blog-grizzbit-2-1.html"><span class="tag">11 November 2026</span><h3>What audio codecs taught a sensor database</h3><p>Grizzbit 2.1 borrows from lossless audio coding: machine waveforms 12.6% smaller, bit for bit.</p></a>
+</div>
+<div class="actions" style="display:flex;gap:12px;margin-top:30px;flex-wrap:wrap"><a class="btn ghost" href="blog.html">All posts</a></div>
 </div>
 </section>
 
