@@ -39,8 +39,9 @@ int32_t morlet_sqlite_create_recording(morlet_sqlite_store *store, const char *r
                                        const char *metadata_json);
 /* Creates a recording and appends its first n samples (chunks of chunk_size) in one transaction: if the append
  * is refused, the recording is not created either. n may be 0 (the recording only); chunk_size must be 1..32768
- * in either case. With the storage guard, the reserve is checked for the row and an upper bound of all chunks
- * before anything is written. */
+ * in either case. With the storage guard, the reserve is checked for the row and an estimate of all chunks
+ * (8 bytes a sample plus overheads) before anything is written. A chunk that encodes larger than its estimate is
+ * checked again before it is written; a refusal then rolls back the whole call, so nothing is created. */
 int32_t morlet_sqlite_create_recording_and_append(morlet_sqlite_store *store, const char *recording_id,
                                                   double sample_rate_hz, const char *channel, const char *unit,
                                                   double sample_quantum, const char *metadata_json,

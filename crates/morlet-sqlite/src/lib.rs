@@ -262,7 +262,7 @@ impl Store {
         if !samples.is_empty() {
             check_layout(samples, &lengths)?;
         }
-        // the reserve is checked for the row and an upper bound of the chunks before the transaction
+        // the reserve is checked for the row and an estimate of the chunks before the transaction
         let guard = self.guard()?;
         if let Some(g) = &guard {
             check_space(
@@ -694,7 +694,7 @@ fn write_chunks(
 }
 
 /// Appends inside `tx` (see `Store::append_chunks`; the layout is checked there). An identical retry is settled
-/// first; then the storage guard checks the reserve for an upper bound of the chunks before anything is written,
+/// first; then the storage guard checks the reserve for an estimate of the chunks before anything is written,
 /// and the chunks are encoded and written one at a time (memory stays one chunk).
 fn append_in(
     tx: &Connection,

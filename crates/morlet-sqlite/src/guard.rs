@@ -133,9 +133,10 @@ impl StorageStatus {
     }
 }
 
-/// The bytes a commit of `payload` bytes (an upper bound of the chunks, summaries and keys) needs, conservatively: the pages are
-/// written to the WAL first and to the table at a checkpoint, so twice the payload, plus a margin of pages for
-/// b-tree splits and the recording row.
+/// The bytes a commit of `payload` bytes needs: twice the payload (pages go to the WAL first and to the table at a
+/// checkpoint) plus a margin of pages for b-tree splits and the recording row. The payload is an estimate of the
+/// chunks, summaries and keys (8 bytes a sample plus overheads). Off-grid chunks never exceed it; grid chunks have
+/// no hard cap, so the writer checks the reserve again before any chunk that turns out larger.
 pub(crate) fn commit_estimate(payload: u64, page_size: u64) -> u64 {
     payload
         .saturating_mul(2)

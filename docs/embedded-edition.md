@@ -81,11 +81,12 @@ db.storage_status()
 ```
 
 - **Reserve** (`min_free_bytes`, `min_free_percent`). Before an append or a new recording writes anything, the guard
-  estimates the bytes the commit needs: twice an upper bound of the chunks (8 bytes a sample, as plain float64, plus
+  estimates the bytes the commit needs: twice an estimate of the chunks (8 bytes a sample, as plain float64, plus
   each chunk's header, summary and key; they are written to the WAL and, at a checkpoint, to the table) plus eight
-  pages. The bound is conservative, since chunks usually compress, and keeps memory at one chunk: chunks are encoded
-  while they are written, and should one exceed its bound, the reserve is checked again before it is written. It refuses while the free space (statvfs `f_bavail`, what a
-  process without special rights may use) minus that estimate would fall below the reserve:
+  pages. The estimate is usually generous, since chunks usually compress, and it keeps memory at one chunk: chunks
+  are encoded while they are written. It is not a hard cap for chunks on the declared grid, so a chunk that encodes
+  larger is checked against the reserve again before it is written. It refuses while the free space (statvfs
+  `f_bavail`, what a process without special rights may use) minus that estimate would fall below the reserve:
   `storage reserve reached: N bytes free, reserve M bytes (this append needs about K bytes)` (Python:
   `StorageReserveError`). Appends and new recordings are refused alike. A refused transaction changes nothing,
   an identical replay of stored samples stays a no-op, and reads go on. The Python `append` commits one transaction
