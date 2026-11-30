@@ -92,3 +92,39 @@ BEGIN
   END IF;
   end_sample:=k::bigint;
 END $$;
+
+CREATE OR REPLACE FUNCTION public.morlet_append_acquisition_raw(collection regclass,acquisition_id text,start_sample bigint,
+  roles text[],samples bytea[],chunk_size integer DEFAULT 32768)
+RETURNS bigint LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE g record; k integer; i integer; len integer; e bigint; ends bigint; prior text;
+BEGIN
+  SELECT * INTO g FROM public.morlet_sync_group(collection,acquisition_id);
+  -- roles[k] pairs with samples[k] by subscript, so both must start at 1 (#682): with other lower bounds the
+  -- lookups below returned NULL and the STRICT member append silently did nothing.
+  IF array_ndims(roles) IS DISTINCT FROM 1 OR array_ndims(samples) IS DISTINCT FROM 1
+    OR array_lower(roles,1) IS DISTINCT FROM 1 OR array_lower(samples,1) IS DISTINCT FROM 1
+    OR cardinality(roles)<>cardinality(samples) THEN
+    RAISE EXCEPTION 'roles and samples must be one-dimensional arrays of the same length, with subscripts from 1';
+  END IF;
+  IF (SELECT array_agg(r ORDER BY r) FROM unnest(roles) r) IS DISTINCT FROM g.roles THEN
+    RAISE EXCEPTION 'a synchronous append needs every role of acquisition % exactly once: %',acquisition_id,g.roles;
+  END IF;
+  len:=octet_length(samples[array_lower(samples,1)]);
+  IF EXISTS(SELECT 1 FROM unnest(samples) s WHERE s IS NULL OR octet_length(s)<>len) THEN
+    RAISE EXCEPTION 'every role needs the same number of samples';
+  END IF;
+  prior:=current_setting('morlet.sync_append',true);
+  PERFORM set_config('morlet.sync_append',acquisition_id,true);
+  FOR k IN 1..cardinality(g.roles) LOOP
+    i:=array_position(roles,g.roles[k]);
+    e:=public.morlet_append_chunks_raw(collection,g.recording_ids[k],start_sample,samples[i],chunk_size);
+    IF e IS NULL THEN
+      RAISE EXCEPTION 'the append of role % of acquisition % returned no end',g.roles[k],acquisition_id;
+    END IF;
+  END LOOP;
+  PERFORM set_config('morlet.sync_append',coalesce(prior,''),true);
+  EXECUTE format('SELECT count(DISTINCT (checkpoint->>''end'')::bigint) FROM %s WHERE recording_id=ANY($1)',collection)
+    INTO ends USING g.recording_ids;
+  IF ends<>1 THEN RAISE EXCEPTION 'members of acquisition % would end at different samples',acquisition_id; END IF;
+  RETURN e;
+END $$;

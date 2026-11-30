@@ -63,6 +63,12 @@ def read_wav(path, opts):
             raise ValueError(f"{path.name}: compressed WAV is not supported")
         ch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
         raw = w.readframes(n)
+    # wave returns fewer bytes without an error when the file is shorter than its header says (#681): a prefix
+    # cut at a frame boundary would otherwise import as the complete recording.
+    if len(raw) != n * ch * width:
+        have, part = divmod(len(raw), ch * width)
+        raise ValueError(f"{path.name}: truncated WAV: the header declares {n} frames, the file holds {have}"
+                         + (f" and {part} bytes of a partial frame" if part else ""))
     if width == 3:
         b = np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(np.int32)
         data = (b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)).astype(np.int32)
