@@ -38,6 +38,14 @@ SELECT morlet_enable_row_security('signals');                 -- every companion
     the acquisition. A recording cannot be attached to another tenant's acquisition by naming its
     ID (the foreign key alone is not an authorization check). Add an acquisition's first channel in
     the transaction that creates it; afterwards only roles that see one of its channels can add more.
+- **Triggered captures (SQL 0.3.21, #688):** a capture row `<c>_captures` follows its acquisition (a visible
+  channel). A series `<c>_capture_series` is visible to the role that created it (`created_by`, set by the
+  database) and to roles that see one of its captures. A setup `<c>_capture_setups` is visible through a visible
+  capture that uses it; inserting one is allowed because its fingerprint is checked against its content, so a
+  tenant can store a setup another tenant already stored without seeing it. Writers under a policy that reads
+  recording metadata pass that key in `morlet_append_capture`'s `metadata`. Grant writers `SELECT`, `INSERT` and
+  `UPDATE` as for acquisitions, plus `SELECT` and `INSERT` on the three capture tables
+  ([triggered captures](triggered-captures.md#what-sql-0321-implements)).
 - **Episodic memory (#438):** episodes, ledger rows and kept summaries follow their recording like the other
   companion tables. A memory run has no recording of its own and may span several, so a run is visible to the
   role that started it (`started_by`, set by the database; a role cannot start a run in another role's name).

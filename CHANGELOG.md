@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Triggered captures, server SQL (SQL 0.3.21, #688, experimental).** `morlet_enable_captures` adds capture series,
+  setups (by fingerprint) and capture rows to a collection with acquisitions. `morlet_append_capture` stores one
+  trigger event in one transaction: an acquisition with one recording per role (each with its own rate and length,
+  offset by minus its pre-trigger duration, so the trigger is at time 0), the samples through the ordinary append
+  rules, incomplete buffers unpadded, and the capture row keyed by `(series_id, epoch, seq)`. An identical retry
+  returns false, a different one fails, and any error leaves nothing. `morlet_list_captures` and
+  `morlet_capture_gaps` report missed sequence ranges and unknown spans (epoch changes, no sequence number);
+  `morlet_compare_capture` ranks a capture's indicators against the previous complete captures with the same setup,
+  with a robust deviation, or says the history is too short. The setup fingerprint (`morlet_capture_fingerprint`) is
+  the SHA-256 of its RFC 8785 canonical JSON, computed by the new `morlet_core::capture` module so the embedded
+  edition will match it. `morlet_enable_row_security` covers the three new tables, in either enablement order
+  (`tests/capture_rls.sh`). `ALTER EXTENSION pg_morlet UPDATE` adds the functions and replaces
+  `morlet_enable_row_security`; no table changes. The embedded edition (file format 2) is in progress
+  ([design and rules](docs/triggered-captures.md)).
 - **Embedded edition: storage guard (#689, experimental).** `morletdb.open(path, min_free_bytes=...,
   min_free_percent=..., forbid_filesystem_of=[...])` refuses appends and new recordings that would leave less free
   space than the reserve (`StorageReserveError`; the refused transaction writes nothing, reads go on), refuses to

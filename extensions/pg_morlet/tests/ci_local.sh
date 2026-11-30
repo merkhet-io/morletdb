@@ -12,7 +12,8 @@
 #  with-pgvector     requires that pgvector IS installed, so the probe tests cannot skip, runs every
 #                    #[pg_test], then the two-session probe-enable race test (probe_enable_race.sh),
 #                    the concurrent context-write test (context_concurrency.sh)
-#                    the acquisition row-security test (acquisition_rls.sh), the SQL 0.3.4 fixes (sql034_fixes.sh) and
+#                    the acquisition and capture row-security tests (acquisition_rls.sh, capture_rls.sh), the SQL 0.3.4
+#                    fixes (sql034_fixes.sh) and
 #                    commit notifications with a listener session (notifications.sh), morlet.chunk_format set before
 #                    the library loads (chunk_format_guard.sh), and on PostgreSQL 18 and
 #                    later, loading from a separate directory through extension_control_path (on_demand.sh), and the
@@ -77,6 +78,7 @@ case "$MODE" in
       "$TESTS/probe_enable_race.sh"
       "$TESTS/context_concurrency.sh"
       "$TESTS/acquisition_rls.sh"
+      "$TESTS/capture_rls.sh"
       "$TESTS/sql034_fixes.sh"
       "$TESTS/notifications.sh"
       "$TESTS/chunk_format_guard.sh"

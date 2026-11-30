@@ -192,6 +192,7 @@ case "$OLD_VERSION" in
   0.3.17) BLOCKER="public.morlet_calibration_bind_refs(regclass)" ;;
   0.3.18) BLOCKER="public.morlet_spectrum(regclass, text, bigint, bigint, integer, double precision, integer, double precision, text, text, text)" ;;
   0.3.19) BLOCKER="" ;;  # 0.3.19 -> 0.3.20 only replaces existing functions: nothing new to block
+  0.3.20) BLOCKER="public.morlet_enable_captures(regclass)" ;;
   0.3.10) BLOCKER="public.morlet_history_comparison(regclass, bigint, text[], jsonb, text[], integer, integer, boolean, boolean)" ;;
   0.3.3) BLOCKER="public.morlet_search_envelope_probes(regclass, text, bigint, bigint, jsonb, integer, double precision, boolean, boolean, integer, integer, integer, timestamp with time zone, timestamp with time zone, boolean, integer)" ;;
   *) BLOCKER="public.morlet_decode_interval(bytea[], bigint[], bigint, bigint)" ;;
@@ -309,6 +310,25 @@ DO $$ BEGIN
 END $$;
 SQL
 echo "ok: acquisitions, aligned reads and before_only work on upgraded data"
+
+# Triggered captures (SQL 0.3.21) on a collection created by the old release.
+psql -d morlet_upgrade_rel_old <<'SQL'
+SELECT morlet_enable_captures('line');
+SELECT morlet_create_capture_series('line', 'axis', 'M1', 'triggered');
+DO $$ BEGIN
+  -- in its own statement: the checks below must see the stored capture
+  IF NOT morlet_append_capture('line', 'axis', 'boot', 1, 1767225600000000000, NULL, 'controller', 2,
+       '{"roles":{"i":{"rate_hz":"1000","buffer_samples":4,"pretrigger_samples":2}}}', ARRAY['i'],
+       ARRAY[morlet_float8_le_bytes(ARRAY[1,2,3,4]::float8[])], true) THEN
+    RAISE EXCEPTION 'capture append on upgraded data returned false';
+  END IF;
+  IF (SELECT count(*) FROM morlet_list_captures('line', 'axis', 0, 9223372036854775807)) <> 1
+    OR (SELECT string_agg(start_sample||':'||end_sample, ',') FROM morlet_read_acquisition_raw('line',
+         (SELECT acquisition_id FROM line_captures), -2000000, 0)) <> '0:2'
+  THEN RAISE EXCEPTION 'captures on upgraded data failed'; END IF;
+END $$;
+SQL
+echo "ok: triggered captures work on upgraded data"
 
 psql -d morlet_upgrade_rel_fresh -c "CREATE EXTENSION pg_morlet"
 catalog morlet_upgrade_rel_old > "$WORK/upgraded.cat"
