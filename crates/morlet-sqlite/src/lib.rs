@@ -20,7 +20,8 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub const FORMAT_VERSION: i64 = 1;
+/// The format new files are created in. Format 1 files are read and written as they are (docs/file-format.md).
+pub const FORMAT_VERSION: i64 = 2;
 /// `PRAGMA application_id`: "MRLT".
 pub const APPLICATION_ID: i64 = 0x4d52_4c54;
 /// The largest interval `read` returns in one call (as pg_morlet's interval reads, 2^24 samples).
@@ -44,6 +45,32 @@ CREATE TABLE chunks(
   encoded BLOB NOT NULL,
   summary BLOB,
   PRIMARY KEY(recording_id, start_sample)
+) WITHOUT ROWID;
+";
+
+/// The tables format 2 adds (docs/file-format.md): the declarative retention policy, pins and the deletion log.
+const SCHEMA_2: &str = "
+CREATE TABLE retention_policies(
+  version INTEGER PRIMARY KEY CHECK(version >= 1),
+  document TEXT NOT NULL CHECK(json_valid(document)),
+  set_at_ns INTEGER NOT NULL,
+  set_by TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE pins(
+  recording_id TEXT PRIMARY KEY REFERENCES recordings(recording_id),
+  reason TEXT NOT NULL,
+  pinned_at_ns INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE retention_log(
+  run_ns INTEGER NOT NULL,
+  policy_version INTEGER NOT NULL,
+  recording_id TEXT NOT NULL,
+  rule TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK(reason IN ('age','count','bytes')),
+  samples INTEGER NOT NULL CHECK(samples >= 0),
+  bytes INTEGER NOT NULL CHECK(bytes >= 0),
+  recording TEXT NOT NULL CHECK(json_valid(recording)),
+  PRIMARY KEY(run_ns, recording_id)
 ) WITHOUT ROWID;
 ";
 
@@ -80,6 +107,9 @@ pub mod ffi;
 mod guard;
 #[cfg(all(test, unix))]
 mod guard_tests;
+pub mod retention;
+#[cfg(all(test, unix))]
+mod retention_tests;
 
 pub use guard::{OpenOptions, StorageState, StorageStatus};
 
@@ -90,7 +120,7 @@ pub use guard::{OpenOptions, StorageState, StorageStatus};
 fn decode_chunk(enc: &[u8]) -> Result<Vec<f64>> {
     if let Some(&v) = enc.first().filter(|&&v| v > rawcodec::FORMAT_VERSION) {
         return invalid(format!(
-            "chunk format version {v} is not allowed in file format 1"
+            "chunk format version {v} is not allowed in file formats 1 and 2"
         ));
     }
     rawcodec::decode(enc).map_err(|e| Error::Invalid(e.to_string()))
@@ -125,6 +155,9 @@ pub struct Store {
     conn: Connection,
     reserve: guard::Reserve,
     space: guard::SpaceProbe,
+    format: i64,
+    /// The last retention report given out through the C interface.
+    pub(crate) last_report: String,
 }
 
 impl Store {
@@ -151,6 +184,12 @@ impl Store {
         let durability = options.durability;
         let conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        let pages: i64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
+        if pages == 0 && options.file_format >= 2 {
+            // a new file: before WAL mode and the first table, so that freed pages can go back to the filesystem
+            // (PRAGMA incremental_vacuum after retention deletes)
+            conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(
             None,
@@ -161,16 +200,22 @@ impl Store {
             },
         )?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let store = Store {
+        if !(1..=FORMAT_VERSION).contains(&options.file_format) {
+            return invalid(format!("file_format must be 1 or {FORMAT_VERSION}"));
+        }
+        let mut store = Store {
             conn,
             reserve,
             space: guard::statvfs_space,
+            format: options.file_format,
+            last_report: String::new(),
         };
-        store.init()?;
+        store.format = store.init(options.file_format)?;
         Ok(store)
     }
 
-    fn init(&self) -> Result<()> {
+    /// Creates a new file in `create_format`, or checks an existing one; returns the file's format.
+    fn init(&self, create_format: i64) -> Result<i64> {
         let app: i64 = self
             .conn
             .pragma_query_value(None, "application_id", |r| r.get(0))?;
@@ -185,22 +230,192 @@ impl Store {
         if app == 0 && tables == 0 {
             let tx = self.conn.unchecked_transaction()?;
             tx.execute_batch(SCHEMA)?;
+            if create_format >= 2 {
+                tx.execute_batch(SCHEMA_2)?;
+            }
             tx.execute(
                 "INSERT INTO morlet_meta VALUES ('format','morletdb-sqlite'),('format_version',?1),('created_by',?2)",
-                params![FORMAT_VERSION.to_string(), format!("morlet-sqlite {}", env!("CARGO_PKG_VERSION"))],
+                params![create_format.to_string(), format!("morlet-sqlite {}", env!("CARGO_PKG_VERSION"))],
             )?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-            tx.pragma_update(None, "user_version", FORMAT_VERSION)?;
+            tx.pragma_update(None, "user_version", create_format)?;
             tx.commit()?;
-            return Ok(());
+            return Ok(create_format);
         }
         if app != APPLICATION_ID {
             return invalid("not a MorletDB file (application_id differs)");
         }
-        if version != FORMAT_VERSION {
+        if !(1..=FORMAT_VERSION).contains(&version) {
             return invalid(format!(
-                "MorletDB file format {version}; this library reads format {FORMAT_VERSION}"
+                "MorletDB file format {version}; this library reads formats 1 to {FORMAT_VERSION}"
             ));
+        }
+        Ok(version)
+    }
+
+    /// The file's format (1 or 2).
+    pub fn format_version(&self) -> i64 {
+        self.format
+    }
+
+    /// Upgrades a format-1 file to format 2 (adds the retention tables); a format-2 file is left as it is. Returns
+    /// true if the file changed. Format-1 readers cannot open the file afterwards.
+    pub fn upgrade_format(&mut self) -> Result<bool> {
+        if self.format >= 2 {
+            return Ok(false);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version == 1 {
+            tx.execute_batch(SCHEMA_2)?;
+            tx.execute(
+                "UPDATE morlet_meta SET value='2' WHERE key='format_version'",
+                [],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO morlet_meta VALUES ('upgraded_by', ?1)",
+                [format!("morlet-sqlite {}", env!("CARGO_PKG_VERSION"))],
+            )?;
+            tx.pragma_update(None, "user_version", 2)?;
+        }
+        tx.commit()?;
+        self.format = 2;
+        Ok(version == 1)
+    }
+
+    fn need_format_2(&self, what: &str) -> Result<()> {
+        if self.format < 2 {
+            return invalid(format!(
+                "{what} needs file format 2; this file is format 1 (upgrade it with upgrade_format)"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Stores a new version of the retention policy (a `morlet-retention/1` document, see `retention`) and returns
+    /// its version. The document is checked first; a policy with `"rules": []` deletes nothing.
+    pub fn set_retention_policy(
+        &mut self,
+        document: &str,
+        set_by: &str,
+        now_ns: i64,
+    ) -> Result<i64> {
+        self.need_format_2("a retention policy")?;
+        retention::parse(document, 0)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row(
+            "SELECT coalesce(max(version), 0) + 1 FROM retention_policies",
+            [],
+            |r| r.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO retention_policies(version, document, set_at_ns, set_by) VALUES (?1, ?2, ?3, ?4)",
+            params![version, document, now_ns, set_by],
+        )?;
+        tx.commit()?;
+        Ok(version)
+    }
+
+    /// The current policy (version and document), if any.
+    pub fn retention_policy(&self) -> Result<Option<(i64, String)>> {
+        if self.format < 2 {
+            return Ok(None);
+        }
+        retention::current(&self.conn)
+    }
+
+    fn policy(&self) -> Result<Option<retention::Policy>> {
+        match self.retention_policy()? {
+            Some((v, doc)) => Ok(Some(retention::parse(&doc, v)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Protects a recording from every retention rule until it is unpinned.
+    pub fn pin(&mut self, recording_id: &str, reason: &str, now_ns: i64) -> Result<()> {
+        self.need_format_2("pinning")?;
+        if self.recording(recording_id)?.is_none() {
+            return invalid(format!("no recording {recording_id:?}"));
+        }
+        self.conn.execute(
+            "INSERT INTO pins(recording_id, reason, pinned_at_ns) VALUES (?1, ?2, ?3)
+             ON CONFLICT(recording_id) DO UPDATE SET reason=excluded.reason",
+            params![recording_id, reason, now_ns],
+        )?;
+        Ok(())
+    }
+
+    /// Removes a pin; returns whether there was one.
+    pub fn unpin(&mut self, recording_id: &str) -> Result<bool> {
+        self.need_format_2("pinning")?;
+        Ok(self
+            .conn
+            .execute("DELETE FROM pins WHERE recording_id = ?1", [recording_id])?
+            > 0)
+    }
+
+    /// What the current policy would delete at `now_ns`, without deleting anything (JSON). Without a policy the
+    /// plan is empty.
+    pub fn plan_retention(&self, now_ns: i64) -> Result<String> {
+        self.need_format_2("retention")?;
+        match self.policy()? {
+            Some(p) => Ok(retention::plan(&self.conn, &p, now_ns)?.to_json(false)),
+            None => Ok(r#"{"policy_version":null,"applied":false,"deletions":[]}"#.to_string()),
+        }
+    }
+
+    /// Applies the current policy at `now_ns`: deletes the planned recordings and logs each one, in one
+    /// transaction, then returns freed pages to the filesystem where the file allows it. Returns the plan (JSON).
+    pub fn apply_retention(&mut self, now_ns: i64) -> Result<String> {
+        self.apply_retention_in(now_ns)
+    }
+
+    fn apply_retention_in(&self, now_ns: i64) -> Result<String> {
+        self.need_format_2("retention")?;
+        let Some(policy) = self.policy()? else {
+            return Ok(r#"{"policy_version":null,"applied":false,"deletions":[]}"#.to_string());
+        };
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let plan = retention::plan(&tx, &policy, now_ns)?;
+        retention::apply(&tx, &plan)?;
+        tx.commit()?;
+        if !plan.deletions.is_empty() {
+            let auto: i64 = self
+                .conn
+                .pragma_query_value(None, "auto_vacuum", |r| r.get(0))?;
+            if auto == 2 {
+                // each step frees pages; the statement must run to its end
+                let mut st = self.conn.prepare("PRAGMA incremental_vacuum")?;
+                let mut rows = st.query([])?;
+                while rows.next()?.is_some() {}
+            }
+            // in WAL mode the file shrinks, and the WAL is reset, only at a checkpoint; best effort (a reader may
+            // hold it back, and the space then comes back at a later checkpoint)
+            let _ = self
+                .conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
+        Ok(plan.to_json(true))
+    }
+
+    /// With a policy that applies `when_reserve_reached`: if a write of about `payload` bytes would be refused by
+    /// the storage guard, apply the policy first (at the current time). The write is checked again afterwards.
+    fn make_room(&self, payload: u64) -> Result<()> {
+        let Some(g) = self.guard()? else {
+            return Ok(());
+        };
+        if self.format < 2 || check_space(&self.conn, &g, payload).is_ok() {
+            return Ok(());
+        }
+        if self
+            .policy()?
+            .is_some_and(|p| p.apply == retention::Apply::WhenReserveReached)
+        {
+            self.apply_retention_in(now_ns())?;
         }
         Ok(())
     }
@@ -228,6 +443,7 @@ impl Store {
             metadata_json,
         };
         rec.validate()?;
+        self.make_room(rec.payload())?;
         if let Some(g) = self.guard()? {
             check_space(&self.conn, &g, rec.payload())?;
         }
@@ -263,6 +479,7 @@ impl Store {
             check_layout(samples, &lengths)?;
         }
         // the reserve is checked for the row and an estimate of the chunks before the transaction
+        self.make_room(rec.payload() + chunks_bound(recording_id, &lengths))?;
         let guard = self.guard()?;
         if let Some(g) = &guard {
             check_space(
@@ -347,6 +564,7 @@ impl Store {
         lengths: &[usize],
     ) -> Result<i64> {
         check_layout(samples, lengths)?;
+        self.make_room(chunks_bound(recording_id, lengths))?;
         let guard = self.guard()?;
         let tx = self
             .conn
@@ -499,6 +717,7 @@ impl Store {
             self.reserve.of(space.total),
             size(&path)?,
             size(Path::new(&wal))?,
+            reusable_bytes(&self.conn)?,
         ))
     }
 
@@ -508,11 +727,32 @@ impl Store {
     }
 }
 
-/// The storage guard's check before a write of about `payload` bytes (#689).
+/// The storage guard's check before a write of about `payload` bytes (#689). Free pages inside the file (left by
+/// deleted recordings) count towards the table half of the estimate, since new pages reuse them first; the WAL
+/// half always needs filesystem space.
 fn check_space(conn: &Connection, g: &Guard, payload: u64) -> Result<()> {
     let page_size: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
     let need = guard::commit_estimate(payload, page_size.max(512) as u64);
-    guard::check_reserve(free_space(g.probe, &g.path)?, g.reserve, need)
+    let mut space = free_space(g.probe, &g.path)?;
+    space.free = space
+        .free
+        .saturating_add(reusable_bytes(conn)?.min(payload));
+    guard::check_reserve(space, g.reserve, need)
+}
+
+/// Bytes of the free pages inside the file.
+fn reusable_bytes(conn: &Connection) -> Result<u64> {
+    let free: i64 = conn.pragma_query_value(None, "freelist_count", |r| r.get(0))?;
+    let page: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    Ok((free.max(0) as u64).saturating_mul(page.max(0) as u64))
+}
+
+/// Now, in nanoseconds since the Unix epoch.
+pub fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
 }
 
 fn free_space(probe: guard::SpaceProbe, path: &Path) -> Result<guard::Space> {

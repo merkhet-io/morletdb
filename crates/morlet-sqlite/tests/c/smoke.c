@@ -62,6 +62,37 @@ int main(int argc, char **argv) {
         return 1;
     }
     morlet_sqlite_close(s);
+
+    /* file format 2 and declarative retention (#689): a format-1 file, upgraded, with a policy that deletes the
+     * one old recording; the report fits a small buffer only through last_retention_json */
+    char path1[1024];
+    snprintf(path1, sizeof path1, "%s.f1", argv[1]);
+    check(morlet_sqlite_open_with(path1, "{\"file_format\":1}", &s), "open_with");
+    int64_t fmt = 0, version = 0;
+    int32_t changed = 0;
+    check(morlet_sqlite_format_version(s, &fmt), "format_version");
+    if (fmt != 1 || morlet_sqlite_set_retention_policy(s, "{}", "c", 0, &version) != -1) return 1;
+    check(morlet_sqlite_upgrade_format(s, &changed), "upgrade_format");
+    check(morlet_sqlite_format_version(s, &fmt), "format_version");
+    if (changed != 1 || fmt != 2) return 1;
+    check(morlet_sqlite_create_recording_and_append(s, "old", 1000.0, "x", "", 1.0, "{\"start_ns\":0}", x, 10, 4096,
+                                                    &end), "create old");
+    check(morlet_sqlite_create_recording_and_append(s, "kept", 1000.0, "x", "", 1.0, "{\"start_ns\":0}", x, 10, 4096,
+                                                    &end), "create kept");
+    check(morlet_sqlite_pin(s, "kept", 1, "evidence", 0), "pin");
+    check(morlet_sqlite_set_retention_policy(s, "{\"schema\":\"morlet-retention/1\",\"rules\":[{\"name\":\"day\","
+                                             "\"match\":{},\"max_age_s\":86400,\"min_keep\":0}]}", "c", 0, &version),
+          "set_retention_policy");
+    char tiny[8], report[4096];
+    check(morlet_sqlite_retention(s, 1, 1000000000LL * 86400 * 30, tiny, sizeof tiny, &len), "retention");
+    check(morlet_sqlite_last_retention_json(s, report, sizeof report, &len), "last_retention_json");
+    check(morlet_sqlite_info_json(s, status, sizeof status, &len), "info_json");
+    if (version != 1 || strstr(report, "\"recording_id\":\"old\"") == NULL || strstr(report, "\"kept\"") != NULL ||
+        strstr(status, "\"old\"") != NULL || strstr(status, "\"kept\"") == NULL) {
+        fprintf(stderr, "retention: %s / %s\n", report, status);
+        return 1;
+    }
+    morlet_sqlite_close(s);
     printf("C smoke: PASS (%d samples, mean %.6f, rms %.6f)\n", N, st[3], st[4]);
     free(x);
     free(y);

@@ -26,6 +26,9 @@ pub struct OpenOptions {
     /// Opening is refused when the file is on the same filesystem as any of these paths (for example `/` or the
     /// mount point of a device's internal flash).
     pub forbid_filesystem_of: Vec<PathBuf>,
+    /// The format a new file is created in: 2 (default) or 1 (for readers that only know format 1). An existing
+    /// file keeps its format; `Store::upgrade_format` changes it.
+    pub file_format: i64,
 }
 
 impl Default for OpenOptions {
@@ -35,6 +38,7 @@ impl Default for OpenOptions {
             min_free_bytes: 0,
             min_free_percent: 0.0,
             forbid_filesystem_of: Vec::new(),
+            file_format: crate::FORMAT_VERSION,
         }
     }
 }
@@ -97,11 +101,19 @@ pub struct StorageStatus {
     pub reserve_bytes: u64,
     pub file_bytes: u64,
     pub wal_bytes: u64,
+    /// Free pages inside the file (left by deleted recordings), which new writes reuse before growing the file.
+    pub reusable_bytes: u64,
     pub state: StorageState,
 }
 
 impl StorageStatus {
-    pub(crate) fn new(space: Space, reserve_bytes: u64, file_bytes: u64, wal_bytes: u64) -> Self {
+    pub(crate) fn new(
+        space: Space,
+        reserve_bytes: u64,
+        file_bytes: u64,
+        wal_bytes: u64,
+        reusable_bytes: u64,
+    ) -> Self {
         let state = if space.free < reserve_bytes {
             StorageState::Refusing
         } else if space.free < reserve_bytes.saturating_mul(2) {
@@ -115,6 +127,7 @@ impl StorageStatus {
             reserve_bytes,
             file_bytes,
             wal_bytes,
+            reusable_bytes,
             state,
         }
     }
@@ -122,12 +135,13 @@ impl StorageStatus {
     /// One JSON object; no time estimate, since no write rate is known.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"free_bytes\":{},\"total_bytes\":{},\"reserve_bytes\":{},\"file_bytes\":{},\"wal_bytes\":{},\"state\":\"{}\"}}",
+            "{{\"free_bytes\":{},\"total_bytes\":{},\"reserve_bytes\":{},\"file_bytes\":{},\"wal_bytes\":{},\"reusable_bytes\":{},\"state\":\"{}\"}}",
             self.free_bytes,
             self.total_bytes,
             self.reserve_bytes,
             self.file_bytes,
             self.wal_bytes,
+            self.reusable_bytes,
             self.state.as_str()
         )
     }

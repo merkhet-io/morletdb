@@ -113,9 +113,63 @@ placement refusal (`... is on the same filesystem as ...`), an invalid option (s
 on other platforms a guard option is refused, not ignored. It needs a plain file path (not `:memory:` or a
 `file:` URI).
 
-**Not included: a ring buffer.** Deleting the oldest recordings automatically to stay within a budget deletes raw
-samples, which needs an explicit decision; the options are discussed in #689. Until then the guard only reports
-and refuses.
+**Free pages inside the file.** `storage_status()` also reports `reusable_bytes`: pages left free inside the file by
+deleted recordings. New writes reuse them first, so the guard counts them towards the table half of an append's
+estimate (the WAL half always needs filesystem space).
+
+## Retention: a declarative policy (file format 2)
+
+Nothing in the embedded edition deletes samples on its own. A file can hold a **retention policy**: a JSON document,
+set by a person, that is the standing approval for deleting whole recordings, oldest first (#689, decided
+2026-11-30). Without a policy nothing is ever deleted, as before.
+
+```python
+db.set_retention_policy({
+    "schema": "morlet-retention/1",
+    "apply": "when_reserve_reached",             # or "manual" (default): only apply_retention() deletes
+    "keep": [{"metadata": {"retain": True}}],     # never deleted
+    "rules": [
+        {"name": "captures", "match": {"metadata": {"capture": {"series": "axis-3"}}},
+         "max_age_s": 90 * 86_400, "max_count": 100_000, "min_keep": 10},
+        {"name": "everything", "match": {}, "max_bytes": 50_000_000_000},
+    ]}, set_by="maintenance")
+db.pin("pump-7/accel-x", "incident 1187")         # protected until db.unpin(...)
+db.plan_retention()                               # what would be deleted now; deletes nothing
+db.apply_retention()                              # deletes, and logs each deletion in the file
+```
+
+- **Selecting recordings.** A rule's `match` uses `metadata` (JSON containment, like the server's `@>`), `channel`
+  (exact) and `recording_id_prefix`. All the given parts must hold, and `{}` selects every recording.
+- **Limits.** Each rule needs at least one:
+  - `max_age_s`: the last sample is older than that;
+  - `max_count` and `max_bytes`: the selected recordings' number and stored chunk bytes.
+
+  Deleting stops as soon as the limits hold. Rules run in order, and a recording deleted by one no longer counts
+  for the next.
+- **Never deleted:**
+  - pinned recordings and recordings matched by `keep`;
+  - the newest `min_keep` selected recordings (default 1);
+  - recordings whose last sample is within `min_idle_s` of now (default 3600: they may still be written);
+  - recordings without a start time (`metadata.start_ns`), whose age is unknown.
+
+  A limit those protections prevent from being met is reported under `unmet`, not forced.
+- **Order:** oldest first by start time, ties by recording ID, so plans are deterministic.
+- **Strict documents.** Unknown keys are refused, so a misspelt limit cannot select recordings without limiting
+  them. Every `set_retention_policy` stores a new version; the old ones stay in the file. `"rules": []` turns
+  deleting off.
+- **Applying.** `apply_retention` runs as one transaction. It deletes the chunks and recording rows and writes one
+  `retention_log` row per recording: time, policy version, rule, reason (`age`, `count` or `bytes`), samples,
+  bytes, and the deleted recording's row (rate, channel, unit, quantum, metadata). The log is the audit trail, and
+  `plan_retention` shows the same list without deleting.
+- **Automatic.** With `"apply": "when_reserve_reached"` and a storage-guard reserve, an append or a new recording
+  that would be refused first applies the policy, then is checked again. It is still refused if the policy freed too
+  little.
+- **Giving space back.** New format-2 files use incremental vacuum: after deleting, freed pages go back to the
+  filesystem at the next checkpoint, which `apply_retention` attempts. In a format-1 file upgraded to format 2, freed
+  pages stay inside the file and are reused by new writes (`reusable_bytes`).
+
+From C: `morlet_sqlite_set_retention_policy`, `morlet_sqlite_pin`, `morlet_sqlite_retention` (plan or apply) and
+`morlet_sqlite_last_retention_json` (`include/morlet_sqlite.h`).
 
 ## Guarantees
 
@@ -130,13 +184,15 @@ and refuses.
 
 ## File format
 
-Format 1 is specified in [file-format.md](file-format.md):
+Formats 1 and 2 are specified in [file-format.md](file-format.md):
 - **The file:** an ordinary SQLite database with `recordings` and `chunks` tables, and an application id and
-  version.
+  version. Format 2 adds the retention policy, pins and the retention log.
+- **New files** are format 2. `morletdb.open(path, file_format=1)` creates format 1 for readers that only know
+  format 1. An existing file keeps its format until `upgrade_format()`.
 - **Promise:** a format-1 file stays readable by every later version.
 - **Without MorletDB:** the reference reader `reference/python/morletfile.py` (Python standard library only)
-  reads it, and CI checks both readers against a corpus that covers every chunk kind
-  (`testdata/morlet-file-1`).
+  reads both formats, and CI checks both readers against corpora that cover every chunk kind
+  (`testdata/morlet-file-1`, `testdata/morlet-file-2`).
 
 ## Distribution (plan)
 

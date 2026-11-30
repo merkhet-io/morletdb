@@ -134,6 +134,7 @@ pub unsafe extern "C" fn morlet_sqlite_open_guarded(
             min_free_bytes,
             min_free_percent,
             forbid_filesystem_of: forbid,
+            ..OpenOptions::default()
         };
         *out = Box::into_raw(Box::new(Store::open_with_options(
             text(path, "path")?,
@@ -388,5 +389,211 @@ pub unsafe extern "C" fn morlet_sqlite_storage_status_json(
         }
         *out_len = copy_out(&s, buf, cap);
         Ok(())
+    })
+}
+
+fn out_json(s: &str, buf: *mut u8, cap: usize, out_len: *mut usize) -> crate::Result<()> {
+    if out_len.is_null() {
+        return Err(Error::Invalid("out_len must not be NULL".into()));
+    }
+    unsafe { *out_len = copy_out(s, buf, cap) };
+    Ok(())
+}
+
+/// Opens (or creates) a file with options as a JSON object (all optional): `durability` ("full" or "normal"),
+/// `min_free_bytes`, `min_free_percent`, `forbid_filesystem_of` (an array of paths) and `file_format` (1 or 2,
+/// for a new file; default 2). Unknown keys are refused.
+///
+/// # Safety
+/// `path` and `options_json` are NUL-terminated strings (`options_json` may be NULL: no options); `out` is
+/// writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_open_with(
+    path: *const c_char,
+    options_json: *const c_char,
+    out: *mut *mut Store,
+) -> i32 {
+    run(|| {
+        if out.is_null() {
+            return Err(Error::Invalid("out must not be NULL".into()));
+        }
+        let mut o = OpenOptions::default();
+        if !options_json.is_null() {
+            let v: serde_json::Value = serde_json::from_str(text(options_json, "options_json")?)
+                .map_err(|e| Error::Invalid(format!("options_json: {e}")))?;
+            let m = v
+                .as_object()
+                .ok_or_else(|| Error::Invalid("options_json must be an object".into()))?;
+            for (k, v) in m {
+                let bad = || Error::Invalid(format!("options_json: invalid {k}"));
+                match k.as_str() {
+                    "durability" => {
+                        o.durability = match v.as_str() {
+                            Some("full") => Durability::Full,
+                            Some("normal") => Durability::Normal,
+                            _ => return Err(bad()),
+                        }
+                    }
+                    "min_free_bytes" => o.min_free_bytes = v.as_u64().ok_or_else(bad)?,
+                    "min_free_percent" => o.min_free_percent = v.as_f64().ok_or_else(bad)?,
+                    "file_format" => o.file_format = v.as_i64().ok_or_else(bad)?,
+                    "forbid_filesystem_of" => {
+                        o.forbid_filesystem_of = v
+                            .as_array()
+                            .ok_or_else(bad)?
+                            .iter()
+                            .map(|p| p.as_str().map(std::path::PathBuf::from).ok_or_else(bad))
+                            .collect::<crate::Result<_>>()?
+                    }
+                    _ => return Err(Error::Invalid(format!("options_json: unknown key {k:?}"))),
+                }
+            }
+        }
+        *out = Box::into_raw(Box::new(Store::open_with_options(text(path, "path")?, &o)?));
+        Ok(())
+    })
+}
+
+/// The file's format (1 or 2) into `out`.
+///
+/// # Safety
+/// `h` is a live handle; `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_format_version(h: *mut Store, out: *mut i64) -> i32 {
+    run(|| {
+        let v = store(h)?.format_version();
+        out.as_mut()
+            .map(|o| *o = v)
+            .ok_or_else(|| Error::Invalid("out must not be NULL".into()))
+    })
+}
+
+/// Upgrades a format-1 file to format 2; `changed` gets 1 if it did, 0 if the file already was format 2.
+///
+/// # Safety
+/// `h` is a live handle; `changed` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_upgrade_format(h: *mut Store, changed: *mut i32) -> i32 {
+    run(|| {
+        let c = store(h)?.upgrade_format()?;
+        changed
+            .as_mut()
+            .map(|o| *o = c as i32)
+            .ok_or_else(|| Error::Invalid("changed must not be NULL".into()))
+    })
+}
+
+/// Stores a new version of the retention policy (a `morlet-retention/1` JSON document); `out_version` gets its
+/// version. `set_by` names who set it (free text); `now_ns` is the time to record.
+///
+/// # Safety
+/// `h` is a live handle; `document` and `set_by` are NUL-terminated strings; `out_version` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_set_retention_policy(
+    h: *mut Store,
+    document: *const c_char,
+    set_by: *const c_char,
+    now_ns: i64,
+    out_version: *mut i64,
+) -> i32 {
+    run(|| {
+        if out_version.is_null() {
+            return Err(Error::Invalid("out_version must not be NULL".into()));
+        }
+        *out_version = store(h)?.set_retention_policy(
+            text(document, "document")?,
+            text(set_by, "set_by")?,
+            now_ns,
+        )?;
+        Ok(())
+    })
+}
+
+/// The current policy as `{"version": n, "document": {...}}`, or `null` without one, with the buffer convention
+/// of `morlet_sqlite_info_json`.
+///
+/// # Safety
+/// `h` is a live handle; `buf` is NULL or writable for `cap` bytes; `out_len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_retention_policy_json(
+    h: *mut Store,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let s = match store(h)?.retention_policy()? {
+            Some((v, doc)) => format!("{{\"version\":{v},\"document\":{doc}}}"),
+            None => "null".to_string(),
+        };
+        out_json(&s, buf, cap, out_len)
+    })
+}
+
+/// Pins (`pin` = 1, with a reason) or unpins (`pin` = 0) a recording; pinned recordings are never deleted by
+/// retention.
+///
+/// # Safety
+/// `h` is a live handle; `recording_id` and `reason` are NUL-terminated strings (`reason` may be NULL to unpin).
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_pin(
+    h: *mut Store,
+    recording_id: *const c_char,
+    pin: i32,
+    reason: *const c_char,
+    now_ns: i64,
+) -> i32 {
+    run(|| {
+        let s = store(h)?;
+        let rid = text(recording_id, "recording_id")?;
+        if pin != 0 {
+            s.pin(rid, text(reason, "reason")?, now_ns)
+        } else {
+            s.unpin(rid).map(|_| ())
+        }
+    })
+}
+
+/// Plans (`apply` = 0) or applies (`apply` = 1) the retention policy at `now_ns`, and writes the report (JSON:
+/// deletions, unmet limits) into `buf`. The report is also kept with the handle: if it did not fit, fetch it with
+/// `morlet_sqlite_last_retention_json` rather than applying again.
+///
+/// # Safety
+/// `h` is a live handle; `buf` is NULL or writable for `cap` bytes; `out_len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_retention(
+    h: *mut Store,
+    apply: i32,
+    now_ns: i64,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let s = store(h)?;
+        let report = if apply != 0 {
+            s.apply_retention(now_ns)?
+        } else {
+            s.plan_retention(now_ns)?
+        };
+        s.last_report = report;
+        out_json(&s.last_report, buf, cap, out_len)
+    })
+}
+
+/// The report of this handle's last `morlet_sqlite_retention` call (an empty string before any).
+///
+/// # Safety
+/// `h` is a live handle; `buf` is NULL or writable for `cap` bytes; `out_len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_last_retention_json(
+    h: *mut Store,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let s = store(h)?;
+        out_json(&s.last_report, buf, cap, out_len)
     })
 }

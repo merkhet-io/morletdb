@@ -21,6 +21,9 @@ except morletdb.UnsupportedError as e:
 # the storage guard (#689) is an addition to ABI 1; an older library lacks it
 GUARD = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f) for f in
                             ("open_guarded", "storage_status_json", "create_recording_and_append"))
+# file format 2 and declarative retention (#689), also additions to ABI 1
+FORMAT2 = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f) for f in
+                              ("open_with", "format_version", "set_retention_policy", "retention", "pin"))
 
 
 def noise(n, seed=7):
@@ -165,7 +168,7 @@ class StorageGuardTest(unittest.TestCase):
             db.ingest("r", x, sample_rate_hz=1000, channel="x", unit="V")
             st = db.storage_status()
             self.assertEqual(set(st), {"free_bytes", "total_bytes", "reserve_bytes", "file_bytes", "wal_bytes",
-                                       "state"})
+                                       "reusable_bytes", "state"})
             self.assertEqual((st["reserve_bytes"], st["state"]), (0, "ok"))
             self.assertTrue(0 < st["free_bytes"] <= st["total_bytes"] and st["file_bytes"] > 0)
         rows = self._chunk_rows()
@@ -244,6 +247,84 @@ class StorageGuardTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
         with morletdb.open(self.path, min_free_bytes=np.uint64(1), min_free_percent=np.float32(0.5)) as db:
             self.assertGreaterEqual(db.storage_status()["reserve_bytes"], 1)
+
+
+@unittest.skipUnless(FORMAT2, "this morlet-sqlite library has no file format 2 (#689)")
+class RetentionTest(unittest.TestCase):
+    NOW = 1_800_000_000 * 10**9
+    DAY = 86_400 * 10**9
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "r.morlet"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def add(self, db, rid, days_old, **meta):
+        db.ingest(rid, noise(2000, seed=len(rid)), sample_rate_hz=1000, channel="vib", unit="g",
+                  start_time=self.NOW - days_old * self.DAY, metadata=meta)
+
+    def test_formats(self):
+        with morletdb.open(self.path) as db:
+            self.assertEqual(db.format_version, 2)
+        with sqlite3.connect(self.path) as c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 2)
+        old = Path(self.dir.name) / "one.morlet"
+        with morletdb.open(old, file_format=1) as db:
+            self.assertEqual(db.format_version, 1)
+            self.add(db, "a", 3)
+            with self.assertRaisesRegex(morletdb.InvalidInputError, "upgrade_format"):
+                db.set_retention_policy({"schema": "morlet-retention/1", "rules": []})
+            self.assertTrue(db.upgrade_format())
+            self.assertFalse(db.upgrade_format())
+            self.assertEqual(db.format_version, 2)
+            self.assertEqual(len(db.read("a", 0, 2000).samples), 2000)
+        for bad in (0, 3, True, "2"):
+            with self.subTest(bad=bad), self.assertRaises(morletdb.InvalidInputError):
+                morletdb.open(Path(self.dir.name) / "x.morlet", file_format=bad)
+
+    def test_policy_plan_apply_and_pins(self):
+        with morletdb.open(self.path) as db:
+            for rid, age in (("a", 30), ("b", 20), ("c", 10)):
+                self.add(db, rid, age)
+            self.add(db, "keep-me", 40, retain=True)
+            self.add(db, "pinned", 50)
+            db.pin("pinned", "incident 1187")
+            self.assertIsNone(db.retention_policy())
+            self.assertEqual(db.apply_retention(now=self.NOW)["deletions"], [])     # no policy: nothing
+            policy = {"schema": "morlet-retention/1", "keep": [{"metadata": {"retain": True}}],
+                      "rules": [{"name": "vib", "match": {"channel": "vib"}, "max_age_s": 15 * 86_400}]}
+            self.assertEqual(db.set_retention_policy(policy, set_by="ops", now=self.NOW), 1)
+            self.assertEqual(db.retention_policy()["document"], policy)
+            plan = db.plan_retention(now=self.NOW)
+            self.assertEqual([d["recording_id"] for d in plan["deletions"]], ["a", "b"])
+            self.assertFalse(plan["applied"])
+            self.assertEqual(len(db.recordings()), 5)
+            report = db.apply_retention(now=self.NOW)
+            self.assertTrue(report["applied"])
+            self.assertEqual(report["deleted_samples"], 4000)
+            self.assertEqual(sorted(r.recording_id for r in db.recordings()), ["c", "keep-me", "pinned"])
+            db.unpin("pinned")
+            self.assertEqual([d["recording_id"] for d in db.apply_retention(now=self.NOW)["deletions"]], ["pinned"])
+        with sqlite3.connect(self.path) as c:
+            rows = c.execute("SELECT recording_id, rule, reason, samples FROM retention_log ORDER BY run_ns, "
+                             "recording_id").fetchall()
+        self.assertEqual(rows, [("a", "vib", "age", 2000), ("b", "vib", "age", 2000), ("pinned", "vib", "age", 2000)])
+
+    def test_invalid_policies_and_arguments(self):
+        with morletdb.open(self.path) as db:
+            for bad in ({"rules": []}, {"schema": "morlet-retention/1", "rules": [{"name": "x", "match": {}}]},
+                        {"schema": "morlet-retention/1", "rules": [{"name": "x", "match": {}, "max_age": 5}]},
+                        {"schema": "morlet-retention/1", "rules": [], "x": float("nan")}, "not json", {1j: 2}):
+                with self.subTest(bad=bad), self.assertRaises(morletdb.InvalidInputError):
+                    db.set_retention_policy(bad)
+            self.assertIsNone(db.retention_policy())
+            with self.assertRaises(morletdb.NotFoundError):
+                db.pin("missing", "x")
+            for now in (True, 2**63, "today"):
+                with self.subTest(now=now), self.assertRaises(morletdb.InvalidInputError):
+                    db.plan_retention(now=now)
 
 
 if __name__ == "__main__":

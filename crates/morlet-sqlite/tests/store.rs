@@ -294,7 +294,7 @@ fn file_format_1_never_holds_version5_chunks() {
         .unwrap();
     let err = s.read("r", 0, 100).unwrap_err().to_string();
     assert!(
-        err.contains("chunk format version 5 is not allowed in file format 1"),
+        err.contains("chunk format version 5 is not allowed in file formats 1 and 2"),
         "{err}"
     );
     assert!(s.interval_stats("r", 0, 100).is_err());
@@ -338,7 +338,7 @@ fn file_format_1_never_holds_version6_chunks() {
         .unwrap();
     let err = s.read("r", 0, 100).unwrap_err().to_string();
     assert!(
-        err.contains("chunk format version 6 is not allowed in file format 1"),
+        err.contains("chunk format version 6 is not allowed in file formats 1 and 2"),
         "{err}"
     );
     assert!(s.interval_stats("r", 0, 100).is_err());

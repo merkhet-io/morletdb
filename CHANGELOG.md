@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Embedded edition: file format 2 and declarative retention (#689, experimental).**
+  - **New files are file format 2:** format 1 plus a versioned retention policy, pins and a retention log
+    ([file-format.md](docs/file-format.md)). `morletdb.open(path, file_format=1)` still creates format 1, a format-1
+    file keeps its format until `upgrade_format()`, and format-1 files stay readable.
+  - **Deletion only by policy.** Nothing deletes samples except a policy a person sets: a `morlet-retention/1` JSON
+    document with rules that select recordings (metadata containment, channel, ID prefix) and limit their age,
+    count or bytes.
+  - **Protections:** pins, `keep` matchers, the newest `min_keep`, recordings still within `min_idle_s`, and
+    recordings without a start time are never deleted.
+  - **Running it:** `plan_retention()` shows what would go; `apply_retention()` deletes whole recordings, oldest
+    first, in one transaction and logs each one with its row. With `"apply": "when_reserve_reached"`, the storage
+    guard applies the policy before refusing a write.
+  - **Space.** New files use incremental vacuum so that freed space goes back to the filesystem, and the guard counts
+    free pages inside the file (`reusable_bytes`).
+  - **Interfaces:** Rust `Store`, the C interface (additions to ABI 1: `morlet_sqlite_open_with`,
+    `..._set_retention_policy`, `..._pin`, `..._retention` and others), Python `LocalStore`.
+  - **Reference reader:** it reads formats 1 and 2, with a new corpus in `testdata/morlet-file-2`.
+  - **Changed message:** reading a version-5 or version-6 chunk now says "not allowed in file formats 1 and 2".
+
 - **Embedded edition: storage guard (#689, experimental).** `morletdb.open(path, min_free_bytes=...,
   min_free_percent=..., forbid_filesystem_of=[...])` refuses appends and new recordings that would leave less free
   space than the reserve (`StorageReserveError`; the refused transaction writes nothing, reads go on), refuses to
