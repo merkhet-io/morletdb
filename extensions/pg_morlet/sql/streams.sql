@@ -3082,12 +3082,21 @@ BEGIN
   END IF;
   SELECT * INTO r FROM public.morlet_rate_ratio(sample_rate_hz);
   b:=r.den*1000000000;
-  a:=(t_start_ns-offset_ns)::numeric*r.num;
+  -- Widen before subtracting (#677): the difference of two valid timestamps can exceed bigint.
+  a:=(t_start_ns::numeric-offset_ns::numeric)*r.num;
   k:=ceil(a/b);
-  start_sample:=greatest(0,CASE WHEN (k-1)*b>=a THEN k-1 WHEN k*b<a THEN k+1 ELSE k END)::bigint;
-  a:=(t_end_ns-offset_ns)::numeric*r.num;
+  k:=greatest(0,CASE WHEN (k-1)*b>=a THEN k-1 WHEN k*b<a THEN k+1 ELSE k END);
+  IF k>9223372036854775807 THEN
+    RAISE EXCEPTION 'the start sample of this time interval does not fit bigint';
+  END IF;
+  start_sample:=k::bigint;
+  a:=(t_end_ns::numeric-offset_ns::numeric)*r.num;
   k:=ceil(a/b);
-  end_sample:=greatest(0,CASE WHEN (k-1)*b>=a THEN k-1 WHEN k*b<a THEN k+1 ELSE k END)::bigint;
+  k:=greatest(0,CASE WHEN (k-1)*b>=a THEN k-1 WHEN k*b<a THEN k+1 ELSE k END);
+  IF k>9223372036854775807 THEN
+    RAISE EXCEPTION 'the end sample of this time interval does not fit bigint';
+  END IF;
+  end_sample:=k::bigint;
 END $$;
 
 -- Acquisition time (ns, exact numeric) of a channel sample.

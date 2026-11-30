@@ -3,8 +3,12 @@
 ## Unreleased
 
 SQL version 0.3.20, with an update script from 0.3.19: run `ALTER EXTENSION pg_morlet UPDATE` after installing. It
-replaces one function; tables are unchanged.
+replaces two functions; tables are unchanged.
 
+- **Time conversion: no overflow between distant timestamps (#677).** `morlet_time_to_samples` subtracted two bigint
+  nanosecond values before widening them, so timestamps of opposite sign far from zero failed with "bigint out of
+  range" although every argument and the result fit. The operands are now widened first. A sample index beyond
+  bigint fails with its own message instead.
 - **Spectrogram: reduced densities keep the integrated power (#672).** With `scaling => 'psd'` and fewer `max_bins`
   than bins, each value was the sum of the merged densities while `bin_width_hz` is the merged width, so integrating
   overstated the power by `bin_factor`. Each value is now that sum divided by `bin_factor`. Amplitude and RMS values

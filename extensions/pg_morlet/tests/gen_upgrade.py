@@ -5,7 +5,8 @@ script is stale)
 0.3.19 is released (0.4.0-beta.8). 0.3.20 replaces morlet_spectrogram (#674): the requested interval is checked like
 every read, also the samples after the last whole segment. Its definition is taken verbatim from the generated schema,
 so tests/upgrade.sh and tests/upgrade_from_release.sh find an upgraded catalog equal to a fresh 0.3.20 installation.
-The reduced densities of #672 are computed in the library and need no SQL change. No table changes. The scripts of
+It also replaces morlet_time_to_samples (#677): operands are widened to numeric before
+subtracting, and a sample beyond bigint fails with its own message. The reduced densities of #672 are computed in the library and need no SQL change. No table changes. The scripts of
 earlier steps are frozen."""
 import re
 import sys
@@ -20,7 +21,7 @@ assert "default_version = '0.3.20'" in control, "control file"
 
 C_FUNCTIONS = ()
 NEW = ()
-REPLACED = ("morlet_spectrogram",)
+REPLACED = ("morlet_spectrogram", "morlet_time_to_samples")
 
 
 def definitions(name, replace):
