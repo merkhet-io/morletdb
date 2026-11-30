@@ -18,10 +18,10 @@ project's (PGDG) packages, the ones TimescaleDB's apt repository builds on as we
 
 ```sh
 # on the TimescaleDB server (Debian or Ubuntu with PGDG PostgreSQL 17), as root
-base=https://github.com/merkhet-io/morletdb/releases/download/v0.4.0-beta.8
-curl -LO "$base/postgresql-17-pg-morlet_0.4.0.beta.8-1_amd64.deb" -LO "$base/SHA256SUMS"
+base=https://github.com/merkhet-io/morletdb/releases/download/v0.4.0-beta.9
+curl -LO "$base/postgresql-17-pg-morlet_0.4.0.beta.9-1_amd64.deb" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS      # must print "OK" for the package
-apt-get install ./postgresql-17-pg-morlet_0.4.0.beta.8-1_amd64.deb
+apt-get install ./postgresql-17-pg-morlet_0.4.0.beta.9-1_amd64.deb
 ```
 
 ```sql
@@ -97,6 +97,6 @@ aggregates. This is tested with TimescaleDB 2.32.1, including dump and restore
 
 ## Status
 
-MorletDB is in beta (0.4.0-beta.8). The TimescaleDB-specific tests (hypertable target, trial from a hypertable,
+MorletDB is in beta (0.4.0-beta.9). The TimescaleDB-specific tests (hypertable target, trial from a hypertable,
 package next to TimescaleDB) use TimescaleDB 2.32.1. Questions and reports:
 [GitHub issues](https://github.com/merkhet-io/morletdb/issues).

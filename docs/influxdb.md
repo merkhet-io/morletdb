@@ -60,7 +60,7 @@ exact: floats with every digit, negative zero and integer types included.
 
 ```sh
 docker run -d --name morlet-trial -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=trial \
-  -p 127.0.0.1:54329:5432 ghcr.io/merkhet-io/morletdb:0.4.0-beta.8
+  -p 127.0.0.1:54329:5432 ghcr.io/merkhet-io/morletdb:0.4.0-beta.9
 docker exec morlet-trial psql -U morlet -d trial -c "CREATE EXTENSION pg_morlet"
 ```
 
@@ -129,7 +129,7 @@ an OPC UA test server, including an outage of the machine, and checks that both 
 
 ## Status and limits
 
-- MorletDB is in **beta** (0.4.0-beta.8): single node, PostgreSQL 17 to 19, Linux and macOS.
+- MorletDB is in **beta** (0.4.0-beta.9): single node, PostgreSQL 17 to 19, Linux and macOS.
 - The line-protocol import and the trial are new; the bridge is experimental.
 - Tested with:
 
