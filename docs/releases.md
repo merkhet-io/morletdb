@@ -1,6 +1,6 @@
 # Releases
 
-The current package identifier is in VERSION (`0.4.0-beta.8`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
+The current package identifier is in VERSION (`0.4.0-beta.9`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
 a leading v; GHCR image tags do not.
 - **Up to 0.1.0-alpha.3:** releases report SQL extension version 0.1.0, with no
   upgrade scripts between them.
@@ -68,6 +68,14 @@ a leading v; GHCR image tags do not.
     the steward no longer stops verifying on slow boxes (#532) and finds envelope grids by index (#531); the SeedLink
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
+- **0.4.0-beta.9:** SQL version 0.3.20 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces three
+  functions); Python SDK 0.1.0b7. The chunk format, the steward and the codec are unchanged.
+  - **Fixes:** spectrogram power after bin reduction (#672) and interval checks (#674); time conversion between
+    distant timestamps (#677); synchronous appends with arrays not subscripted from 1 (#682); the importer refuses
+    truncated WAV files (#681); the embedded SDK refuses NUL in identifiers (#675) and sample coordinates outside 0..2^63-1
+    (#676); the WinCC OA archive reader reads once more before completing (#673).
+  - **New:** the WinCC OA companion reads context from the NextGen Archiver database (experimental, #668); the viewer
+    is named MorletDB Studio.
 - **0.4.0-beta.8:** SQL version 0.3.19 (run `ALTER EXTENSION pg_morlet UPDATE`; the update adds functions only);
   Python SDK 0.1.0b6, unchanged. The chunk format, the steward and the codec are unchanged.
   - **Spectral analysis (experimental, #661):** `morlet_spectrum`, `morlet_envelope_spectrum`, `morlet_spectrogram`
