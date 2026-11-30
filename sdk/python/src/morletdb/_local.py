@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import operator
 import os
 import sys
 from datetime import datetime
@@ -30,6 +31,42 @@ CHUNK_SIZE = 4096
 BATCH = 262_144
 _NAMES = {"darwin": "libmorlet_sqlite.dylib", "win32": "morlet_sqlite.dll"}
 _P, _C, _D, _I64 = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double, ctypes.c_int64
+_I64_MAX = 2**63 - 1
+MAX_READ = 1 << 24      # crates/morlet-sqlite MAX_READ: the most samples one read returns
+
+
+def _cstr(name: str, value: Any) -> bytes:
+    """A str argument as the NUL-terminated UTF-8 the C ABI reads (#675): an embedded NUL would end the string
+    early and name a different recording, channel or unit, so it is refused before any native call."""
+    if not isinstance(value, str):
+        raise InvalidInputError(f"{name} must be a str")
+    if "\0" in value:
+        raise InvalidInputError(f"{name} must not contain a NUL character")
+    try:
+        return value.encode()
+    except UnicodeEncodeError:
+        raise InvalidInputError(f"{name} is not valid Unicode (a lone surrogate)") from None
+
+
+def _sample(name: str, value: Any) -> int:
+    """A sample coordinate as the int64 the C ABI takes (#676): ctypes wraps Python ints modulo 2**64, so a
+    coordinate outside 0..2**63-1 (or a bool, float or other non-integer) is refused before any native call."""
+    if isinstance(value, (bool, np.bool_)):
+        raise InvalidInputError(f"{name} must be an integer, not a bool")
+    try:
+        v = operator.index(value)
+    except TypeError:
+        raise InvalidInputError(f"{name} must be an integer") from None
+    if not 0 <= v <= _I64_MAX:
+        raise InvalidInputError(f"{name} must be in 0..{_I64_MAX}")
+    return v
+
+
+def _path(path: str | os.PathLike) -> bytes:
+    p = os.fsencode(path)
+    if b"\0" in p:
+        raise InvalidInputError("path must not contain a NUL character")
+    return p
 
 
 def _load() -> ctypes.CDLL:
@@ -95,9 +132,10 @@ class LocalStore:
     def __init__(self, path: str | os.PathLike, durability: str = "full"):
         if durability not in ("full", "normal"):
             raise InvalidInputError("durability must be 'full' or 'normal'")
-        self.path = str(path)
+        raw = _path(path)
+        self.path = os.fsdecode(raw)      # the file actually opened, also for a PathLike whose str() differs
         self._h = _P()
-        _check(_lib().morlet_sqlite_open(os.fsencode(self.path), 0 if durability == "full" else 1,
+        _check(_lib().morlet_sqlite_open(raw, 0 if durability == "full" else 1,
                                          ctypes.byref(self._h)))
 
     def close(self) -> None:
@@ -138,6 +176,7 @@ class LocalStore:
                start_time: datetime | int | None = None, metadata: Mapping[str, Any] | None = None,
                sample_quantum: float | None = None) -> Recording:
         """Store a complete waveform as a new recording, as Client.ingest does (without search envelopes)."""
+        rid, ch, un = _cstr("recording_id", recording_id), _cstr("channel", channel), _cstr("unit", unit)
         x = _samples(samples)
         meta = dict(metadata or {})
         ns = _start_ns(start_time)
@@ -148,51 +187,62 @@ class LocalStore:
             meta.update({"start": _iso(ns), "start_ns": ns})
         quantum = 1.0 if sample_quantum is None else float(sample_quantum)
         _check(_lib().morlet_sqlite_create_recording(
-            self._handle(), recording_id.encode(), float(sample_rate_hz), channel.encode(), unit.encode(), quantum,
-            json.dumps(meta).encode()))
+            self._handle(), rid, float(sample_rate_hz), ch, un, quantum, json.dumps(meta).encode()))
         self.append(recording_id, 0, x)
         return self.recording(recording_id)
 
     def ingest_empty(self, recording_id: str, *, sample_rate_hz: float, channel: str, unit: str,
                      metadata: Mapping[str, Any] | None = None, sample_quantum: float = 1.0) -> None:
         """Create a recording without samples (metadata stored as given)."""
+        rid, ch, un = _cstr("recording_id", recording_id), _cstr("channel", channel), _cstr("unit", unit)
         _check(_lib().morlet_sqlite_create_recording(
-            self._handle(), recording_id.encode(), float(sample_rate_hz), channel.encode(), unit.encode(),
-            float(sample_quantum), json.dumps(dict(metadata or {})).encode()))
+            self._handle(), rid, float(sample_rate_hz), ch, un, float(sample_quantum), json.dumps(dict(metadata or {})).encode()))
 
     def append_chunks(self, recording_id: str, start_sample: int, samples: Any, lengths: list[int]) -> int:
         """Append with the chunk boundaries given (lengths 1..32768 adding up to len(samples)), in one durable
         transaction; used to reproduce another store's chunk layout. Returns the recording's new end."""
+        rid, start = _cstr("recording_id", recording_id), _sample("start_sample", start_sample)
         x = _samples(samples)
+        _sample("start_sample + len(samples)", start + x.size)
         ls = np.ascontiguousarray(lengths, dtype=np.uint32)
         end = ctypes.c_int64(-1)
-        _check(_lib().morlet_sqlite_append_chunks(self._handle(), recording_id.encode(), start_sample,
+        _check(_lib().morlet_sqlite_append_chunks(self._handle(), rid, start,
                                                   x.ctypes.data, x.size, ls.ctypes.data, ls.size, ctypes.byref(end)))
         return int(end.value)
 
     def append(self, recording_id: str, start_sample: int, samples: Any) -> int:
         """Append at the recording's end (an identical replay of stored samples is a no-op); one transaction per
         262,144 samples. Returns the recording's new end."""
+        rid, start = _cstr("recording_id", recording_id), _sample("start_sample", start_sample)
         x = _samples(samples)
+        _sample("start_sample + len(samples)", start + x.size)
         end = ctypes.c_int64(-1)
         for s in range(0, x.size, BATCH):
             part = x[s:s + BATCH]
-            _check(_lib().morlet_sqlite_append(self._handle(), recording_id.encode(), start_sample + s,
+            _check(_lib().morlet_sqlite_append(self._handle(), rid, start + s,
                                                part.ctypes.data, part.size, CHUNK_SIZE, ctypes.byref(end)))
         return int(end.value)
 
     def read(self, recording_id: str, start_sample: int, end_sample: int) -> Interval:
+        rid = _cstr("recording_id", recording_id)
+        start_sample, end_sample = _sample("start_sample", start_sample), _sample("end_sample", end_sample)
         if end_sample <= start_sample:
             raise InvalidInputError("end_sample must be greater than start_sample")
+        # the recording's end bounds the allocation: an interval past it is refused like the native read does
+        if end_sample - start_sample > MAX_READ:
+            raise InvalidInputError(f"a read returns at most {MAX_READ} samples")
+        rec = self.recording(recording_id)
+        if end_sample > rec.samples:
+            raise InvalidInputError("the interval extends past the end of the recording")
         out = np.empty(end_sample - start_sample, dtype=np.float64)
-        _check(_lib().morlet_sqlite_read(self._handle(), recording_id.encode(), start_sample, end_sample,
-                                         out.ctypes.data, out.size))
-        return Interval(IntervalRef(self.path, recording_id, start_sample, end_sample), out,
-                        self.recording(recording_id))
+        _check(_lib().morlet_sqlite_read(self._handle(), rid, start_sample, end_sample, out.ctypes.data, out.size))
+        return Interval(IntervalRef(self.path, recording_id, start_sample, end_sample), out, rec)
 
     def stats(self, recording_id: str, start_sample: int, end_sample: int) -> IntervalStats:
+        rid = _cstr("recording_id", recording_id)
+        start_sample, end_sample = _sample("start_sample", start_sample), _sample("end_sample", end_sample)
         out = (ctypes.c_double * 5)()
-        _check(_lib().morlet_sqlite_stats(self._handle(), recording_id.encode(), start_sample, end_sample, out))
+        _check(_lib().morlet_sqlite_stats(self._handle(), rid, start_sample, end_sample, out))
         return IntervalStats(int(out[0]), out[1], out[2], out[3], out[4])
 
 

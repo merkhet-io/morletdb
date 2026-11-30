@@ -24,6 +24,17 @@ replaces two functions; tables are unchanged.
 - **The viewer is named MorletDB Studio** in the README, docs and site. Its code stays in `tools/viewer`, and commands,
   paths and the Grafana link field are unchanged.
 
+Python SDK, embedded edition (`morletdb.open`):
+
+- **Identifiers with a NUL character are refused (#675).** The native library reads C strings, so
+  `"target\0different"` named the existing recording `"target"` and appended to it; channel and unit were cut at the
+  NUL. Recording IDs, channel, unit and the file path are now checked before any native call. NUL inside JSON
+  metadata still round-trips.
+- **Sample coordinates outside 0..2^63-1 are refused (#676).** ctypes wrapped Python integers modulo 2^64, so
+  `append(id, 2**64 + 2, ...)` wrote at sample 2. Coordinates (and the end of an append) must now be integers in
+  range; bools and floats are refused, numpy integers accepted. A read past the recording's end is refused before
+  the output is allocated.
+
 ## 0.4.0-beta.8
 
 **The eighth beta.** SQL version 0.3.19, with an update script from 0.3.18: run `ALTER EXTENSION pg_morlet UPDATE`
