@@ -1,6 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **The release image moves to PostgreSQL 18.** From the next release, `ghcr.io/merkhet-io/morletdb:<version>` is
+  PostgreSQL 18.7, and `<version>-pg17` is the same release on PostgreSQL 17.12. Both are built and trialled on amd64
+  and arm64, with SBOMs and build provenance. PostgreSQL 18 images keep their data under `/var/lib/postgresql` (in
+  `18/docker`), so a volume is mounted at `/var/lib/postgresql`, not `/var/lib/postgresql/data`; the postgres 18
+  image refuses to start with a mount at the old path. **An existing volume from 0.4.0-beta.9 or earlier holds a
+  PostgreSQL 17 data directory and does not start on the new tag.** Either keep it on the `-pg17` tag (same
+  extension, same mount), or move it to PostgreSQL 18 with a dump and restore ([operations](docs/operations.md#upgrades)).
+  The Debian packages for PostgreSQL 17, 18 and 19 and the extension-only images are unchanged. Published
+  measurements stay labelled with the PostgreSQL version they ran on (17 for the paper and the benchmarks page).
+
 ## 0.4.0-beta.9
+
 
 **The ninth beta, a correctness release.** SQL version 0.3.20, with an update script from 0.3.19: run
 `ALTER EXTENSION pg_morlet UPDATE` after installing. It replaces three functions; tables are unchanged. Python SDK
