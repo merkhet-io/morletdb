@@ -68,15 +68,15 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
              { recording_id: "B", channel: "x", unit: "g", sample_rate_hz: 1, samples: 10, metadata: {} }];
   const a = selectRecording("A"); await tick();
   const b = selectRecording("B"); await tick();
-  pending["/api/acquisition:B"]({ acquisition: "acq-B", channels: [] }); await b;
-  pending["/api/acquisition:A"]({ acquisition: "acq-A", channels: [] }); await a;
+  pending["api/acquisition:B"]({ acquisition: "acq-B", channels: [] }); await b;
+  pending["api/acquisition:A"]({ acquisition: "acq-A", channels: [] }); await a;
   const recordings = { rec: st.rec.recording_id, acq: st.acq.acquisition, refreshed: [...refreshed], shown: [...shown] };
   // A collection switch overtaken by another: the first response must not replace the recordings.
   st.colls = [{ name: "c1" }, { name: "c2" }];
   const c1 = selectCollection("c1"); await tick();
   const c2 = selectCollection("c2"); await tick();
-  pending["/api/recordings:c2"]({ recordings: [] }); await c2;
-  pending["/api/recordings:c1"]({ recordings: [{ recording_id: "Z" }] }); await c1;
+  pending["api/recordings:c2"]({ recordings: [] }); await c2;
+  pending["api/recordings:c1"]({ recordings: [{ recording_id: "Z" }] }); await c1;
   console.log(JSON.stringify({ recordings, collection: st.coll.name, recs: st.recs.length }));
 })();
 """

@@ -91,7 +91,8 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
 
 - **Local by default.** The server binds to 127.0.0.1. It answers only requests
   addressed to `127.0.0.1` or `localhost` on its port (421 otherwise), which
-  guards against DNS rebinding.
+  guards against DNS rebinding. Behind a reverse proxy a delegated login replaces this
+  check (previous section).
 - **Access token beyond loopback.** With `--listen` on another address (for example `0.0.0.0` in a container, as in
   [examples/studio](../../examples/studio/README.md)), every request also needs an access token. It is
   `MORLET_VIEWER_ACCESS_TOKEN` (16 to 256 characters of letters, digits, `_` or `-`; anything else is refused at start)
@@ -114,6 +115,57 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
 - **Self-contained page.** It loads nothing from the network: no CDN, no fonts,
   and a restrictive Content-Security-Policy. Only the server talks to the network,
   and only when you ask the optional assistant a question (to the model provider).
+
+## Behind a reverse proxy (delegated login)
+
+Studio can sit behind a proxy that already logs people in (a company portal, an OAuth proxy, a device's web front
+end), so that people use their own login and nobody shares an access token.
+
+```sh
+# A JWT from the proxy's identity provider, verified offline against its public key, served under /morlet on a socket
+python tools/viewer/viewer.py --unix-socket /run/morlet/studio.sock --base-path /morlet \
+    --auth jwt --jwt-key idp-public.pem --jwt-issuer https://idp.example --jwt-audience studio \
+    --read-scope studio.read --label-scope studio.label --allow-labels
+
+# An authenticating proxy that sets X-Forwarded-User and X-Forwarded-Groups (Unix socket or loopback only)
+python tools/viewer/viewer.py --listen 127.0.0.1 --auth header --groups-header X-Forwarded-Groups \
+    --read-scope maintenance
+```
+
+- **Where it listens.**
+  - `--unix-socket PATH` creates the socket with mode 0660, so only its owner and group (the proxy) can connect. A
+    stale socket file is replaced; a live one, or any other file at that path, is refused.
+  - `--base-path /morlet` is the prefix the proxy serves Studio under. Requests work with or without the prefix (proxies
+    differ), and `/morlet` redirects to `/morlet/`. The page calls the API by relative paths.
+- **`--auth jwt`.**
+  - The token comes from `Authorization: Bearer …` or, with `--jwt-cookie NAME`, from a cookie.
+  - `--jwt-key` is a PEM public key, a PEM certificate or a JWKS file, read at start; nothing is fetched over the
+    network. Private keys and symmetric (HMAC) keys are refused.
+  - Each key verifies only the algorithms of its own type (RSA: RS/PS, EC: ES with its curve, Ed25519/Ed448: EdDSA). A
+    token without expiry, with the `none` algorithm, or with another issuer or audience (when `--jwt-issuer`,
+    `--jwt-audience` are given) gets 401. 30 s of clock skew is allowed.
+  - The user is `--user-claim` (default `sub`). The scopes are `--scope-claim` (default `scope`), a list or a
+    space-separated string; a dotted path such as `realm_access.roles` reaches nested claims.
+- **`--auth header`.** Studio trusts `--user-header` (default `X-Forwarded-User`, exactly one) and the comma- or
+  space-separated `--groups-header`. Anyone who can reach Studio could set those headers, so this mode is refused
+  unless Studio listens on a Unix socket or a loopback address that only the proxy uses.
+- **Permissions.**
+  - `--read-scope` (repeatable; any one is enough) is the scope or group needed to read. Without it, any authenticated
+    identity can read.
+  - `--label-scope` is needed for label writes, together with `--allow-labels`.
+  - A missing or invalid login gets 401; a valid one without the scope gets 403.
+- **What changes, and what doesn't.**
+  - In these modes the login replaces the Host check and the access token: behind a proxy the Host is the proxy's
+    name.
+  - Writes keep their other guards: the page's per-run token header, JSON, and an `Origin` matching `--public-origin`
+    (repeatable) or, without it, the forwarded host.
+  - The database connection is unchanged: reads are read-only sessions under the `DATABASE_URL` role. Labels are
+    written under that role, so their author is the role, not the person who is logged in. Recording the person needs
+    a SQL change (#690).
+- **No TLS in Studio.** The proxy terminates TLS. Put the socket or the loopback port where only the proxy reaches
+  it.
+
+PyJWT and cryptography (in `requirements.txt`) are needed only for `--auth jwt`.
 
 ## Reading the comparison
 

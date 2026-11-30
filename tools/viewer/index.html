@@ -272,7 +272,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const valText = (v) => typeof v === "string" ? v : JSON.stringify(v);
 
 async function loadCollections() {
-  const cr = await get("/api/collections", {});
+  const cr = await get("api/collections", {});
   st.colls = cr.collections; st.spectral = cr.spectral; st.sqlver = cr.sql_version;
   $("sqlver").innerHTML = cr.sql_version ? `pg_morlet SQL <b>${esc(cr.sql_version)}</b>` : "";
   $("coll").innerHTML = st.colls.map((c) => `<option>${esc(c.name)}</option>`).join("") || "<option>(no collections)</option>";
@@ -286,7 +286,7 @@ async function loadCollections() {
 async function selectCollection(name, wantRec, range) {
   const pick = ++st.pick;  // a later collection or recording selection supersedes this one
   st.coll = st.colls.find((c) => c.name === name); st.rec = null;
-  const recs = (await get("/api/recordings", { collection: name })).recordings;
+  const recs = (await get("api/recordings", { collection: name })).recordings;
   if (pick !== st.pick) return;
   st.recs = recs;
   renderRecs();
@@ -301,7 +301,7 @@ function renderRecs() {
 async function selectRecording(id, range) {
   const pick = ++st.pick;  // only the latest selection may continue after the await
   st.rec = st.recs.find((r) => r.recording_id === id); st.sel = null; st.seg = null; st.data = null; st.ctx = null; st.sib = []; st.acq = null; draw();
-  const acq = st.coll.acquisitions ? await get("/api/acquisition", { collection: st.coll.name, recording: id }) : { acquisition: null, channels: [] };
+  const acq = st.coll.acquisitions ? await get("api/acquisition", { collection: st.coll.name, recording: id }) : { acquisition: null, channels: [] };
   if (pick !== st.pick) return;
   st.acq = acq;
   renderRecs();
@@ -321,7 +321,7 @@ async function refresh() {
   const p = { collection: st.coll.name, recording: st.rec.recording_id, start: a, end: b };
   const req = ++st.req;  // responses to older requests are discarded
   try {
-    const [data, ctx] = await Promise.all([get("/api/overview", { ...p, buckets: Math.round($("wave").clientWidth * devicePixelRatio) }), get("/api/context", p)]);
+    const [data, ctx] = await Promise.all([get("api/overview", { ...p, buckets: Math.round($("wave").clientWidth * devicePixelRatio) }), get("api/context", p)]);
     if (req !== st.req) return;
     st.data = data; st.ctx = ctx;
     st.sib = await siblings(a, b);
@@ -352,7 +352,7 @@ async function siblings(a, b) {
   return Promise.all(st.acq.channels.filter((c) => c !== m).map(async (c) => {
     const s0 = Math.min(nOf(c, t0), c.samples), s1 = Math.min(nOf(c, t1), c.samples);
     if (s1 <= s0) return { c, t0, t1, error: "no samples in this window" };
-    try { return { c, t0, t1, d: await get("/api/overview", { collection: st.coll.name, recording: c.recording_id, start: s0, end: s1, buckets: w }) }; }
+    try { return { c, t0, t1, d: await get("api/overview", { collection: st.coll.name, recording: c.recording_id, start: s0, end: s1, buckets: w }) }; }
     catch (e) { return { c, t0, t1, error: e.message }; }
   }));
 }
@@ -529,7 +529,7 @@ $("compare").addEventListener("click", async (ev) => {
 async function compare(seg) {
   $("compare").innerHTML = '<span class="empty">Comparing…</span>';
   try {
-    const r = await get("/api/compare", { collection: st.coll.name, segment: seg.segment_id, exclude_labelled: $("exl").checked ? "1" : "0",
+    const r = await get("api/compare", { collection: st.coll.name, segment: seg.segment_id, exclude_labelled: $("exl").checked ? "1" : "0",
       before_only: $("bef").checked ? "1" : "0", levels: $("lvl").checked ? "1" : "0" });
     const SCORED = new Set(r.score_values);
     const s = r.summary;
@@ -556,7 +556,7 @@ $("similar").onclick = async () => {
   showTab("similar");
   $("similarOut").innerHTML = '<span class="empty">Searching…</span>';
   try {
-    const r = await get("/api/similar", { collection: st.coll.name, recording: st.rec.recording_id, start: st.sel[0], end: st.sel[1] });
+    const r = await get("api/similar", { collection: st.coll.name, recording: st.rec.recording_id, start: st.sel[0], end: st.sel[1] });
     $("similarOut").innerHTML = `<div class="l" style="color:var(--muted);margin-bottom:6px">query window ${fmtT(r.window[0])} – ${fmtT(r.window[1])} (${(r.window[1] - r.window[0]).toLocaleString()} samples)</div>` +
       (r.hits.length ? `<table><thead><tr><th>recording</th><th>start</th><th>distance</th></tr></thead><tbody>` +
         r.hits.map((h) => `<tr class="hit" data-r="${esc(h.recording_id)}" data-s="${h.start_sample}" data-e="${h.end_sample}"><td>${esc(h.recording_id)}</td><td>${h.start_sample.toLocaleString()}</td><td>${fmt(h.distance, 4)}</td></tr>`).join("") +
@@ -590,7 +590,7 @@ $("labelbtn").onclick = () => {
   $("lname").focus();
   $("lcancel").onclick = () => { f.hidden = true; };
   $("ladd").onclick = async () => {
-    try { await post("/api/label", { collection: st.coll.name, recording: st.rec.recording_id, start: rg[0], end: rg[1], label: $("lname").value, note: $("lnote").value });
+    try { await post("api/label", { collection: st.coll.name, recording: st.rec.recording_id, start: rg[0], end: rg[1], label: $("lname").value, note: $("lnote").value });
       f.hidden = true; await refresh(); } catch (e) { fail(e); }
   };
 };
@@ -600,7 +600,7 @@ function offerRetract(l) {
     <div style="color:var(--ink-2);margin-bottom:8px">${esc(l.note || "")} · by ${esc(l.author)}</div>
     <button id="lretract">Retract label</button> <button id="lcancel">Cancel</button>`;
   $("lcancel").onclick = () => { f.hidden = true; };
-  $("lretract").onclick = async () => { try { await post("/api/retract_label", { collection: st.coll.name, label_id: l.label_id }); f.hidden = true; await refresh(); } catch (e) { fail(e); } };
+  $("lretract").onclick = async () => { try { await post("api/retract_label", { collection: st.coll.name, label_id: l.label_id }); f.hidden = true; await refresh(); } catch (e) { fail(e); } };
 }
 
 // ---- Analysis (#661): spectrum, spectrogram and indicators of the selection, or of the visible range without one.
@@ -664,7 +664,7 @@ async function loadSpectrum() {
   if ($("spLines").value) p.lines = $("spLines").value;
   if ($("spEnv").checked) p.envelope = $("spBand").value;
   $("spInfo").textContent = "Computing…";
-  try { const r = await get("/api/spectrum", p); if (!current(req, p)) return;
+  try { const r = await get("api/spectrum", p); if (!current(req, p)) return;
     if (!AN.spec || AN.spec.rid !== st.rec.recording_id) AN.fzoom = null;
     AN.spec = r.spectrum; AN.spec.range = [r.start, r.end]; AN.spec.rid = st.rec.recording_id; }
   catch (e) { if (current(req, p)) { AN.spec = null; $("spInfo").textContent = e.message; drawSpectrum(); } return; }
@@ -785,7 +785,7 @@ async function loadSpectrogram() {
     columns: Math.max(50, Math.min(2000, Math.round(c.clientWidth - SP_L - SP_R))), bins: 300 };
   if ($("sgLines").value) p.lines = $("sgLines").value;
   $("sgInfo").textContent = "Computing…";
-  try { const r = await get("/api/spectrogram", p); if (!current(req, p)) return; AN.sgram = { ...r, window: p.window }; }
+  try { const r = await get("api/spectrogram", p); if (!current(req, p)) return; AN.sgram = { ...r, window: p.window }; }
   catch (e) { if (current(req, p)) { AN.sgram = null; $("sgInfo").textContent = e.message; drawSpectrogram(); } return; }
   drawSpectrogram();
 }
@@ -841,7 +841,7 @@ async function loadIndicators() {
   if (!st.spectral) return needSpectral($("indOut"));
   const req = ++AN.req, p = { ...params(), bands: $("indBands").value }; $("indOut").innerHTML = '<span class="empty">Computing…</span>';
   try {
-    const r = await get("/api/indicators", p); if (!current(req, p)) return;
+    const r = await get("api/indicators", p); if (!current(req, p)) return;
     const i = r.indicators, u = esc(i.unit);
     const kpi = (v, l, unit = "") => `<div class="kpi"><div class="v">${fmt(v, 4)}${unit ? `<span class="u">${unit}</span>` : ""}</div><div class="l">${l}</div></div>`;
     $("indOut").innerHTML = `<div class="kpis">${kpi(i.rms, "RMS", u)}${kpi(i.peak, "peak", u)}${kpi(i.peak_to_peak, "peak-to-peak", u)}${kpi(i.crest_factor, "crest factor (peak / RMS)")}` +
@@ -862,7 +862,7 @@ async function showView(v) {
   if (v !== "fleet") return draw();
   $("fleet").innerHTML = '<span class="empty">Loading…</span>';
   try {
-    const r = await get("/api/fleet", {}), cs = r.collections;
+    const r = await get("api/fleet", {}), cs = r.collections;
     const sum = (k) => cs.reduce((a, c) => a + Number(c[k] || 0), 0), hours = sum("seconds") / 3600;
     const kpi = (v, l, u = "") => `<div class="kpi"><div class="v">${v}${u ? `<span class="u">${u}</span>` : ""}</div><div class="l">${l}</div></div>`;
     $("fleet").innerHTML = `<div class="kpis">${kpi(cs.length, "collections")}${kpi(sum("recordings").toLocaleString(), "recordings")}${kpi(hours >= 10 ? hours.toFixed(0) : hours.toFixed(2), "hours of waveform", "h")}` +
@@ -896,7 +896,7 @@ function aiKeyNote() {
 }
 async function openAssistant(show) {
   $("drawer").hidden = !show; if (!show) return;
-  if (!AI.status) { try { AI.status = await get("/api/assistant/status", {}); } catch (e) { AI.status = { server_key: false }; } }
+  if (!AI.status) { try { AI.status = await get("api/assistant/status", {}); } catch (e) { AI.status = { server_key: false }; } }
   aiKeyNote(); if (!$("aiKey").value && !AI.status.server_key) $("aiSettings").hidden = false;
   $("aiQ").focus();
 }
@@ -928,7 +928,7 @@ async function ask(question) {
     sample_rate_hz: st.rec && st.rec.sample_rate_hz, unit: st.rec && st.rec.unit, samples: st.rec && st.rec.samples,
     analysed_interval: st.rec ? `[${a}, ${b})` : null, metadata: st.rec ? JSON.stringify(st.rec.metadata) : null };
   try {
-    const r = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Session": SESSION },
+    const r = await fetch("api/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Morlet-Session": SESSION },
       body: JSON.stringify({ question, conversation: AI.conversation, context, api_key: $("aiKey").value || undefined,
         model: $("aiModel").value || undefined, level: $("aiLevel").value, fallback: $("aiFallback").checked }) });
     const out = await r.json(); if (gen !== AI.gen) return;   // New was pressed meanwhile: this answer is dropped
