@@ -375,9 +375,12 @@ class Handler(BaseHTTPRequestHandler):
 
     listen: str = "127.0.0.1"
 
+    def local_hosts(self):
+        """Host values (host:port) of this server in the loopback and access-token modes."""
+        return {f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"{host_literal(self.listen)}:{self.port}"}
+
     def host_ok(self):
-        return self.headers.get("Host") in (f"127.0.0.1:{self.port}", f"localhost:{self.port}",
-                                            f"{self.listen}:{self.port}")
+        return self.headers.get("Host") in self.local_hosts()
 
     def origin_ok(self):
         """A POST's Origin, if the browser sends one, must be this server's. Loopback mode also checks the Host
@@ -391,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                 return origin in self.public_origins
             host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host")
             return bool(host) and origin in (f"https://{host}", f"http://{host}")
-        allowed = (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}")
+        allowed = {f"http://{h}" for h in self.local_hosts()}
         return self.host_ok() and (origin is None or origin in allowed)
 
     def route(self):
@@ -582,6 +585,11 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
         os.chmod(p, 0o660)
 
 
+def host_literal(host: str) -> str:
+    """A host as it appears in a URL or a Host header: IPv6 literals in brackets."""
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
 def is_loopback(host: str) -> bool:
     """Whether every address the listen host resolves to is a loopback address (127.0.0.0/8, ::1)."""
     try:
@@ -703,7 +711,8 @@ def main():
         print(f"MorletDB Studio on unix:{a.unix_socket}{Handler.base_path}/ ({mode}; login by {login})", flush=True)
     else:
         server = ThreadingHTTPServer((a.listen, a.port), Handler)
-        url = f"http://127.0.0.1:{a.port}{Handler.base_path}/" + (f"?access={Handler.access}" if Handler.access else "")
+        shown = "127.0.0.1" if a.listen in ("0.0.0.0", "::", "") else host_literal(a.listen)
+        url = f"http://{shown}:{a.port}{Handler.base_path}/" + (f"?access={Handler.access}" if Handler.access else "")
         print(f"MorletDB Studio on {url} ({mode}; listening on {a.listen}"
               + (f"; login by {login}" if login else "") + ")", flush=True)
     server.serve_forever()

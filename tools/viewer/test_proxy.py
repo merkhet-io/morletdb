@@ -153,6 +153,22 @@ class Configuration(unittest.TestCase):
         configure("--auth", "header", "--listen", "127.0.0.2")     # allowed: a loopback address
         self.assertIsNone(viewer.Handler.access)
 
+    def test_custom_loopback_listener_hosts_and_origins(self):
+        self.assertEqual(viewer.host_literal("::1"), "[::1]")
+        self.assertEqual(viewer.host_literal("127.0.0.2"), "127.0.0.2")
+        configure("--listen", "127.0.0.2", "--port", "9000")
+        h = viewer.Handler.__new__(viewer.Handler)
+        for host, origin, ok in [("127.0.0.2:9000", "http://127.0.0.2:9000", True),
+                                 ("127.0.0.1:9000", "http://127.0.0.1:9000", True),
+                                 ("127.0.0.2:9000", "http://evil.example", False),
+                                 ("evil.example", None, False)]:
+            h.headers = {"Host": host, **({"Origin": origin} if origin else {})}
+            with self.subTest(host=host, origin=origin):
+                self.assertEqual(h.origin_ok(), ok)
+        configure("--listen", "::1", "--port", "9000")
+        h.headers = {"Host": "[::1]:9000", "Origin": "http://[::1]:9000"}
+        self.assertTrue(h.origin_ok())
+
     def test_delegated_modes_drop_the_access_token(self):
         configure("--auth", "header", "--listen", "127.0.0.1")
         self.assertIsNone(viewer.Handler.access)
