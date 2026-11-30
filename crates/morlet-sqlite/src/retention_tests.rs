@@ -446,14 +446,28 @@ fn a_reused_id_deleted_twice_at_the_same_time_is_logged_twice() {
     // without a policy the report has the same keys
     let mut t = Store::open(d.join("g.morlet")).unwrap();
     let r: Value = serde_json::from_str(&t.apply_retention(NOW).unwrap()).unwrap();
-    for k in [
-        "policy_version",
-        "applied",
-        "deletions",
-        "deleted_samples",
-        "unmet",
-        "without_start_time",
-    ] {
-        assert!(r.get(k).is_some(), "{k}");
-    }
+    let keys = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    let full: Value = serde_json::from_str(&s.plan_retention(NOW).unwrap()).unwrap();
+    assert_eq!(
+        keys(&r),
+        keys(&full),
+        "the same keys with and without a policy"
+    );
+    assert_eq!(
+        keys(&r),
+        [
+            "applied",
+            "deleted_bytes",
+            "deleted_samples",
+            "deletions",
+            "now_ns",
+            "policy_version",
+            "unmet",
+            "without_start_time"
+        ]
+    );
 }
