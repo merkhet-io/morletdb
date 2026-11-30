@@ -82,13 +82,18 @@ class Dates(HTMLParser):
 
 
 def _iso(day, month, year):
-    return datetime.strptime(f'{day} {month} {year}', '%d %B %Y').date().isoformat()
+    try:
+        return datetime.strptime(f'{day} {month} {year}', '%d %B %Y').date()
+    except ValueError:
+        return None
 
 
 def published(path):
     """A blog post's date for the sitemap's lastmod, taken from its content so that a release that only updates the
     version in the footer does not mark every page modified: a valid dateModified in its JSON-LD; else the byline's
-    "updated <date>" (the year defaults to the publication year); else the byline's first date, then the page's."""
+    "updated <date>" (a year-less one takes the publication year, or the next if that would precede publication); else
+    the publication date: the first dated match in the byline outside "updated", or on the page when there is no
+    byline. None when there is no valid publication date."""
     dates = Dates()
     dates.feed(path.read_text())
     for block in dates.ld:
@@ -99,16 +104,21 @@ def published(path):
                 return date.fromisoformat(str(modified)[:10]).isoformat()
         except ValueError:
             continue
-    found = list(DATE.finditer(dates.byline)) or list(DATE.finditer(path.read_text()))[:1]
-    if not found:
-        return None
-    year = found[0].group(3)
-    if not year:
-        return None
     upd = re.search(r'updated\s+' + DATE.pattern, dates.byline)
+    before_update = dates.byline[:upd.start()] if upd else dates.byline
+    dated = [m for m in DATE.finditer(before_update) if m.group(3)]
+    if not dated and not dates.byline.strip():        # no byline: the first dated match on the page
+        dated = [m for m in DATE.finditer(path.read_text()) if m.group(3)][:1]
+    pub = next((d for d in (_iso(*m.groups()) for m in dated) if d), None)
+    if pub is None:
+        return None
     if upd:
-        return _iso(upd.group(1), upd.group(2), upd.group(3) or year)
-    return _iso(found[0].group(1), found[0].group(2), year)
+        changed = _iso(upd.group(1), upd.group(2), upd.group(3) or pub.year)
+        if changed and not upd.group(3) and changed < pub:
+            changed = _iso(upd.group(1), upd.group(2), pub.year + 1)
+        if changed and changed >= pub:
+            return changed.isoformat()
+    return pub.isoformat()
 
 
 def main():
