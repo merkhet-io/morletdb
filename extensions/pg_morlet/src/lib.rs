@@ -3943,6 +3943,30 @@ END $$"#).unwrap();
     }
 
     #[pg_test]
+    fn time_to_samples_handles_differences_beyond_bigint() {
+        // #677: valid timestamps whose difference exceeds bigint. Expected values from Python's Fraction and ceil.
+        let q = |sql: &str| {
+            Spi::get_one::<String>(&format!("SELECT start_sample||'-'||end_sample FROM {sql}"))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(q("morlet_time_to_samples(1,-8000000000000000000,8000000000000000000,8000000001000000000)"), "16000000000-16000000001");
+        // an interval long before the origin clamps to (0,0)
+        assert_eq!(q("morlet_time_to_samples(25600,8000000000000000000,-8000000000000000000,-7999999999999999999)"), "0-0");
+        // exact sample boundaries across the whole bigint range: 78125 ns is exactly 2 periods of 25.6 kHz
+        assert_eq!(
+            q("morlet_time_to_samples(25600,-9223372036854775808,-9223372036854697683,9223372036854775807)"),
+            "2-472236648286965"
+        );
+        assert_eq!(q("morlet_time_to_samples(25600,-9223372036854775808,-9223372036854697684,-9223372036854697683)"), "2-2");
+    }
+
+    #[pg_test(error = "the end sample of this time interval does not fit bigint")]
+    fn time_to_samples_refuses_a_sample_beyond_bigint() {
+        Spi::run("SELECT * FROM morlet_time_to_samples(1e10,-9223372036854775808,-9223372036854775808,9223372036854775807)").unwrap();
+    }
+
+    #[pg_test]
     fn time_to_samples_is_exact_at_sample_instants_of_slow_rates() {
         // #343: float8::numeric rounded 1/60 to 0.0166666666666667 (above 1/60), so the time of sample k mapped to
         // k + 1. Rates whose period is a whole number of seconds: sample k sits exactly at k * period.

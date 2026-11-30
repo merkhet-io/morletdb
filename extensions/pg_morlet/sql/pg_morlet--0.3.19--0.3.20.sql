@@ -65,3 +65,30 @@ BEGIN
       rec.unit,rev,r."values";
   END LOOP;
 END $$;
+
+CREATE OR REPLACE FUNCTION public.morlet_time_to_samples(sample_rate_hz float8,offset_ns bigint,t_start_ns bigint,t_end_ns bigint,
+  OUT start_sample bigint,OUT end_sample bigint)
+LANGUAGE plpgsql IMMUTABLE STRICT SET search_path=pg_catalog AS $$
+DECLARE r record; b numeric; a numeric; k numeric;
+BEGIN
+  IF NOT (sample_rate_hz>0 AND sample_rate_hz<'Infinity') OR t_end_ns<t_start_ns THEN
+    RAISE EXCEPTION 'sample rate must be positive and t_end_ns >= t_start_ns';
+  END IF;
+  SELECT * INTO r FROM public.morlet_rate_ratio(sample_rate_hz);
+  b:=r.den*1000000000;
+  -- Widen before subtracting (#677): the difference of two valid timestamps can exceed bigint.
+  a:=(t_start_ns::numeric-offset_ns::numeric)*r.num;
+  k:=ceil(a/b);
+  k:=greatest(0,CASE WHEN (k-1)*b>=a THEN k-1 WHEN k*b<a THEN k+1 ELSE k END);
+  IF k>9223372036854775807 THEN
+    RAISE EXCEPTION 'the start sample of this time interval does not fit bigint';
+  END IF;
+  start_sample:=k::bigint;
+  a:=(t_end_ns::numeric-offset_ns::numeric)*r.num;
+  k:=ceil(a/b);
+  k:=greatest(0,CASE WHEN (k-1)*b>=a THEN k-1 WHEN k*b<a THEN k+1 ELSE k END);
+  IF k>9223372036854775807 THEN
+    RAISE EXCEPTION 'the end sample of this time interval does not fit bigint';
+  END IF;
+  end_sample:=k::bigint;
+END $$;
