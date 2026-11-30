@@ -6,9 +6,12 @@
   setups (by fingerprint) and capture rows to a collection with acquisitions. `morlet_append_capture` stores one
   trigger event in one transaction: an acquisition with one recording per role (each with its own rate and length,
   offset by minus its pre-trigger duration, so the trigger is at time 0), the samples through the ordinary append
-  rules, incomplete buffers unpadded, and the capture row keyed by `(series_id, epoch, seq)`. An identical retry
-  returns false, a different one fails, and any error leaves nothing. `morlet_list_captures` and
-  `morlet_capture_gaps` report missed sequence ranges and unknown spans (epoch changes, no sequence number);
+  rules, incomplete buffers unpadded, and the capture row keyed by `(series_id, epoch, seq)`, or by
+  `(series_id, trigger_utc_ns)` when `seq` is NULL. An identical retry returns false while the stored samples are
+  still present to compare (after compaction or deletion it fails), a different one fails, and any error leaves
+  nothing. Setups hold at most 4,194,304 samples per role, the limit of `morlet_interval_indicators`.
+  `morlet_list_captures` and `morlet_capture_gaps` report missed sequence ranges and unknown spans (epoch changes,
+  no sequence number, a sequence that does not increase);
   `morlet_compare_capture` ranks a capture's indicators against the previous complete captures with the same setup,
   with a robust deviation, or says the history is too short. The setup fingerprint (`morlet_capture_fingerprint`) is
   the SHA-256 of its RFC 8785 canonical JSON, computed by the new `morlet_core::capture` module so the embedded

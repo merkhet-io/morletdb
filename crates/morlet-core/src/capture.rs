@@ -15,8 +15,9 @@ use std::fmt::Write;
 
 /// The largest integer magnitude a setup may hold, exclusive: 2^53, where IEEE-754 doubles stop being exact.
 pub const INTEGER_LIMIT: i64 = 1 << 53;
-/// The most samples a role's buffer may hold (one raw read verifies a retry).
-pub const MAX_BUFFER_SAMPLES: i64 = 16_777_216;
+/// The most samples a role's buffer may hold: the limit of the server's whole-interval indicators
+/// (`morlet_interval_indicators`), so every stored capture can be compared; one raw read also verifies a retry.
+pub const MAX_BUFFER_SAMPLES: i64 = 4_194_304;
 /// Deepest nesting accepted.
 pub const MAX_DEPTH: usize = 32;
 
@@ -67,8 +68,9 @@ fn check_types(v: &Value, path: &str, depth: usize) -> Result<(), String> {
     }
     match v {
         Value::Object(members) => {
-            for (i, (k, x)) in members.iter().enumerate() {
-                if members[..i].iter().any(|(other, _)| other == k) {
+            let mut seen = std::collections::HashSet::with_capacity(members.len());
+            for (k, x) in members {
+                if !seen.insert(k.as_str()) {
                     return Err(format!("setup has a duplicate member {path}.{k}"));
                 }
                 check_types(x, &format!("{path}.{k}"), depth + 1)?;
@@ -137,7 +139,7 @@ fn optional_string(v: Option<&Value>, path: &str) -> Result<(), String> {
 ///
 /// - Values are objects, arrays, strings and integers below 2^53 in magnitude; no duplicate member names.
 /// - `roles` is a non-empty object of role name to role object. Each role needs `rate_hz` (a positive normalized
-///   decimal string), `buffer_samples` (1..16777216) and `pretrigger_samples` (0..buffer_samples); `channel`,
+///   decimal string), `buffer_samples` (1..4194304, the indicator limit) and `pretrigger_samples` (0..buffer_samples); `channel`,
 ///   `unit` and `source` are strings when present, `quantum` a positive normalized decimal string.
 /// - `trigger`, when present, is an object whose `level` and `hysteresis` are normalized decimal strings when
 ///   present.
@@ -179,7 +181,7 @@ pub fn validate_setup(setup: &Value) -> Result<Vec<Role>, String> {
         )?;
         if !(1..=MAX_BUFFER_SAMPLES).contains(&buffer_samples) {
             return Err(format!(
-                "setup {path}.buffer_samples must be 1..{MAX_BUFFER_SAMPLES}"
+                "setup {path}.buffer_samples must be 1..{MAX_BUFFER_SAMPLES} (the indicator limit per capture recording)"
             ));
         }
         let pretrigger_samples = integer(
@@ -391,9 +393,14 @@ mod tests {
             "buffer_samples must be",
         );
         refuse(
-            obj(&[("roles", obj(&[("a", role("8000", 16_777_217, 0))]))]),
+            obj(&[("roles", obj(&[("a", role("8000", 4_194_305, 0))]))]),
             "buffer_samples must be",
         );
+        assert!(validate_setup(&obj(&[(
+            "roles",
+            obj(&[("a", role("8000", 4_194_304, 0))])
+        )]))
+        .is_ok());
         refuse(
             obj(&[
                 ("roles", obj(&[("a", role("8000", 10, 1))])),

@@ -7884,6 +7884,12 @@ END $$"#).unwrap();
             "",
             "pretrigger_samples must be",
         );
+        // Buffers are capped at the whole-interval indicator limit, so every capture can be compared.
+        refuse(
+            r#""rate_hz":"1000","buffer_samples":4194305,"pretrigger_samples":2"#,
+            "",
+            "buffer_samples must be 1..4194304 (the indicator limit per capture recording)",
+        );
         refuse(
             r#""rate_hz":"1000","buffer_samples":8.0,"pretrigger_samples":2"#,
             "",

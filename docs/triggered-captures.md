@@ -215,8 +215,11 @@ morlet_capture_fingerprint(setup jsonb) RETURNS text
 **Setup.** A JSON object of objects, arrays, strings and integers of magnitude below 2^53; booleans, null and
 non-integer numbers are refused.
 - `roles` (required, not empty) maps each role to an object with `rate_hz` (a positive normalized decimal string),
-  `buffer_samples` (1..16,777,216) and `pretrigger_samples` (0..`buffer_samples`). `channel`, `unit` and `source` are
-  strings when present, and `quantum` a positive normalized decimal string.
+  `buffer_samples` (1..4,194,304) and `pretrigger_samples` (0..`buffer_samples`). `channel`, `unit` and `source`
+  are strings when present, and `quantum` a positive normalized decimal string.
+- `buffer_samples` is capped at the limit of `morlet_interval_indicators` (4,194,304 samples per interval), so every
+  stored capture can be compared as a whole; a larger setup is refused with that message rather than compared in
+  pieces. Longer buffers would need indicators merged exactly from parts, which kurtosis and band RMS do not offer.
 - `trigger`, when present, is an object; its `level` and `hysteresis` are normalized decimal strings when present.
 - Other members are free (they are part of the fingerprint). The server can only check the decimal form of the
   quantities it knows by name; writers normalize the others themselves.
