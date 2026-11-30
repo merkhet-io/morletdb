@@ -18,7 +18,7 @@ use morlet_core::intervalstats::IntervalStats;
 use morlet_core::{rawcodec, MAX_SAMPLES};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const FORMAT_VERSION: i64 = 1;
 /// `PRAGMA application_id`: "MRLT".
@@ -51,6 +51,9 @@ CREATE TABLE chunks(
 pub enum Error {
     Sqlite(rusqlite::Error),
     Invalid(String),
+    /// The storage guard could not read the filesystem (free space, a size or a filesystem identity); the
+    /// operation was refused (fail closed). Not a problem of the arguments.
+    Io(String),
 }
 
 impl fmt::Display for Error {
@@ -58,6 +61,7 @@ impl fmt::Display for Error {
         match self {
             Error::Sqlite(e) => write!(f, "sqlite: {e}"),
             Error::Invalid(m) => f.write_str(m),
+            Error::Io(m) => write!(f, "storage I/O error: {m}"),
         }
     }
 }
@@ -73,6 +77,11 @@ impl From<rusqlite::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub mod ffi;
+mod guard;
+#[cfg(all(test, unix))]
+mod guard_tests;
+
+pub use guard::{OpenOptions, StorageState, StorageStatus};
 
 /// Decodes one stored chunk. File format 1 holds chunk format versions 2 and 3 only (docs/file-format.md), so a
 /// chunk of a later version (version 5, Grizzbit 2.1 under study B6) is refused although the codec could decode
@@ -114,6 +123,8 @@ pub struct Recording {
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    reserve: guard::Reserve,
+    space: guard::SpaceProbe,
 }
 
 impl Store {
@@ -123,6 +134,21 @@ impl Store {
     }
 
     pub fn open_with(path: impl AsRef<Path>, durability: Durability) -> Result<Store> {
+        Self::open_with_options(
+            path,
+            &OpenOptions {
+                durability,
+                ..OpenOptions::default()
+            },
+        )
+    }
+
+    /// Opens (or creates) a MorletDB file with the storage guard (#689): a free-space reserve that appends may
+    /// not use, and filesystems the file must not be on (checked before the file is opened or created).
+    pub fn open_with_options(path: impl AsRef<Path>, options: &OpenOptions) -> Result<Store> {
+        let path = path.as_ref();
+        let reserve = guard::validate(path, options)?;
+        let durability = options.durability;
         let conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -135,7 +161,11 @@ impl Store {
             },
         )?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let store = Store { conn };
+        let store = Store {
+            conn,
+            reserve,
+            space: guard::statvfs_space,
+        };
         store.init()?;
         Ok(store)
     }
@@ -189,28 +219,74 @@ impl Store {
         sample_quantum: f64,
         metadata_json: &str,
     ) -> Result<()> {
-        if recording_id.is_empty() || channel.is_empty() {
-            return invalid("recording_id and channel must not be empty");
+        let rec = NewRecording {
+            recording_id,
+            sample_rate_hz,
+            channel,
+            unit,
+            sample_quantum,
+            metadata_json,
+        };
+        rec.validate()?;
+        if let Some(g) = self.guard()? {
+            check_space(&self.conn, &g, rec.payload())?;
         }
-        if !(sample_rate_hz > 0.0 && sample_rate_hz.is_finite()) {
-            return invalid("sample_rate_hz must be positive and finite");
+        rec.insert(&self.conn)
+    }
+
+    /// Creates a recording and appends its first samples (chunks of `chunk_size`) in one transaction: if the
+    /// append is refused (by the storage guard or otherwise), the recording is not created either. With no
+    /// samples, only the recording is created. Returns the new end.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_recording_and_append(
+        &mut self,
+        recording_id: &str,
+        sample_rate_hz: f64,
+        channel: &str,
+        unit: &str,
+        sample_quantum: f64,
+        metadata_json: &str,
+        samples: &[f64],
+        chunk_size: usize,
+    ) -> Result<i64> {
+        let rec = NewRecording {
+            recording_id,
+            sample_rate_hz,
+            channel,
+            unit,
+            sample_quantum,
+            metadata_json,
+        };
+        rec.validate()?;
+        let lengths = chunk_lengths(samples.len(), chunk_size)?;
+        if !samples.is_empty() {
+            check_layout(samples, &lengths)?;
         }
-        if !(sample_quantum > 0.0 && sample_quantum.is_finite()) {
-            return invalid("sample_quantum must be positive and finite");
+        // the reserve is checked for the row and an estimate of the chunks before the transaction
+        let guard = self.guard()?;
+        if let Some(g) = &guard {
+            check_space(
+                &self.conn,
+                g,
+                rec.payload() + chunks_bound(recording_id, &lengths),
+            )?;
         }
-        self.conn
-            .execute(
-                "INSERT INTO recordings(recording_id,sample_rate_hz,channel,unit,sample_quantum,metadata)
-                 VALUES (?1,?2,?3,?4,?5,json(?6))",
-                params![recording_id, sample_rate_hz, channel, unit, sample_quantum, metadata_json],
-            )
-            .map_err(|e| match e {
-                rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
-                    Error::Invalid(format!("recording {recording_id:?} exists or its metadata is not JSON"))
-                }
-                e => Error::Sqlite(e),
-            })?;
-        Ok(())
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        rec.insert(&tx)?;
+        let end = write_chunks(
+            &tx,
+            guard.as_ref(),
+            recording_id,
+            0,
+            samples,
+            &lengths,
+            sample_quantum,
+            rec.payload(),
+        )?;
+        tx.commit()?;
+        Ok(end)
     }
 
     pub fn recording(&self, recording_id: &str) -> Result<Option<Recording>> {
@@ -257,14 +333,7 @@ impl Store {
         samples: &[f64],
         chunk_size: usize,
     ) -> Result<i64> {
-        if !(1..=MAX_SAMPLES).contains(&chunk_size) {
-            return invalid("chunk_size must be 1..32768");
-        }
-        let n = samples.len();
-        let lengths: Vec<usize> = (0..n)
-            .step_by(chunk_size)
-            .map(|i| chunk_size.min(n - i))
-            .collect();
+        let lengths = chunk_lengths(samples.len(), chunk_size)?;
         self.append_chunks(recording_id, start_sample, samples, &lengths)
     }
 
@@ -277,82 +346,21 @@ impl Store {
         samples: &[f64],
         lengths: &[usize],
     ) -> Result<i64> {
-        if samples.is_empty() {
-            return invalid("no samples to append");
-        }
-        if lengths.iter().any(|l| !(1..=MAX_SAMPLES).contains(l))
-            || lengths.iter().sum::<usize>() != samples.len()
-        {
-            return invalid(
-                "chunk lengths must be 1..32768 each and add up to the number of samples",
-            );
-        }
+        check_layout(samples, lengths)?;
+        let guard = self.guard()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (end, quantum): (i64, f64) = tx
-            .query_row(
-                "SELECT end_sample,sample_quantum FROM recordings WHERE recording_id=?1",
-                [recording_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| Error::Invalid(format!("no recording {recording_id:?}")))?;
-        let new_end = start_sample
-            .checked_add(samples.len() as i64)
-            .ok_or_else(|| Error::Invalid("sample offset overflow".into()))?;
-        if start_sample != end {
-            if new_end <= end
-                && start_sample >= 0
-                && read_in(&tx, recording_id, start_sample, new_end)?
-                    .iter()
-                    .zip(samples)
-                    .all(|(a, b)| a.to_bits() == b.to_bits())
-            {
-                return Ok(end); // an identical retry of samples already stored
-            }
-            return invalid(format!(
-                "append must start at the recording's end ({end}), not {start_sample}"
-            ));
-        }
-        {
-            let mut ins = tx.prepare_cached(
-                "INSERT INTO chunks(recording_id,start_sample,sample_count,encoded,summary) VALUES (?1,?2,?3,?4,?5)",
-            )?;
-            let mut offset = start_sample;
-            let mut at = 0usize;
-            for &len in lengths {
-                let chunk = &samples[at..at + len];
-                at += len;
-                let encoded =
-                    rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
-                let back = decode_chunk(&encoded)?;
-                if back.len() != chunk.len()
-                    || back
-                        .iter()
-                        .zip(chunk)
-                        .any(|(a, b)| a.to_bits() != b.to_bits())
-                {
-                    return invalid("encoded chunk does not decode to its input samples");
-                }
-                let mut s = IntervalStats::default();
-                s.add(chunk);
-                ins.execute(params![
-                    recording_id,
-                    offset,
-                    chunk.len() as i64,
-                    encoded,
-                    s.to_summary().as_slice()
-                ])?;
-                offset += chunk.len() as i64;
-            }
-        }
-        tx.execute(
-            "UPDATE recordings SET end_sample=?2 WHERE recording_id=?1",
-            params![recording_id, new_end],
+        let end = append_in(
+            &tx,
+            guard.as_ref(),
+            recording_id,
+            start_sample,
+            samples,
+            lengths,
         )?;
         tx.commit()?;
-        Ok(new_end)
+        Ok(end)
     }
 
     /// The samples of `[a, b)`, bit for bit as appended.
@@ -454,6 +462,288 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The file's path as SQLite opened it (absolute), or an error for an in-memory database.
+    fn file_path(&self) -> Result<PathBuf> {
+        match self.conn.path() {
+            Some(p) if !p.is_empty() => Ok(PathBuf::from(p)),
+            _ => invalid("the storage guard needs a database file, not an in-memory database"),
+        }
+    }
+
+    fn guard(&self) -> Result<Option<Guard>> {
+        if !self.reserve.is_set() {
+            return Ok(None);
+        }
+        Ok(Some(Guard {
+            reserve: self.reserve,
+            probe: self.space,
+            path: self.file_path()?,
+        }))
+    }
+
+    /// The storage guard's view of the file's filesystem (#689): free and total bytes, the reserve, the file and
+    /// WAL sizes and the state. Cheap enough to poll (one statvfs and two stat calls).
+    pub fn storage_status(&self) -> Result<StorageStatus> {
+        let path = self.file_path()?;
+        let space = free_space(self.space, &path)?;
+        let size = |p: &Path| match std::fs::metadata(p) {
+            Ok(m) => Ok(m.len()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(Error::Io(format!("cannot read the size of {p:?}: {e}"))),
+        };
+        let mut wal = path.clone().into_os_string();
+        wal.push("-wal");
+        Ok(StorageStatus::new(
+            space,
+            self.reserve.of(space.total),
+            size(&path)?,
+            size(Path::new(&wal))?,
+        ))
+    }
+
+    /// `Store::storage_status` as one JSON object.
+    pub fn storage_status_json(&self) -> Result<String> {
+        Ok(self.storage_status()?.to_json())
+    }
+}
+
+/// The storage guard's check before a write of about `payload` bytes (#689).
+fn check_space(conn: &Connection, g: &Guard, payload: u64) -> Result<()> {
+    let page_size: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    let need = guard::commit_estimate(payload, page_size.max(512) as u64);
+    guard::check_reserve(free_space(g.probe, &g.path)?, g.reserve, need)
+}
+
+fn free_space(probe: guard::SpaceProbe, path: &Path) -> Result<guard::Space> {
+    probe(path).map_err(|e| {
+        Error::Io(format!(
+            "cannot read the free space of the filesystem of {path:?}: {e}"
+        ))
+    })
+}
+
+/// A recording row to insert, checked before anything is written.
+struct NewRecording<'a> {
+    recording_id: &'a str,
+    sample_rate_hz: f64,
+    channel: &'a str,
+    unit: &'a str,
+    sample_quantum: f64,
+    metadata_json: &'a str,
+}
+
+impl NewRecording<'_> {
+    fn validate(&self) -> Result<()> {
+        if self.recording_id.is_empty() || self.channel.is_empty() {
+            return invalid("recording_id and channel must not be empty");
+        }
+        if !(self.sample_rate_hz > 0.0 && self.sample_rate_hz.is_finite()) {
+            return invalid("sample_rate_hz must be positive and finite");
+        }
+        if !(self.sample_quantum > 0.0 && self.sample_quantum.is_finite()) {
+            return invalid("sample_quantum must be positive and finite");
+        }
+        Ok(())
+    }
+
+    /// The bytes of the row, for the storage guard's estimate.
+    fn payload(&self) -> u64 {
+        (self.recording_id.len()
+            + self.channel.len()
+            + self.unit.len()
+            + self.metadata_json.len()
+            + 64) as u64
+    }
+
+    fn insert(&self, conn: &Connection) -> Result<()> {
+        let rid = self.recording_id;
+        conn.execute(
+            "INSERT INTO recordings(recording_id,sample_rate_hz,channel,unit,sample_quantum,metadata)
+             VALUES (?1,?2,?3,?4,?5,json(?6))",
+            params![
+                rid,
+                self.sample_rate_hz,
+                self.channel,
+                self.unit,
+                self.sample_quantum,
+                self.metadata_json
+            ],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Error::Invalid(format!(
+                    "recording {rid:?} exists or its metadata is not JSON"
+                ))
+            }
+            e => Error::Sqlite(e),
+        })?;
+        Ok(())
+    }
+}
+
+fn chunk_lengths(n: usize, chunk_size: usize) -> Result<Vec<usize>> {
+    if !(1..=MAX_SAMPLES).contains(&chunk_size) {
+        return invalid("chunk_size must be 1..32768");
+    }
+    Ok((0..n)
+        .step_by(chunk_size)
+        .map(|i| chunk_size.min(n - i))
+        .collect())
+}
+
+/// The storage guard of an open store: the reserve, where free space is read, and the file.
+struct Guard {
+    reserve: guard::Reserve,
+    probe: guard::SpaceProbe,
+    path: PathBuf,
+}
+
+fn check_layout(samples: &[f64], lengths: &[usize]) -> Result<()> {
+    if samples.is_empty() {
+        return invalid("no samples to append");
+    }
+    if lengths.iter().any(|l| !(1..=MAX_SAMPLES).contains(l))
+        || lengths.iter().sum::<usize>() != samples.len()
+    {
+        return invalid("chunk lengths must be 1..32768 each and add up to the number of samples");
+    }
+    Ok(())
+}
+
+/// The bytes a chunk row of `len` samples takes at most, for the storage guard: its encoding (Grizzbit 1 keeps an
+/// off-grid chunk at most plain float64, 8 bytes a sample, with a header of version, kind, length and checksum),
+/// its summary and its key. Grid chunks have no such cap in the codec; `write_chunks` re-checks if one exceeds it.
+fn chunk_bound(recording_id: &str, len: usize) -> u64 {
+    (8 * len + CHUNK_HEADER_BOUND + SUMMARY_BOUND + recording_id.len() + 32) as u64
+}
+
+/// Version, kind, a length varint of up to 3 bytes (32,768 samples) and a 4-byte checksum, rounded up.
+const CHUNK_HEADER_BOUND: usize = 16;
+/// The bytes of an `IntervalStats` summary, rounded up.
+const SUMMARY_BOUND: usize = 128;
+
+fn chunks_bound(recording_id: &str, lengths: &[usize]) -> u64 {
+    lengths.iter().map(|&l| chunk_bound(recording_id, l)).sum()
+}
+
+/// Encodes, verifies (bit for bit), summarizes and inserts the chunks one at a time from `start_sample`, then moves
+/// the recording's end. The caller has checked the reserve for `extra` bytes plus `chunks_bound`; should a chunk
+/// take more than its bound, the reserve is checked again for what is written plus the rest's bound, before the
+/// chunk is written (a refusal then rolls back the whole transaction).
+#[allow(clippy::too_many_arguments)]
+fn write_chunks(
+    tx: &Connection,
+    guard: Option<&Guard>,
+    recording_id: &str,
+    start_sample: i64,
+    samples: &[f64],
+    lengths: &[usize],
+    quantum: f64,
+    extra: u64,
+) -> Result<i64> {
+    let mut offset = start_sample;
+    let mut at = 0usize;
+    let mut written = extra;
+    let mut rest = chunks_bound(recording_id, lengths);
+    {
+        let mut ins = tx.prepare_cached(
+            "INSERT INTO chunks(recording_id,start_sample,sample_count,encoded,summary) VALUES (?1,?2,?3,?4,?5)",
+        )?;
+        for &len in lengths {
+            let chunk = &samples[at..at + len];
+            at += len;
+            let encoded =
+                rawcodec::encode(chunk, quantum).map_err(|e| Error::Invalid(e.to_string()))?;
+            let back = decode_chunk(&encoded)?;
+            if back.len() != chunk.len()
+                || back
+                    .iter()
+                    .zip(chunk)
+                    .any(|(a, b)| a.to_bits() != b.to_bits())
+            {
+                return invalid("encoded chunk does not decode to its input samples");
+            }
+            let mut st = IntervalStats::default();
+            st.add(chunk);
+            let summary = st.to_summary();
+            let bound = chunk_bound(recording_id, len);
+            let size = (encoded.len() + summary.len() + recording_id.len() + 32) as u64;
+            rest -= bound;
+            if let Some(g) = guard.filter(|_| size > bound) {
+                check_space(tx, g, written + size + rest)?;
+            }
+            written += size.max(bound);
+            ins.execute(params![
+                recording_id,
+                offset,
+                len as i64,
+                encoded,
+                summary.as_slice()
+            ])?;
+            offset += len as i64;
+        }
+    }
+    tx.execute(
+        "UPDATE recordings SET end_sample=?2 WHERE recording_id=?1",
+        params![recording_id, offset],
+    )?;
+    Ok(offset)
+}
+
+/// Appends inside `tx` (see `Store::append_chunks`; the layout is checked there). An identical retry is settled
+/// first; then the storage guard checks the reserve for an estimate of the chunks before anything is written,
+/// and the chunks are encoded and written one at a time (memory stays one chunk).
+fn append_in(
+    tx: &Connection,
+    guard: Option<&Guard>,
+    recording_id: &str,
+    start_sample: i64,
+    samples: &[f64],
+    lengths: &[usize],
+) -> Result<i64> {
+    let (end, quantum): (i64, f64) = tx
+        .query_row(
+            "SELECT end_sample,sample_quantum FROM recordings WHERE recording_id=?1",
+            [recording_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| Error::Invalid(format!("no recording {recording_id:?}")))?;
+    let new_end = start_sample
+        .checked_add(samples.len() as i64)
+        .ok_or_else(|| Error::Invalid("sample offset overflow".into()))?;
+    if start_sample != end {
+        if new_end <= end
+            && start_sample >= 0
+            && read_in(tx, recording_id, start_sample, new_end)?
+                .iter()
+                .zip(samples)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        {
+            return Ok(end); // an identical retry of samples already stored
+        }
+        return invalid(format!(
+            "append must start at the recording's end ({end}), not {start_sample}"
+        ));
+    }
+    if let Some(g) = guard {
+        check_space(tx, g, chunks_bound(recording_id, lengths))?;
+    }
+    write_chunks(
+        tx,
+        guard,
+        recording_id,
+        start_sample,
+        samples,
+        lengths,
+        quantum,
+        0,
+    )
+}
+
 fn check_interval(conn: &Connection, recording_id: &str, a: i64, b: i64, max: i64) -> Result<()> {
     let end: i64 = conn
         .query_row(
@@ -501,4 +791,96 @@ fn read_in(conn: &Connection, recording_id: &str, a: i64, b: i64) -> Result<Vec<
         return invalid("stored chunks do not cover the interval");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod bound_tests {
+    use super::*;
+
+    fn lcg(s: &mut u64) -> u64 {
+        *s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *s
+    }
+
+    /// The guard's per-chunk bound holds for adversarial inputs (the write loop re-checks if it ever did not).
+    #[test]
+    fn encoded_chunks_stay_within_the_guard_bound() {
+        let mut seed = 1u64;
+        let n = MAX_SAMPLES;
+        let random_bits: Vec<f64> = (0..n)
+            .map(|_| loop {
+                let x = f64::from_bits(lcg(&mut seed));
+                if x.is_finite() && x.abs() <= rawcodec::MAX_AMPLITUDE {
+                    break x;
+                }
+            })
+            .collect();
+        let alternating: Vec<f64> = (0..n)
+            .map(|i| if i % 2 == 0 { 1e9 } else { -1e9 })
+            .collect();
+        let alt_ulp: Vec<f64> = (0..n)
+            .map(|i| {
+                let x: f64 = if i % 2 == 0 { 1e9 } else { -1e9 };
+                f64::from_bits(x.to_bits() - (i as u64 % 3))
+            })
+            .collect();
+        // random signs of zero, mixed with a few values so the chunk is not constant
+        let signed_zeros: Vec<f64> = (0..n)
+            .map(|i| match (i % 7, lcg(&mut seed) % 2) {
+                (0, _) => 1e9,
+                (_, 0) => 0.0,
+                _ => -0.0,
+            })
+            .collect();
+        assert!(signed_zeros
+            .iter()
+            .any(|z| z.to_bits() == (-0.0f64).to_bits()));
+        let subnormal: Vec<f64> = (0..n)
+            .map(|_| f64::from_bits(lcg(&mut seed) >> 12))
+            .collect();
+        let grid_extremes: Vec<f64> = (0..n)
+            .map(|_| ((lcg(&mut seed) >> 11) as f64 - 4.5e15) * 1e-7)
+            .collect();
+        let near_grid: Vec<f64> = (0..n)
+            .map(|i| {
+                let v = ((lcg(&mut seed) % 2_000_001) as f64 - 1e6) * 1e-3;
+                f64::from_bits(v.to_bits() ^ (i as u64 % 4))
+            })
+            .collect();
+        for (name, xs) in [
+            ("random bits", &random_bits),
+            ("alternating extremes", &alternating),
+            ("alternating extremes off by ulps", &alt_ulp),
+            ("signed zeros", &signed_zeros),
+            ("subnormals", &subnormal),
+            ("grid extremes", &grid_extremes),
+            ("near grid", &near_grid),
+        ] {
+            for quantum in [1.0, 1e-3, 1e-7, 1e-12, 0.1] {
+                for len in [1, 2, 3, 17, 4096, n] {
+                    let chunk = &xs[..len];
+                    let enc = rawcodec::encode(chunk, quantum).unwrap();
+                    let bound = 8 * len + CHUNK_HEADER_BOUND;
+                    assert!(
+                        enc.len() <= bound,
+                        "{name}, quantum {quantum}, {len} samples: {} > {bound}",
+                        enc.len()
+                    );
+                }
+            }
+        }
+        let mut st = IntervalStats::default();
+        st.add(&random_bits);
+        assert!(st.to_summary().len() <= SUMMARY_BOUND);
+        // non-finite samples (NaN payloads, infinities) are refused, never encoded
+        for bad in [
+            f64::NAN,
+            f64::from_bits(0x7ff8_dead_beef_0001),
+            f64::INFINITY,
+        ] {
+            assert!(rawcodec::encode(&[1.0, bad], 1.0).is_err());
+        }
+    }
 }

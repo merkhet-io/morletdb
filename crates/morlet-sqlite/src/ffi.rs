@@ -1,7 +1,9 @@
 //! C interface (ABI 1) for language bindings (the Python SDK loads it with ctypes). Every function returns 0 on
 //! success, -1 for invalid input or a refused operation, -2 for an SQLite error and -5 for an internal error
-//! (a caught panic); `morlet_sqlite_last_error` then gives the message of this thread's last failure.
-use crate::{Durability, Error, Store};
+//! (a caught panic); `morlet_sqlite_last_error` then gives the message of this thread's last failure. The storage
+//! guard's refusals are -1 too: "storage reserve reached: ..." for a full reserve, and "storage I/O error: ..." when
+//! the guard cannot read the filesystem (free space, a size or a filesystem identity), so the codes stay as in ABI 1.
+use crate::{Durability, Error, OpenOptions, Store};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -20,7 +22,7 @@ fn fail(code: i32, msg: String) -> i32 {
 fn run(f: impl FnOnce() -> crate::Result<()>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => 0,
-        Ok(Err(e @ Error::Invalid(_))) => fail(-1, e.to_string()),
+        Ok(Err(e @ (Error::Invalid(_) | Error::Io(_)))) => fail(-1, e.to_string()),
         Ok(Err(e @ Error::Sqlite(_))) => fail(-2, e.to_string()),
         Err(_) => fail(-5, "internal error".into()),
     }
@@ -77,16 +79,66 @@ pub unsafe extern "C" fn morlet_sqlite_open(
         if out.is_null() {
             return Err(Error::Invalid("out must not be NULL".into()));
         }
-        let d = match durability {
-            0 => Durability::Full,
-            1 => Durability::Normal,
-            _ => {
-                return Err(Error::Invalid(
-                    "durability must be 0 (full) or 1 (normal)".into(),
-                ))
-            }
-        };
+        let d = durability_of(durability)?;
         *out = Box::into_raw(Box::new(Store::open_with(text(path, "path")?, d)?));
+        Ok(())
+    })
+}
+
+fn durability_of(d: i32) -> crate::Result<Durability> {
+    match d {
+        0 => Ok(Durability::Full),
+        1 => Ok(Durability::Normal),
+        _ => Err(Error::Invalid(
+            "durability must be 0 (full) or 1 (normal)".into(),
+        )),
+    }
+}
+
+/// As `morlet_sqlite_open`, with the storage guard (#689): appends are refused while they would leave less than
+/// `min_free_bytes` (or `min_free_percent` of the filesystem, the larger; 0 = none) free, and opening is refused
+/// when the file is on the same filesystem as one of the `nforbid` paths in `forbid_filesystem_of`.
+///
+/// # Safety
+/// `path` is a NUL-terminated string; `forbid_filesystem_of` is NULL (with `nforbid` 0) or holds `nforbid`
+/// NUL-terminated strings; `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_open_guarded(
+    path: *const c_char,
+    durability: i32,
+    min_free_bytes: u64,
+    min_free_percent: f64,
+    forbid_filesystem_of: *const *const c_char,
+    nforbid: usize,
+    out: *mut *mut Store,
+) -> i32 {
+    run(|| {
+        if out.is_null() {
+            return Err(Error::Invalid("out must not be NULL".into()));
+        }
+        if forbid_filesystem_of.is_null() && nforbid > 0 {
+            return Err(Error::Invalid(
+                "forbid_filesystem_of must not be NULL".into(),
+            ));
+        }
+        let forbid = if nforbid == 0 {
+            vec![]
+        } else {
+            std::slice::from_raw_parts(forbid_filesystem_of, nforbid)
+                .iter()
+                .map(|&p| text(p, "forbid_filesystem_of path").map(std::path::PathBuf::from))
+                .collect::<crate::Result<Vec<_>>>()?
+        };
+        let options = OpenOptions {
+            durability: durability_of(durability)?,
+            min_free_bytes,
+            min_free_percent,
+            forbid_filesystem_of: forbid,
+        };
+        *out = Box::into_raw(Box::new(Store::open_with_options(
+            text(path, "path")?,
+            &options,
+        )?));
         Ok(())
     })
 }
@@ -121,6 +173,52 @@ pub unsafe extern "C" fn morlet_sqlite_create_recording(
             sample_quantum,
             text(metadata_json, "metadata")?,
         )
+    })
+}
+
+/// Creates a recording and appends its first `n` samples (chunks of `chunk_size`) in one transaction: if the
+/// append is refused, the recording is not created either. `n` may be 0 (the recording only).
+///
+/// # Safety
+/// `h` is a live handle; the strings are NUL-terminated; `samples` is readable for `n` values; `out_end` is NULL
+/// or writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_create_recording_and_append(
+    h: *mut Store,
+    recording_id: *const c_char,
+    sample_rate_hz: f64,
+    channel: *const c_char,
+    unit: *const c_char,
+    sample_quantum: f64,
+    metadata_json: *const c_char,
+    samples: *const f64,
+    n: usize,
+    chunk_size: u32,
+    out_end: *mut i64,
+) -> i32 {
+    run(|| {
+        if samples.is_null() && n > 0 {
+            return Err(Error::Invalid("samples must not be NULL".into()));
+        }
+        let xs = if n == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(samples, n)
+        };
+        let end = store(h)?.create_recording_and_append(
+            text(recording_id, "recording_id")?,
+            sample_rate_hz,
+            text(channel, "channel")?,
+            text(unit, "unit")?,
+            sample_quantum,
+            text(metadata_json, "metadata")?,
+            xs,
+            chunk_size as usize,
+        )?;
+        if !out_end.is_null() {
+            *out_end = end;
+        }
+        Ok(())
     })
 }
 
@@ -263,6 +361,28 @@ pub unsafe extern "C" fn morlet_sqlite_info_json(
 ) -> i32 {
     run(|| {
         let s = store(h)?.info_json()?;
+        if out_len.is_null() {
+            return Err(Error::Invalid("out_len must not be NULL".into()));
+        }
+        *out_len = copy_out(&s, buf, cap);
+        Ok(())
+    })
+}
+
+/// The storage guard's status (`Store::storage_status_json`: free, total, reserve, file and WAL bytes, state) into
+/// `buf`, with the convention of `morlet_sqlite_info_json`.
+///
+/// # Safety
+/// `h` is a live handle; `buf` is NULL or writable for `cap` bytes; `out_len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_storage_status_json(
+    h: *mut Store,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let s = store(h)?.storage_status_json()?;
         if out_len.is_null() {
             return Err(Error::Invalid("out_len must not be NULL".into()));
         }
