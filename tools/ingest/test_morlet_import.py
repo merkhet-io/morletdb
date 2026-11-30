@@ -95,6 +95,17 @@ class Readers(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "truncated WAV: the header " + want, msg=f"{ch}ch {width}B"):
                         mi.recordings(p, opts())
                 p.write_bytes(full)
+        # a data chunk whose declared size is not a whole number of frames (wave floors it silently)
+        p = self.tmp / "odd.wav"
+        with wave.open(str(p), "wb") as w:
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(4096); w.writeframes(bytes(400))
+        b = bytearray(p.read_bytes())
+        at = b.index(b"data")
+        b[at + 4:at + 8] = (402).to_bytes(4, "little")
+        b[4:8] = (len(b) + 2 - 8).to_bytes(4, "little")
+        p.write_bytes(bytes(b) + bytes(2))
+        with self.assertRaisesRegex(ValueError, "declares 402 bytes, not a whole number of 4-byte frames"):
+            mi.recordings(p, opts())
         # the command line, dry run or import, fails before any connection
         p = self.tmp / "short.wav"
         with wave.open(str(p), "wb") as w:
