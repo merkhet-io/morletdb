@@ -65,7 +65,7 @@ whose raw samples a memory level removed cannot be exported (they are no longer 
 
 Rust: `morlet_sqlite::Store`. C and every language that calls C (C++, Go, .NET, LabVIEW, Node): the shared
 library with `include/morlet_sqlite.h` (ABI 1: open, create, append, append with chunk lengths, read, stats,
-recordings as JSON, last error, and the storage guard's open and status); `tests/c/smoke.c` is a complete example.
+recordings as JSON, last error, and the storage guard's open, status and create-with-first-append); `tests/c/smoke.c` is a complete example.
 
 ## Storage guard
 
@@ -85,12 +85,16 @@ db.storage_status()
   at a checkpoint, to the table) plus eight pages. It refuses while the free space (statvfs `f_bavail`, what a
   process without special rights may use) minus that estimate would fall below the reserve:
   `storage reserve reached: N bytes free, reserve M bytes (this append needs about K bytes)` (Python:
-  `StorageReserveError`). A refused append changes nothing, an identical replay of stored samples stays a no-op,
-  and reads go on. If the free space cannot be read, writes are refused.
+  `StorageReserveError`). Appends and new recordings are refused alike. A refused transaction changes nothing,
+  an identical replay of stored samples stays a no-op, and reads go on. The Python `append` commits one transaction
+  per 262,144 samples, so a refusal keeps the batches before it; an identical retry of the same call resumes.
+  `ingest` creates the recording and its first batch in one transaction (C `morlet_sqlite_create_recording_and_append`),
+  so a refused first batch leaves no recording. If the free space cannot be read, writes are refused with
+  `storage I/O error: ...` (Python: `StorageIOError`, not `InvalidInputError`).
 - **Placement** (`forbid_filesystem_of`). Opening is refused, before the file is created, when the file's directory
   (or an existing file) is on the same filesystem (device id) as one of the listed paths, for example `/` or the
   mount point of the internal flash of a controller or gateway, where continuous recording wears the medium out.
-  If a filesystem identity cannot be read, opening is refused too.
+  If a filesystem identity cannot be read, opening is refused too (`storage I/O error: ...`).
 - **Status** (`storage_status()`, C `morlet_sqlite_storage_status_json`, Rust `Store::storage_status`): free and
   total bytes, the reserve, the file and WAL sizes, and the state: `ok`, `warning` (less than twice the reserve
   free) or `refusing` (less than the reserve free). An append can be refused in `ok` or `warning` too when its own
@@ -99,8 +103,10 @@ db.storage_status()
 
 Rust: `Store::open_with_options(path, &OpenOptions { durability, min_free_bytes, min_free_percent,
 forbid_filesystem_of })`. C: `morlet_sqlite_open_guarded(path, durability, min_free_bytes, min_free_percent,
-paths, npaths, &store)`. The guard is available on Linux and macOS; elsewhere a guard option is refused, not
-ignored. It needs a plain file path (not `:memory:` or a `file:` URI).
+paths, npaths, &store)`; its refusals return -1 like other refused operations, told apart by the message
+(`storage reserve reached` or `storage I/O error`). The guard is available on Unix (verified on Linux and macOS);
+on other platforms a guard option is refused, not ignored. It needs a plain file path (not `:memory:` or a
+`file:` URI).
 
 **Not included: a ring buffer.** Deleting the oldest recordings automatically to stay within a budget deletes raw
 samples, which needs an explicit decision; the options are discussed in #689. Until then the guard only reports

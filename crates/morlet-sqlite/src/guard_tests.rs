@@ -1,6 +1,6 @@
 //! Storage guard tests (#689). A fake free-space probe simulates a nearly full disk without root.
 use crate::guard::Space;
-use crate::{OpenOptions, StorageState, Store};
+use crate::{Error, OpenOptions, StorageState, Store};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -179,8 +179,16 @@ fn fail_closed_when_free_space_cannot_be_read() {
     s.create_recording("r", 1000.0, "x", "V", 1.0, "{}")
         .unwrap();
     set_free(None);
-    let e = s.append("r", 0, &[1.0], 1).unwrap_err().to_string();
-    assert!(e.contains("cannot read the free space"), "{e}");
+    let e = s.append("r", 0, &[1.0], 1).unwrap_err();
+    assert!(
+        matches!(e, Error::Io(_)),
+        "an I/O failure, not invalid input: {e:?}"
+    );
+    let e = e.to_string();
+    assert!(
+        e.starts_with("storage I/O error: cannot read the free space"),
+        "{e}"
+    );
     assert!(s.create_recording("q", 1.0, "x", "V", 1.0, "{}").is_err());
     assert!(s.recording("q").unwrap().is_none());
     assert_eq!(s.recording("r").unwrap().unwrap().end_sample, 0);
@@ -338,4 +346,63 @@ fn the_guard_needs_a_file() {
     }
     let s = Store::open(":memory:").unwrap();
     assert!(s.storage_status().is_err());
+}
+
+fn noise(n: usize) -> Vec<f64> {
+    let mut v = 7u64;
+    (0..n)
+        .map(|_| {
+            v = v
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (v >> 11) as f64 / (1u64 << 53) as f64
+        })
+        .collect()
+}
+
+#[test]
+fn a_refused_first_append_creates_no_recording() {
+    // the row alone fits above the reserve, its 10,000 incompressible samples do not
+    let path = dir("atomic").join("r.morlet");
+    let mut s = guarded(&path, 1_000_000);
+    let x = noise(10_000);
+    set_free(Some(1_000_000 + 50_000));
+    let e = s
+        .create_recording_and_append("r", 1000.0, "x", "V", 1.0, "{}", &x, 4096)
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("storage reserve reached"), "{e}");
+    assert!(
+        s.recording("r").unwrap().is_none(),
+        "no empty recording is left"
+    );
+    // two steps instead: the row is created, the append refused (why ingest uses the atomic call)
+    s.create_recording("r", 1000.0, "x", "V", 1.0, "{}")
+        .unwrap();
+    assert!(s.append("r", 0, &x, 4096).is_err());
+    assert_eq!(s.recording("r").unwrap().unwrap().end_sample, 0);
+    // with room, recording and samples arrive together; no samples creates the recording only
+    set_free(Some(1 << 40));
+    assert_eq!(
+        s.create_recording_and_append("q", 1000.0, "x", "V", 1.0, "{}", &x, 4096)
+            .unwrap(),
+        10_000
+    );
+    assert_eq!(s.read("q", 0, 10_000).unwrap(), x);
+    assert_eq!(
+        s.create_recording_and_append("e", 1000.0, "x", "V", 1.0, "{}", &[], 4096)
+            .unwrap(),
+        0
+    );
+    assert!(s
+        .create_recording_and_append("q", 1000.0, "x", "V", 1.0, "{}", &x, 4096)
+        .unwrap_err()
+        .to_string()
+        .contains("exists"));
+    // invalid samples roll the row back too, also without a guard
+    let mut plain = Store::open(dir("atomic-plain").join("r.morlet")).unwrap();
+    assert!(plain
+        .create_recording_and_append("n", 1000.0, "x", "V", 1.0, "{}", &[1.0, f64::NAN], 4096)
+        .is_err());
+    assert!(plain.recording("n").unwrap().is_none());
 }

@@ -43,10 +43,22 @@ int main(int argc, char **argv) {
     morlet_sqlite_last_error(msg, sizeof msg);
     size_t len = 0;
     check(morlet_sqlite_storage_status_json(s, status, sizeof status, &len), "storage_status_json");
-    check(morlet_sqlite_read(s, "bench-1/force", 0, N, y, N), "read while refusing");
     if (strncmp(msg, "storage reserve reached", 23) != 0 || len >= sizeof status ||
         strstr(status, "\"state\":\"refusing\"") == NULL) {
         fprintf(stderr, "storage guard: %s / %s\n", msg, status);
+        return 1;
+    }
+    /* nothing was appended at N, and [0, N) is unchanged */
+    if (morlet_sqlite_read(s, "bench-1/force", N, N + 1, y, 1) != -1 ||
+        morlet_sqlite_read(s, "bench-1/force", 0, N, y, N) != 0 || memcmp(x, y, N * sizeof *x) != 0) {
+        fprintf(stderr, "storage guard changed the recording\n");
+        return 1;
+    }
+    /* a refused create-and-append creates no recording */
+    if (morlet_sqlite_create_recording_and_append(s, "bench-2/force", 10000.0, "force", "N", 0.001, "{}", x, 10, 4096,
+                                                  &end) != -1 ||
+        morlet_sqlite_info_json(s, status, sizeof status, &len) != 0 || strstr(status, "bench-2") != NULL) {
+        fprintf(stderr, "storage guard created a recording\n");
         return 1;
     }
     morlet_sqlite_close(s);

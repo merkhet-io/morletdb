@@ -26,6 +26,12 @@ class StorageReserveError(MorletError):
     reserve given on open. Nothing was written; reads go on."""
 
 
+class StorageIOError(MorletError):
+    """The embedded edition's storage guard could not read the filesystem (free space, a size or a filesystem
+    identity), so it refused the operation (fail closed). A problem of the disk or its permissions, not of the
+    arguments."""
+
+
 class DatabaseError(MorletError):
     """Any other database error, with the server's message."""
 

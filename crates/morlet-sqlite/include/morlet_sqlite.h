@@ -1,7 +1,8 @@
 /* MorletDB embedded edition (#351, experimental): lossless waveform recordings in one SQLite file.
  * C interface, ABI 1 (crates/morlet-sqlite/src/ffi.rs). Every function except abi_version, last_error and close
  * returns 0 on success, -1 for invalid input or a refused operation, -2 for an SQLite error and -5 for an internal
- * error; morlet_sqlite_last_error() then gives this thread's message. Samples are float64; intervals are half-open
+ * error; morlet_sqlite_last_error() then gives this thread's message (storage guard refusals: -1, see
+ * morlet_sqlite_open_guarded). Samples are float64; intervals are half-open
  * sample ranges [start, end). Apache-2.0. */
 #ifndef MORLET_SQLITE_H
 #define MORLET_SQLITE_H
@@ -20,10 +21,13 @@ typedef struct morlet_sqlite_store morlet_sqlite_store;
 uint32_t morlet_sqlite_abi_version(void);
 size_t morlet_sqlite_last_error(char *buf, size_t cap);
 int32_t morlet_sqlite_open(const char *path, int32_t durability, morlet_sqlite_store **out);
-/* As open, with the storage guard (#689). Appends are refused ("storage reserve reached: ...") while they would
- * leave less than min_free_bytes, or min_free_percent [0, 100) of the filesystem (the larger; 0 = none), free.
- * Opening is refused when the file is on the same filesystem as any of the nforbid paths (NULL when nforbid is 0),
- * or when a filesystem identity cannot be read. Unix only: elsewhere a guard option is refused. */
+/* As open, with the storage guard (#689). Appends and new recordings (create_recording,
+ * create_recording_and_append) are refused with -1 and "storage reserve reached: ..." while they would leave less
+ * than min_free_bytes, or min_free_percent [0, 100) of the filesystem (the larger; 0 = none), free. Opening is
+ * refused when the file is on the same filesystem as any of the nforbid paths (NULL when nforbid is 0). When the
+ * guard cannot read the filesystem (free space, a size or a filesystem identity), the operation is refused with -1
+ * and "storage I/O error: ..." (fail closed). Unix (verified on Linux and macOS); on other platforms a guard
+ * option is refused. */
 int32_t morlet_sqlite_open_guarded(const char *path, int32_t durability, uint64_t min_free_bytes,
                                    double min_free_percent, const char *const *forbid_filesystem_of, size_t nforbid,
                                    morlet_sqlite_store **out);
@@ -31,6 +35,13 @@ void morlet_sqlite_close(morlet_sqlite_store *store);
 int32_t morlet_sqlite_create_recording(morlet_sqlite_store *store, const char *recording_id, double sample_rate_hz,
                                        const char *channel, const char *unit, double sample_quantum,
                                        const char *metadata_json);
+/* Creates a recording and appends its first n samples (chunks of chunk_size) in one transaction: if the append
+ * is refused, the recording is not created either. n may be 0 (the recording only). */
+int32_t morlet_sqlite_create_recording_and_append(morlet_sqlite_store *store, const char *recording_id,
+                                                  double sample_rate_hz, const char *channel, const char *unit,
+                                                  double sample_quantum, const char *metadata_json,
+                                                  const double *samples, size_t n, uint32_t chunk_size,
+                                                  int64_t *out_end);
 /* Appends at the recording's end in chunks of chunk_size (1..32768); an identical replay is a no-op. */
 int32_t morlet_sqlite_append(morlet_sqlite_store *store, const char *recording_id, int64_t start_sample,
                              const double *samples, size_t n, uint32_t chunk_size, int64_t *out_end);

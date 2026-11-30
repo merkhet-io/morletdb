@@ -23,8 +23,8 @@ from typing import Any, Mapping
 import numpy as np
 
 from ._client import _iso, _meta_start_ns, _samples, _start_ns
-from ._errors import (ConflictError, DatabaseError, InvalidInputError, NotFoundError, StorageReserveError,
-                      UnsupportedError)
+from ._errors import (ConflictError, DatabaseError, InvalidInputError, NotFoundError, StorageIOError,
+                      StorageReserveError, UnsupportedError)
 from ._types import Interval, IntervalRef, IntervalStats, Recording
 
 ABI_VERSION = 1
@@ -85,8 +85,9 @@ def _guard_options(min_free_bytes: Any, min_free_percent: Any, forbid_filesystem
             raise InvalidInputError(f"min_free_bytes must be in 0..{_U64_MAX}")
     pct = 0.0
     if min_free_percent is not None:
-        if isinstance(min_free_percent, (bool, np.bool_)) or not isinstance(min_free_percent, (int, float, np.number)):
-            raise InvalidInputError("min_free_percent must be a number")
+        if (isinstance(min_free_percent, (bool, np.bool_, complex, np.complexfloating))
+                or not isinstance(min_free_percent, (int, float, np.number))):
+            raise InvalidInputError("min_free_percent must be a real number")
         pct = float(min_free_percent)
         if not 0.0 <= pct < 100.0:          # also refuses NaN
             raise InvalidInputError("min_free_percent must be in [0, 100)")
@@ -131,7 +132,9 @@ def _load() -> ctypes.CDLL:
     # the storage guard (#689) is an addition to ABI 1: an older library lacks it, and only the guard needs it
     optional = {"open_guarded": [_C, ctypes.c_int32, ctypes.c_uint64, _D, ctypes.POINTER(_C), ctypes.c_size_t,
                                  ctypes.POINTER(_P)],
-                "storage_status_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]}
+                "storage_status_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
+                "create_recording_and_append": [_P, _C, _D, _C, _C, _D, _C, _P, ctypes.c_size_t, ctypes.c_uint32,
+                                                ctypes.POINTER(_I64)]}
     for name, args in optional.items():
         f = getattr(lib, "morlet_sqlite_" + name, None)
         if f is not None:
@@ -169,6 +172,8 @@ def _check(code: int) -> None:
     if code == -1:
         if msg.startswith("storage reserve reached"):
             raise StorageReserveError(msg)
+        if msg.startswith("storage I/O error"):
+            raise StorageIOError(msg)
         if msg.startswith("no recording"):
             raise NotFoundError(msg)
         if "exists" in msg or "must start at the recording's end" in msg:
@@ -183,9 +188,12 @@ class LocalStore:
     ones). One writer at a time per file; readers may run alongside (WAL).
 
     The storage guard (#689, off by default): with `min_free_bytes` and/or `min_free_percent` (the larger
-    applies), an append that would leave less free space on the file's filesystem is refused with
-    StorageReserveError and changes nothing; reads go on. With `forbid_filesystem_of=[paths]`, opening is refused
-    when the file is on the same filesystem as one of the paths, or when that cannot be determined."""
+    applies), an append or a new recording that would leave less free space on the file's filesystem is refused
+    with StorageReserveError; reads go on. The refused transaction changes nothing, but `append` commits one
+    transaction per 262,144 samples, so a refusal keeps the batches committed before it; an identical retry of the
+    same `append` replays them as no-ops and resumes. With `forbid_filesystem_of=[paths]`, opening is refused when
+    the file is on the same filesystem as one of the paths. When the guard cannot read the filesystem (free space,
+    a size or a filesystem identity), it refuses with StorageIOError."""
 
     def __init__(self, path: str | os.PathLike, durability: str = "full", *, min_free_bytes: int | None = None,
                  min_free_percent: float | None = None,
@@ -251,7 +259,11 @@ class LocalStore:
     def ingest(self, recording_id: str, samples: Any, *, sample_rate_hz: float, channel: str, unit: str,
                start_time: datetime | int | None = None, metadata: Mapping[str, Any] | None = None,
                sample_quantum: float | None = None) -> Recording:
-        """Store a complete waveform as a new recording, as Client.ingest does (without search envelopes)."""
+        """Store a complete waveform as a new recording, as Client.ingest does (without search envelopes).
+
+        The recording and its first 262,144 samples are committed in one transaction, so a refused first batch
+        (for example by the storage guard) creates no recording. Later batches commit one by one: if one is
+        refused, the recording keeps the samples before it, and `append(recording_id, 0, samples)` resumes."""
         rid, ch, un = _cstr("recording_id", recording_id), _cstr("channel", channel), _cstr("unit", unit)
         x = _samples(samples)
         meta = dict(metadata or {})
@@ -262,9 +274,19 @@ class LocalStore:
                     raise InvalidInputError(f"metadata[{key!r}] is set from start_time; do not pass both")
             meta.update({"start": _iso(ns), "start_ns": ns})
         quantum = 1.0 if sample_quantum is None else float(sample_quantum)
-        _check(_lib().morlet_sqlite_create_recording(
-            self._handle(), rid, float(sample_rate_hz), ch, un, quantum, json.dumps(meta).encode()))
-        self.append(recording_id, 0, x)
+        meta_json = json.dumps(meta).encode()
+        create_and_append = getattr(_lib(), "morlet_sqlite_create_recording_and_append", None)
+        if create_and_append is None:      # an older library: two steps
+            _check(_lib().morlet_sqlite_create_recording(
+                self._handle(), rid, float(sample_rate_hz), ch, un, quantum, meta_json))
+            self.append(recording_id, 0, x)
+        else:
+            first = x[:BATCH]
+            end = ctypes.c_int64(-1)
+            _check(create_and_append(self._handle(), rid, float(sample_rate_hz), ch, un, quantum, meta_json,
+                                     first.ctypes.data, first.size, CHUNK_SIZE, ctypes.byref(end)))
+            if x.size > BATCH:
+                self.append(recording_id, BATCH, x[BATCH:])
         return self.recording(recording_id)
 
     def ingest_empty(self, recording_id: str, *, sample_rate_hz: float, channel: str, unit: str,
@@ -288,7 +310,8 @@ class LocalStore:
 
     def append(self, recording_id: str, start_sample: int, samples: Any) -> int:
         """Append at the recording's end (an identical replay of stored samples is a no-op); one transaction per
-        262,144 samples. Returns the recording's new end."""
+        262,144 samples, so a refused batch keeps the ones committed before it, and an identical retry of the same
+        call resumes. Returns the recording's new end."""
         rid, start = _cstr("recording_id", recording_id), _sample("start_sample", start_sample)
         x = _samples(samples)
         _sample("start_sample + len(samples)", start + x.size)

@@ -1,6 +1,8 @@
 //! C interface (ABI 1) for language bindings (the Python SDK loads it with ctypes). Every function returns 0 on
 //! success, -1 for invalid input or a refused operation, -2 for an SQLite error and -5 for an internal error
-//! (a caught panic); `morlet_sqlite_last_error` then gives the message of this thread's last failure.
+//! (a caught panic); `morlet_sqlite_last_error` then gives the message of this thread's last failure. The storage
+//! guard's refusals are -1 too: "storage reserve reached: ..." for a full reserve, and "storage I/O error: ..." when
+//! the guard cannot read the filesystem (free space, a size or a filesystem identity), so the codes stay as in ABI 1.
 use crate::{Durability, Error, OpenOptions, Store};
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
@@ -20,7 +22,7 @@ fn fail(code: i32, msg: String) -> i32 {
 fn run(f: impl FnOnce() -> crate::Result<()>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => 0,
-        Ok(Err(e @ Error::Invalid(_))) => fail(-1, e.to_string()),
+        Ok(Err(e @ (Error::Invalid(_) | Error::Io(_)))) => fail(-1, e.to_string()),
         Ok(Err(e @ Error::Sqlite(_))) => fail(-2, e.to_string()),
         Err(_) => fail(-5, "internal error".into()),
     }
@@ -171,6 +173,52 @@ pub unsafe extern "C" fn morlet_sqlite_create_recording(
             sample_quantum,
             text(metadata_json, "metadata")?,
         )
+    })
+}
+
+/// Creates a recording and appends its first `n` samples (chunks of `chunk_size`) in one transaction: if the
+/// append is refused, the recording is not created either. `n` may be 0 (the recording only).
+///
+/// # Safety
+/// `h` is a live handle; the strings are NUL-terminated; `samples` is readable for `n` values; `out_end` is NULL
+/// or writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_create_recording_and_append(
+    h: *mut Store,
+    recording_id: *const c_char,
+    sample_rate_hz: f64,
+    channel: *const c_char,
+    unit: *const c_char,
+    sample_quantum: f64,
+    metadata_json: *const c_char,
+    samples: *const f64,
+    n: usize,
+    chunk_size: u32,
+    out_end: *mut i64,
+) -> i32 {
+    run(|| {
+        if samples.is_null() && n > 0 {
+            return Err(Error::Invalid("samples must not be NULL".into()));
+        }
+        let xs = if n == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(samples, n)
+        };
+        let end = store(h)?.create_recording_and_append(
+            text(recording_id, "recording_id")?,
+            sample_rate_hz,
+            text(channel, "channel")?,
+            text(unit, "unit")?,
+            sample_quantum,
+            text(metadata_json, "metadata")?,
+            xs,
+            chunk_size as usize,
+        )?;
+        if !out_end.is_null() {
+            *out_end = end;
+        }
+        Ok(())
     })
 }
 

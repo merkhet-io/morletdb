@@ -183,7 +183,7 @@ fn check_placement(db: &Path, forbidden: &[PathBuf]) -> Result<()> {
     }
     let dev = |p: &Path, what: &str| -> Result<u64> {
         std::fs::metadata(p).map(|m| m.dev()).map_err(|e| {
-            Error::Invalid(format!(
+            Error::Io(format!(
                 "cannot read the filesystem of {what} {p:?}: {e}; refusing to open (forbid_filesystem_of)"
             ))
         })
@@ -198,9 +198,9 @@ fn check_placement(db: &Path, forbidden: &[PathBuf]) -> Result<()> {
         Ok(_) => ours.push(dev(db, "the database file")?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => {
-            return invalid(format!(
+            return Err(Error::Io(format!(
                 "cannot read the filesystem of the database file {db:?}: {e}; refusing to open (forbid_filesystem_of)"
-            ))
+            )))
         }
     }
     for p in forbidden {
@@ -250,4 +250,25 @@ pub(crate) fn statvfs_space(_path: &Path) -> io::Result<Space> {
         io::ErrorKind::Unsupported,
         "free space is not available on this platform",
     ))
+}
+
+#[cfg(all(test, not(unix)))]
+mod tests {
+    use crate::{OpenOptions, Store};
+
+    #[test]
+    fn guard_options_are_refused_off_unix() {
+        let path =
+            std::env::temp_dir().join(format!("morlet-sqlite-guard-{}.morlet", std::process::id()));
+        let e = Store::open_with_options(
+            &path,
+            &OpenOptions {
+                min_free_bytes: 1,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("not supported on this platform"), "{e}");
+    }
 }
