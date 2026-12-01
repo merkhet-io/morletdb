@@ -8000,6 +8000,79 @@ END $$"#).unwrap();
     }
 
     #[pg_test]
+    fn capture_series_choose_their_extractor() {
+        // #697: a series with extractor 'none' stores raw samples only; the default series keeps segments.
+        capture_setup();
+        Spi::run(r#"
+            SELECT morlet_create_capture_series('cap','raw-1','M7','triggered','{}','none');
+            CREATE FUNCTION pg_temp.c() RETURNS jsonb LANGUAGE sql AS $f$
+              SELECT '{"roles":{"x":{"rate_hz":"1000","buffer_samples":2048,"pretrigger_samples":2}}}'::jsonb $f$;
+            CREATE FUNCTION pg_temp.x() RETURNS bytea LANGUAGE sql AS $f$
+              SELECT pg_temp.le(ARRAY(SELECT round(1000*sin(i/7.))/1000 FROM generate_series(0,2047) i)) $f$;
+            CREATE FUNCTION pg_temp.app(series text) RETURNS boolean LANGUAGE sql AS $f$
+              SELECT morlet_append_capture('cap',series,'b',1,1767225600000000000,NULL,'daq',2,pg_temp.c(),
+                ARRAY['x'],ARRAY[pg_temp.x()],true) $f$;
+        "#).unwrap();
+        assert_eq!(cap_text("SELECT pg_temp.app('raw-1')::text"), "true");
+        assert_eq!(
+            cap_text("SELECT pg_temp.app('raw-1')::text"),
+            "false",
+            "identical retry"
+        );
+        assert_eq!(cap_text("SELECT pg_temp.app('axis-3')::text"), "true");
+        let per_series = cap_text(
+            "SELECT string_agg(k.series_id||':'||st.extractor_version||':'||st.indexed_segments,' ' ORDER BY k.series_id)
+               FROM cap_captures k JOIN cap_acq_channels c ON c.acquisition_id=k.acquisition_id,
+                 morlet_stream_status('cap',c.recording_id) st",
+        );
+        assert!(
+            per_series.starts_with("axis-3:morlet-energy-v1:")
+                && per_series.ends_with(" raw-1:none:0"),
+            "{per_series}"
+        );
+        assert!(
+            !per_series.starts_with("axis-3:morlet-energy-v1:0 "),
+            "{per_series}"
+        );
+        // the samples read back bit for bit, and comparison works without segments
+        assert_eq!(
+            cap_text(
+                "SELECT (morlet_read_interval_raw('cap',c.recording_id,0,2048)=pg_temp.x())::text
+                   FROM cap_captures k JOIN cap_acq_channels c ON c.acquisition_id=k.acquisition_id
+                  WHERE k.series_id='raw-1'"
+            ),
+            "true"
+        );
+        assert_eq!(
+            cap_text(
+                "SELECT string_agg(DISTINCT status,',') FROM cap_captures k,
+                   morlet_compare_capture('cap',k.acquisition_id) WHERE k.series_id='raw-1'"
+            ),
+            "insufficient_history"
+        );
+        // the extractor is part of the series: an identical call is a no-op, another extractor is refused
+        assert_eq!(
+            cap_text("SELECT morlet_create_capture_series('cap','raw-1','M7','triggered','{}','none')::text"),
+            "false"
+        );
+        cap_assert_err(
+            "SELECT morlet_create_capture_series('cap','raw-1','M7','triggered','{}')",
+            "different attributes",
+        );
+        cap_assert_err(
+            "SELECT morlet_create_capture_series('cap','raw-2','M7','triggered','{}','morlet-energy-lowrate-v1')",
+            "extractor must be morlet-energy-v1 or none",
+        );
+        // the rate range holds for every series alike
+        cap_assert_err(
+            r#"SELECT morlet_append_capture('cap','raw-1','b',2,1767225601000000000,NULL,'daq',2,
+                 '{"roles":{"x":{"rate_hz":"100","buffer_samples":8,"pretrigger_samples":2}}}',
+                 ARRAY['x'],ARRAY[pg_temp.le(array_fill(0::float8,ARRAY[8]))],true)"#,
+            "outside 128..200000",
+        );
+    }
+
+    #[pg_test]
     fn capture_append_retry_and_trigger_aligned_reads() {
         capture_setup();
         Spi::run(r#"
@@ -8130,14 +8203,15 @@ END $$"#).unwrap();
             "samples must be finite",
         );
         assert_eq!(cap_text(state), "0/0/0/0/0/0");
-        // Role b's recording is refused by the existing rate validation, after role a's recording exists.
+        // A rate outside 128..200000 Hz is refused before anything is written, whatever the series' extractor (#697);
+        // the failures below come after every append.
         cap_assert_err(
             "SELECT pg_temp.app(pg_temp.le(ARRAY[1,2,3,4]::float8[]),'100')",
-            "rate 128..200000",
+            "outside 128..200000",
         );
         cap_assert_err(
             "SELECT pg_temp.app(pg_temp.le(ARRAY[1,2,3,4]::float8[]),'250000')",
-            "rate 128..200000",
+            "outside 128..200000",
         );
         assert_eq!(cap_text(state), "0/0/0/0/0/0");
         // The very last step fails, after every append.

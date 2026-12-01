@@ -5504,6 +5504,7 @@ BEGIN
     machine text NOT NULL,
     kind text NOT NULL CHECK(kind IN (''triggered'',''trend'')),
     provenance jsonb NOT NULL DEFAULT ''{}'' CHECK(jsonb_typeof(provenance)=''object''),
+    extractor text NOT NULL DEFAULT ''morlet-energy-v1'' CHECK(extractor IN (''morlet-energy-v1'',''none'')),
     created_by name NOT NULL DEFAULT current_user,
     created_at timestamptz NOT NULL DEFAULT now())',s,c||'_capture_series');
   EXECUTE format('CREATE TABLE %1$I.%2$I (
@@ -5548,27 +5549,32 @@ BEGIN
 END $$;
 
 -- Creates a capture series, or verifies an identical one (false). kind is 'triggered' or 'trend'; provenance is
--- device provenance (vendor, model, serial, firmware), which is not part of the setup.
+-- device provenance (vendor, model, serial, firmware), which is not part of the setup. extractor is the feature
+-- extractor of the series' recordings (#697): 'morlet-energy-v1' (segments for feature search) or 'none' (raw
+-- samples only: faster appends and less storage; envelopes can still be built). It is fixed for the series.
 CREATE FUNCTION public.morlet_create_capture_series(collection regclass,series_id text,machine text,kind text,
-  provenance jsonb DEFAULT '{}'::jsonb)
+  provenance jsonb DEFAULT '{}'::jsonb,extractor text DEFAULT 'morlet-energy-v1')
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE rel record; existing record;
 BEGIN
-  IF collection IS NULL OR series_id IS NULL OR machine IS NULL OR kind IS NULL OR provenance IS NULL THEN
+  IF collection IS NULL OR series_id IS NULL OR machine IS NULL OR kind IS NULL OR provenance IS NULL
+    OR extractor IS NULL THEN
     RAISE EXCEPTION 'no argument may be NULL';
   END IF;
   IF kind NOT IN ('triggered','trend') THEN RAISE EXCEPTION 'kind must be triggered or trend'; END IF;
+  IF extractor NOT IN ('morlet-energy-v1','none') THEN RAISE EXCEPTION 'extractor must be morlet-energy-v1 or none'; END IF;
   IF jsonb_typeof(provenance)<>'object' THEN RAISE EXCEPTION 'provenance must be a JSON object'; END IF;
   SELECT * INTO rel FROM public.morlet_capture_relations(collection);
   PERFORM pg_advisory_xact_lock(hashtextextended('morlet-capture-series/'||collection::oid||'/'||series_id,0));
-  EXECUTE format('SELECT machine,kind,provenance FROM %s WHERE series_id=$1',rel.series) INTO existing USING series_id;
+  EXECUTE format('SELECT machine,kind,provenance,extractor FROM %s WHERE series_id=$1',rel.series) INTO existing USING series_id;
   IF existing.machine IS NOT NULL THEN
-    IF existing.machine=machine AND existing.kind=kind AND existing.provenance=provenance THEN RETURN false; END IF;
+    IF existing.machine=machine AND existing.kind=kind AND existing.provenance=provenance
+      AND existing.extractor=extractor THEN RETURN false; END IF;
     RAISE EXCEPTION 'capture series % already exists with different attributes',series_id;
   END IF;
   BEGIN
-    EXECUTE format('INSERT INTO %s(series_id,machine,kind,provenance) VALUES ($1,$2,$3,$4)',rel.series)
-      USING series_id,machine,kind,provenance;
+    EXECUTE format('INSERT INTO %s(series_id,machine,kind,provenance,extractor) VALUES ($1,$2,$3,$4,$5)',rel.series)
+      USING series_id,machine,kind,provenance,extractor;
   EXCEPTION WHEN unique_violation THEN
     RAISE EXCEPTION 'capture series % already exists and is not visible to this role',series_id;
   END;
@@ -5653,7 +5659,7 @@ BEGIN
       coalesce(seq::text,'at '||trigger_utc_ns),series_id;
   END IF;
 
-  EXECUTE format('SELECT machine,kind FROM %s WHERE series_id=$1',rel.series) INTO ser USING series_id;
+  EXECUTE format('SELECT machine,kind,extractor FROM %s WHERE series_id=$1',rel.series) INTO ser USING series_id;
   IF ser.machine IS NULL THEN RAISE EXCEPTION 'capture series % does not exist or is not visible',series_id; END IF;
   IF ser.kind<>'triggered' THEN
     RAISE EXCEPTION 'capture series % is a % series; morlet_append_capture takes triggered captures only',series_id,ser.kind;
@@ -5664,6 +5670,11 @@ BEGIN
   END IF;
   FOR k IN 1..cardinality(roles) LOOP
     spec:=setup->'roles'->roles[k];
+    -- the default extractor's range, for every series alike, so that a setup is valid or not whatever the series'
+    -- extractor (and as in the embedded edition)
+    IF (spec->>'rate_hz')::float8 NOT BETWEEN 128 AND 200000 THEN
+      RAISE EXCEPTION 'role %: rate_hz % is outside 128..200000 Hz',roles[k],spec->>'rate_hz';
+    END IF;
     n:=octet_length(samples[k]);
     IF n%8<>0 THEN RAISE EXCEPTION 'samples of role % must be a multiple of 8 bytes (little-endian float64)',roles[k]; END IF;
     n:=n/8;
@@ -5698,7 +5709,7 @@ BEGIN
     spec:=setup->'roles'->roles[k];
     rec_id:=public.morlet_capture_digest(ARRAY['capture-role',acq_id,roles[k]]);
     PERFORM public.morlet_start_recording(collection,rec_id,(spec->>'rate_hz')::float8,coalesce(spec->>'channel',roles[k]),
-      coalesce(spec->>'unit',''),meta,512,256,'zscore','morlet-energy-v1',coalesce((spec->>'quantum')::float8,1));
+      coalesce(spec->>'unit',''),meta,512,256,'zscore',ser.extractor,coalesce((spec->>'quantum')::float8,1));
     -- Minus the pre-trigger duration pretrigger/rate in ns, exactly: rate = den/10^scale, so the duration is
     -- pretrigger*10^(9+scale)/den ns, rounded half up.
     rate:=(spec->>'rate_hz')::numeric;
