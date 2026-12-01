@@ -212,8 +212,12 @@ ALWAYS AS ((checkpoint->>'end')::bigint) STORED`:
 - `morlet_add_recording_end(collection)` adds it to one collection without it, for example after restoring a dump of
   an older version into a database where 0.3.21 is installed, and returns false when it is already there.
 - `morlet_collection_status`, `morlet_collection_storage`, `morlet_coverage` and `morlet_latest_per_stream` read the
-  column when the collection has it and the checkpoint otherwise, with the same results. Clients that read
-  `checkpoint->>'end'` keep working.
+  column when the collection has it and the checkpoint otherwise, with the same results. Only exactly this column
+  is read (a stored generated `bigint` with this expression; any other column named `end_sample` is ignored and
+  refused by `morlet_add_recording_end`), and only by a role that may select it: a role granted only some columns
+  gets the checkpoint. Clients that read `checkpoint->>'end'` keep working.
+- The update adds the column only to stream collections: a table with a `checkpoint` column whose `<name>_chunks`
+  table in the same schema references it. Other tables are not touched.
 - A client that copies every column of a recording (`SELECT *`) sees one more column. It must not insert it.
 - Tests: `recording_end_column_follows_the_checkpoint` (with and without the column, re-adding it, appends, a
   conflicting column of the same name) and the upgrade tests (every upgraded collection has the column, equal to the

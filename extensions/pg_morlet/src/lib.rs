@@ -3021,7 +3021,9 @@ SET LOCAL ROLE xm_reader"#,
         let answers = || {
             Spi::get_one::<String>(
                 "SELECT concat_ws(' | ',
-                   (SELECT string_agg(x::text,',' ORDER BY x::text) FROM morlet_collection_status('env') x),
+                   (SELECT string_agg(row(x.window_size,x.recordings,x.raw_samples,x.envelopes,
+                        x.recordings_without_envelopes,x.unbuilt_samples)::text,',' ORDER BY x.window_size)
+                      FROM morlet_collection_status('env') x),
                    (SELECT string_agg(row(x.recordings,x.samples,x.original_float64_bytes)::text,',')
                       FROM morlet_collection_storage('env') x),
                    (SELECT string_agg(x::text,',' ORDER BY x::text) FROM morlet_coverage('env') x),
@@ -3062,9 +3064,12 @@ SET LOCAL ROLE xm_reader"#,
             Spi::get_one::<i64>("SELECT end_sample FROM env WHERE recording_id='A'").unwrap(),
             Some(16896)
         );
-        // a column of that name that is not the generated end is refused, and not read
+        // the appended samples count from here on
+        let with_column = answers();
+        // a role that may read the checkpoint but not end_sample (column privileges) gets the checkpoint
         Spi::run(
-            "ALTER TABLE env DROP COLUMN end_sample; ALTER TABLE env ADD COLUMN end_sample bigint",
+            "CREATE ROLE morlet_698_reader; GRANT SELECT (recording_id,checkpoint) ON env TO morlet_698_reader;
+             SET ROLE morlet_698_reader",
         )
         .unwrap();
         assert_eq!(
@@ -3072,14 +3077,36 @@ SET LOCAL ROLE xm_reader"#,
             Some("(checkpoint->>'end')::bigint".into())
         );
         Spi::run(
-            "DO $$ BEGIN
-               PERFORM morlet_add_recording_end('env');
-               RAISE EXCEPTION 'a foreign end_sample column was accepted';
-             EXCEPTION WHEN raise_exception THEN
-               IF SQLERRM NOT LIKE '%not the generated recording end%' THEN RAISE; END IF;
-             END $$",
+            "RESET ROLE; REVOKE ALL ON env FROM morlet_698_reader; DROP ROLE morlet_698_reader",
         )
         .unwrap();
+        // a column of that name that is not exactly the generated end is refused, and never read: a plain column,
+        // a generated one with another expression, and one of another type
+        for other in [
+            "bigint",
+            "bigint GENERATED ALWAYS AS (0) STORED",
+            "integer GENERATED ALWAYS AS ((checkpoint->>'end')::integer) STORED",
+        ] {
+            Spi::run(&format!(
+                "ALTER TABLE env DROP COLUMN end_sample; ALTER TABLE env ADD COLUMN end_sample {other}"
+            ))
+            .unwrap();
+            assert_eq!(
+                Spi::get_one::<String>("SELECT morlet_recording_end_sql('env','')").unwrap(),
+                Some("(checkpoint->>'end')::bigint".into()),
+                "{other}"
+            );
+            assert_eq!(answers(), with_column, "{other}");
+            Spi::run(
+                "DO $$ BEGIN
+                   PERFORM morlet_add_recording_end('env');
+                   RAISE EXCEPTION 'a foreign end_sample column was accepted';
+                 EXCEPTION WHEN raise_exception THEN
+                   IF SQLERRM NOT LIKE '%not the generated recording end%' THEN RAISE; END IF;
+                 END $$",
+            )
+            .unwrap();
+        }
     }
 
     #[pg_test]

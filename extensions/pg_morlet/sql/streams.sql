@@ -57,14 +57,14 @@ END $$;
 -- the table). Returns false when the column is already there.
 CREATE FUNCTION public.morlet_add_recording_end(collection regclass)
 RETURNS boolean LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
-DECLARE g "char";
 BEGIN
   IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=collection AND attname='checkpoint' AND NOT attisdropped) THEN
     RAISE EXCEPTION '% is not a stream collection',collection;
   END IF;
-  SELECT attgenerated INTO g FROM pg_attribute WHERE attrelid=collection AND attname='end_sample' AND NOT attisdropped;
-  IF FOUND THEN
-    IF g<>'s' THEN RAISE EXCEPTION '% has an end_sample column that is not the generated recording end',collection; END IF;
+  IF EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=collection AND attname='end_sample' AND NOT attisdropped) THEN
+    IF NOT public.morlet_recording_end_valid(collection) THEN
+      RAISE EXCEPTION '% has an end_sample column that is not the generated recording end',collection;
+    END IF;
     RETURN false;
   END IF;
   EXECUTE format('ALTER TABLE %s ADD COLUMN end_sample bigint GENERATED ALWAYS AS ((checkpoint->>''end'')::bigint) STORED',
@@ -72,12 +72,22 @@ BEGIN
   RETURN true;
 END $$;
 
+-- Whether the collection's end_sample is exactly the generated recording end: a stored generated bigint column with
+-- this expression (any other column of that name is never read in its place).
+CREATE FUNCTION public.morlet_recording_end_valid(collection regclass)
+RETURNS boolean LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+  SELECT EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+    WHERE a.attrelid=collection AND a.attname='end_sample' AND NOT a.attisdropped AND a.attgenerated='s'
+      AND a.atttypid='bigint'::regtype AND pg_get_expr(d.adbin,d.adrelid)='((checkpoint ->> ''end''::text))::bigint')
+$$;
+
 -- The SQL expression of a recording's end for queries that scan a collection: the generated column when the
--- collection has it, else the checkpoint (same value, slower). alias is '' or a table alias with its dot.
+-- collection has it and the caller may read it, else the checkpoint (same value, slower). alias is '' or a table
+-- alias with its dot.
 CREATE FUNCTION public.morlet_recording_end_sql(collection regclass,alias text)
 RETURNS text LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
-  SELECT CASE WHEN EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=collection AND attname='end_sample'
-      AND attgenerated='s' AND NOT attisdropped)
+  SELECT CASE WHEN public.morlet_recording_end_valid(collection)
+      AND has_column_privilege(collection,'end_sample','SELECT')
     THEN alias||'end_sample' ELSE format('(%scheckpoint->>''end'')::bigint',alias) END
 $$;
 
@@ -875,7 +885,7 @@ BEGIN
       USING HINT='Narrow metadata_filter or pass a larger max_recordings.';
   END IF;
   FOR r IN EXECUTE format('SELECT t.recording_id,t.sample_rate_hz,t.channel,t.unit,t.metadata,
-      (t.checkpoint->>''end'')::bigint AS e FROM %s t WHERE t.recording_id=ANY($1) ORDER BY t.recording_id',collection)
+      %s AS e FROM %s t WHERE t.recording_id=ANY($1) ORDER BY t.recording_id',ends,collection)
       USING coalesce(ids,'{}') LOOP
     recording_id:=r.recording_id; sample_rate_hz:=r.sample_rate_hz; channel:=r.channel; unit:=r.unit;
     end_sample:=r.e; samples:=NULL; sample_count:=NULL; min:=NULL; max:=NULL; mean:=NULL; rms:=NULL; note:=NULL;
