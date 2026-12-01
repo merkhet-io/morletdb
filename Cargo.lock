@@ -872,6 +872,7 @@ dependencies = [
  "libc",
  "morlet-core",
  "rusqlite",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,6 +1,8 @@
-# MorletDB file format 1
+# MorletDB file formats 1 and 2
 
-**Status: frozen** in the release that first ships it (#351). It is the format of the embedded edition
+**Format 1: frozen** in the release that first ships it (#351). **Format 2: draft** until the release that first
+ships it (#689, #688); it is format 1 plus the tables below, and the capture tables of #688 join it before that
+release. It is the format of the embedded edition
 ([embedded-edition.md](embedded-edition.md)): a lossless waveform recording, with its timing and metadata, in
 one SQLite file that any SQLite tool can open. It uses the same chunk encoding as the server
 ([chunk-format.md](chunk-format.md)).
@@ -13,8 +15,8 @@ reader `reference/python/morletfile.py` (Python standard library only, no Morlet
 
 An SQLite 3 database with:
 
-- `PRAGMA application_id` = `0x4D524C54` ("MRLT") and `PRAGMA user_version` = `1`. A reader refuses any other
-  application id, and any version it does not know.
+- `PRAGMA application_id` = `0x4D524C54` ("MRLT") and `PRAGMA user_version` = `1` or `2`. A reader refuses any
+  other application id, and any version it does not know.
 - Any journal mode. The library writes in WAL mode; a file copied while it has a `-wal` file next to it needs
   that file too, or a checkpoint first. Files exchanged as one file should use `journal_mode=DELETE`.
 - Exactly these tables (more tables or columns are an extension; readers ignore them, and writers of format 1
@@ -41,10 +43,61 @@ CREATE TABLE chunks(
 ) WITHOUT ROWID;
 ```
 
+## Format 2
+
+Format 2 is format 1 (every table and rule above, unchanged) plus three tables. `user_version` and
+`morlet_meta.format_version` are `2`. A file upgraded from format 1 also has `morlet_meta.upgraded_by`.
+
+```sql
+CREATE TABLE retention_policies(
+  version INTEGER PRIMARY KEY CHECK(version >= 1),
+  document TEXT NOT NULL CHECK(json_valid(document)),
+  set_at_ns INTEGER NOT NULL,
+  set_by TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE pins(
+  recording_id TEXT PRIMARY KEY REFERENCES recordings(recording_id),
+  reason TEXT NOT NULL,
+  pinned_at_ns INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE retention_log(
+  run_id INTEGER NOT NULL CHECK(run_id >= 1),
+  run_ns INTEGER NOT NULL,
+  policy_version INTEGER NOT NULL,
+  recording_id TEXT NOT NULL,
+  rule TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK(reason IN ('age','count','bytes')),
+  samples INTEGER NOT NULL CHECK(samples >= 0),
+  bytes INTEGER NOT NULL CHECK(bytes >= 0),
+  recording TEXT NOT NULL CHECK(json_valid(recording)),
+  PRIMARY KEY(run_id, recording_id)
+) WITHOUT ROWID;
+```
+
+- **`retention_policies`:** every version of the declarative retention policy, a `morlet-retention/1` JSON
+  document ([embedded edition](embedded-edition.md#retention-a-declarative-policy-file-format-2)). The highest
+  version is in force. Versions are never changed or removed.
+- **`pins`:** recordings that no retention rule may delete.
+- **`retention_log`:** one row per recording deleted by retention:
+  - the run (`run_id`, one more for each applied run that deleted something), its time (`run_ns`, UTC
+    nanoseconds, as the caller gave it) and the policy version;
+  - the rule and the reason;
+  - the samples and stored chunk bytes it had;
+  - `recording`, the deleted recording's row as JSON: `recording_id`, `sample_rate_hz`, `channel`, `unit`,
+    `sample_quantum`, `metadata` and `end_sample`.
+
+  A deleted recording's ID may be used again later. Its log rows stay.
+- **Chunks:** the same versions as format 1 (2 and 3). A new chunk version still needs a new file format.
+- **New files** use `auto_vacuum=INCREMENTAL`, so that space freed by retention can go back to the filesystem. A
+  file upgraded from format 1 keeps its setting. Readers need not care.
+
+A format-1 reader cannot open a format-2 file: the version check refuses it. Reading recordings and chunks is
+otherwise exactly as in format 1, and `reference/python/morletfile.py` reads both.
+
 ## Meaning
 
-- **`morlet_meta`:** at least `format` = `morletdb-sqlite`, `format_version` = `1` and `created_by` (the
-  writer and its version). Other keys are free.
+- **`morlet_meta`:** at least `format` = `morletdb-sqlite`, `format_version` (`1` or `2`, equal to
+  `user_version`) and `created_by` (the writer and its version). Other keys are free.
 - **A recording** is one uniformly sampled channel. Sample `i` is at `i / sample_rate_hz` seconds after
   sample 0.
   - `sample_quantum`: the value grid the writer encoded with. It is a compression hint only; a reader never
@@ -64,12 +117,15 @@ CREATE TABLE chunks(
 
 ## Compatibility promise
 
-- A file of format 1 stays readable by every later version of the library and of the reference reader.
+- A file of format 1 stays readable by every later version of the library and of the reference reader; so does a
+  file of format 2 once a release ships it.
+- New files are format 2 unless format 1 is asked for. A format-1 file becomes format 2 only through an explicit
+  upgrade (`upgrade_format`).
 - A later format gets a new `user_version`. The library reads it and every earlier format; it never changes a
   file's format unless asked.
 - Chunk format versions 2 and 3 stay decodable (chunk-format.md, Compatibility). A new chunk version needs a
   new file format version, so a format-1 reader never meets a chunk it cannot decode. Version 5 (Grizzbit 2.1,
-  opt-in) is therefore never written into a format-1 file, and the library refuses it when reading one.
+  opt-in) is therefore never written into a format-1 or format-2 file, and the library refuses it when reading one.
 - Files are not compatible with format 0, which was only on the development branch of #352 and was never
   released.
 

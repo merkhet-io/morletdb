@@ -16,6 +16,7 @@ import json
 import operator
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
@@ -134,7 +135,16 @@ def _load() -> ctypes.CDLL:
                                  ctypes.POINTER(_P)],
                 "storage_status_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
                 "create_recording_and_append": [_P, _C, _D, _C, _C, _D, _C, _P, ctypes.c_size_t, ctypes.c_uint32,
-                                                ctypes.POINTER(_I64)]}
+                                                ctypes.POINTER(_I64)],
+                # file format 2 and declarative retention (#689)
+                "open_with": [_C, _C, ctypes.POINTER(_P)],
+                "format_version": [_P, ctypes.POINTER(_I64)],
+                "upgrade_format": [_P, ctypes.POINTER(ctypes.c_int32)],
+                "set_retention_policy": [_P, _C, _C, _I64, ctypes.POINTER(_I64)],
+                "retention_policy_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
+                "pin": [_P, _C, ctypes.c_int32, _C, _I64],
+                "retention": [_P, ctypes.c_int32, _I64, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
+                "last_retention_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]}
     for name, args in optional.items():
         f = getattr(lib, "morlet_sqlite_" + name, None)
         if f is not None:
@@ -158,8 +168,27 @@ def _lib() -> ctypes.CDLL:
 def _native(name: str):
     f = getattr(_lib(), "morlet_sqlite_" + name, None)
     if f is None:
-        raise UnsupportedError(f"the morlet-sqlite library is too old for {name} (the storage guard, #689)")
+        raise UnsupportedError(f"the morlet-sqlite library is too old for {name} (storage guard, file format 2 "
+                               "and retention, #689)")
     return f
+
+
+def _json_out(f, *args) -> Any:
+    """Calls a native function that writes JSON into a buffer (size it first, then fetch)."""
+    n = ctypes.c_size_t(0)
+    _check(f(*args, None, 0, ctypes.byref(n)))
+    buf = ctypes.create_string_buffer(n.value + 1)
+    _check(f(*args, buf, len(buf), ctypes.byref(n)))
+    return json.loads(buf.value.decode())
+
+
+def _now_ns(now: Any) -> int:
+    if now is None:
+        return time.time_ns()
+    ns = _start_ns(now)
+    if ns is None or not -(1 << 63) <= ns < (1 << 63):
+        raise InvalidInputError("now must be a timezone-aware datetime or integer nanoseconds within int64")
+    return ns
 
 
 def _check(code: int) -> None:
@@ -197,7 +226,7 @@ class LocalStore:
 
     def __init__(self, path: str | os.PathLike, durability: str = "full", *, min_free_bytes: int | None = None,
                  min_free_percent: float | None = None,
-                 forbid_filesystem_of: list[str | os.PathLike] | None = None):
+                 forbid_filesystem_of: list[str | os.PathLike] | None = None, file_format: int | None = None):
         if durability not in ("full", "normal"):
             raise InvalidInputError("durability must be 'full' or 'normal'")
         raw = _path(path)
@@ -205,7 +234,18 @@ class LocalStore:
         self.path = os.fsdecode(raw)      # the file actually opened, also for a PathLike whose str() differs
         self._h = _P()
         d = 0 if durability == "full" else 1
-        if min_free_bytes is None and min_free_percent is None and forbid_filesystem_of is None:
+        if file_format is not None:
+            if isinstance(file_format, bool) or file_format not in (1, 2):
+                raise InvalidInputError("file_format must be 1 or 2")
+            opts: dict[str, Any] = {"durability": durability, "file_format": int(file_format)}
+            if min_free_bytes is not None:
+                opts["min_free_bytes"] = nbytes
+            if min_free_percent is not None:
+                opts["min_free_percent"] = pct
+            if forbid_filesystem_of is not None:
+                opts["forbid_filesystem_of"] = [os.fsdecode(f) for f in forbid]
+            _check(_native("open_with")(raw, json.dumps(opts).encode(), ctypes.byref(self._h)))
+        elif min_free_bytes is None and min_free_percent is None and forbid_filesystem_of is None:
             _check(_lib().morlet_sqlite_open(raw, d, ctypes.byref(self._h)))
         else:
             arr = (_C * max(len(forbid), 1))(*forbid)
@@ -229,14 +269,66 @@ class LocalStore:
 
     def storage_status(self) -> dict[str, Any]:
         """The storage guard's view of the file's filesystem: `free_bytes`, `total_bytes`, `reserve_bytes`,
-        `file_bytes`, `wal_bytes` and `state` ("ok"; "warning" below twice the reserve; "refusing" below the
+        `file_bytes`, `wal_bytes`, `reusable_bytes` (free pages inside the file, reused first) and `state` ("ok"; "warning" below twice the reserve; "refusing" below the
         reserve). No time estimate: the library knows no write rate."""
-        f = _native("storage_status_json")
+        return _json_out(_native("storage_status_json"), self._handle())
+
+    # --- file format 2 and declarative retention (#689) ---------------------------------------------------------
+    @property
+    def format_version(self) -> int:
+        """The file's format: 2 for new files, 1 for files created by older versions or with `file_format=1`."""
+        out = _I64(0)
+        _check(_native("format_version")(self._handle(), ctypes.byref(out)))
+        return out.value
+
+    def upgrade_format(self) -> bool:
+        """Upgrades a format-1 file to format 2 (returns True), or leaves a format-2 file (False). Readers that
+        only know format 1 cannot open the file afterwards."""
+        changed = ctypes.c_int32(0)
+        _check(_native("upgrade_format")(self._handle(), ctypes.byref(changed)))
+        return bool(changed.value)
+
+    def set_retention_policy(self, policy: Mapping[str, Any] | str, *, set_by: str = "",
+                             now: datetime | int | None = None) -> int:
+        """Stores a new version of the declarative retention policy (a `morlet-retention/1` document, see
+        docs/embedded-edition.md) and returns its version. The document is checked first; unknown keys are refused.
+        `{"schema": "morlet-retention/1", "rules": []}` deletes nothing."""
+        try:
+            doc = policy if isinstance(policy, str) else json.dumps(policy, allow_nan=False)
+        except (TypeError, ValueError) as e:
+            raise InvalidInputError(f"the retention policy is not JSON: {e}") from None
+        out = _I64(0)
+        _check(_native("set_retention_policy")(self._handle(), _cstr("policy", doc), _cstr("set_by", set_by),
+                                                _now_ns(now), ctypes.byref(out)))
+        return out.value
+
+    def retention_policy(self) -> dict[str, Any] | None:
+        """The current policy as `{"version": n, "document": {...}}`, or None."""
+        return _json_out(_native("retention_policy_json"), self._handle())
+
+    def pin(self, recording_id: str, reason: str, *, now: datetime | int | None = None) -> None:
+        """Protects a recording from every retention rule until `unpin`."""
+        _check(_native("pin")(self._handle(), _cstr("recording_id", recording_id), 1, _cstr("reason", reason),
+                              _now_ns(now)))
+
+    def unpin(self, recording_id: str) -> None:
+        _check(_native("pin")(self._handle(), _cstr("recording_id", recording_id), 0, None, 0))
+
+    def plan_retention(self, *, now: datetime | int | None = None) -> dict[str, Any]:
+        """What the policy would delete now (nothing is deleted): `deletions` (recording, rule, reason, samples,
+        bytes), `unmet` limits and the number of recordings `without_start_time` (never deleted)."""
+        return _json_out(_native("retention"), self._handle(), 0, _now_ns(now))
+
+    def apply_retention(self, *, now: datetime | int | None = None) -> dict[str, Any]:
+        """Applies the policy: deletes whole recordings, oldest first, and logs each in the file's `retention_log`.
+        Returns the report of what was deleted. Without a policy nothing is deleted."""
+        f, h = _native("retention"), self._handle()
         n = ctypes.c_size_t(0)
-        _check(f(self._handle(), None, 0, ctypes.byref(n)))
-        buf = ctypes.create_string_buffer(n.value + 1)
-        _check(f(self._handle(), buf, len(buf), ctypes.byref(n)))
-        return json.loads(buf.value.decode())
+        buf = ctypes.create_string_buffer(1 << 16)
+        _check(f(h, 1, _now_ns(now), buf, len(buf), ctypes.byref(n)))
+        if n.value < len(buf):
+            return json.loads(buf.value.decode())
+        return _json_out(_native("last_retention_json"), h)     # never apply twice to size the buffer
 
     def recordings(self) -> list[Recording]:
         n = ctypes.c_size_t(0)
@@ -347,8 +439,10 @@ class LocalStore:
 
 def open(path: str | os.PathLike, durability: str = "full", *, min_free_bytes: int | None = None,  # noqa: A001
          min_free_percent: float | None = None,
-         forbid_filesystem_of: list[str | os.PathLike] | None = None) -> LocalStore:
+         forbid_filesystem_of: list[str | os.PathLike] | None = None,
+         file_format: int | None = None) -> LocalStore:
     """Open (or create) a MorletDB file: the embedded edition, no server needed. The keyword arguments set the
-    storage guard (see LocalStore); without them, nothing is checked."""
+    storage guard (see LocalStore); without them, nothing is checked. A new file is format 2 unless
+    `file_format=1` asks for format 1 (for readers that only know format 1); an existing file keeps its format."""
     return LocalStore(path, durability, min_free_bytes=min_free_bytes, min_free_percent=min_free_percent,
-                      forbid_filesystem_of=forbid_filesystem_of)
+                      forbid_filesystem_of=forbid_filesystem_of, file_format=file_format)

@@ -347,7 +347,8 @@ for changed replays, `UnsupportedError` for features the server's version lacks,
 The psycopg exception is kept as `__cause__`. In the embedded edition, `StorageReserveError` is an append or a new
 recording refused by the storage guard (`morletdb.open(..., min_free_bytes=...)`,
 [embedded edition](embedded-edition.md#storage-guard)). `StorageIOError` is raised when the guard cannot read the
-filesystem (its free space, a file size or a filesystem identity).
+filesystem (its free space, a file size or a filesystem identity). Retention in a file (`set_retention_policy`, `pin`,
+`plan_retention`, `apply_retention`) is described in the [embedded edition](embedded-edition.md#retention-a-declarative-policy-file-format-2).
 
 ## Limitations
 

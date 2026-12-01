@@ -1,14 +1,16 @@
 //! The storage guard (#689): a free-space reserve that appends may not use, a list of filesystems the file must
-//! not be on, and a status report. Off by default: `Store::open` and `Store::open_with` behave as before.
+//! not be on, and a status report. Off by default: without guard options, nothing is checked.
 //!
-//! - **Reserve.** Before an append writes anything, the guard estimates the bytes its commit needs (twice an upper
-//!   bound of the chunks: 8 bytes a sample plus header, summary and key, for the WAL and the table, plus a margin
-//!   of pages) and refuses the append while the free space minus that estimate would fall below the reserve. The
-//!   refusal changes nothing; reads go on.
+//! - **Reserve.** Before an append writes anything, the guard estimates the bytes its commit needs (twice an
+//!   estimate of the chunks: 8 bytes a sample plus header, summary and key, for the WAL and the table, plus a
+//!   margin of pages) and refuses the append while the free space, plus the free pages inside the file up to the
+//!   size of the write (new pages reuse them first), minus that estimate would fall below the reserve. The refusal
+//!   changes nothing; reads go on.
 //! - **Placement.** Opening is refused when the file's directory (or the file) is on the same filesystem as one of
 //!   the listed paths. If the guard cannot read a filesystem identity, it refuses (fail closed).
-//! - **Status.** Free and total bytes, the reserve, the file and WAL sizes and a state. No time estimate: the
-//!   library does not know a write rate, so it reports none.
+//! - **Status.** Free and total bytes, the reserve, the file and WAL sizes, the free pages inside the file
+//!   (`reusable_bytes`, which new writes reuse first) and a state. No time estimate: the library does not know a
+//!   write rate, so it reports none.
 use crate::{invalid, Durability, Error, Result};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,6 +28,9 @@ pub struct OpenOptions {
     /// Opening is refused when the file is on the same filesystem as any of these paths (for example `/` or the
     /// mount point of a device's internal flash).
     pub forbid_filesystem_of: Vec<PathBuf>,
+    /// The format a new file is created in: 2 (default) or 1 (for readers that only know format 1). An existing
+    /// file keeps its format; `Store::upgrade_format` changes it.
+    pub file_format: i64,
 }
 
 impl Default for OpenOptions {
@@ -35,6 +40,7 @@ impl Default for OpenOptions {
             min_free_bytes: 0,
             min_free_percent: 0.0,
             forbid_filesystem_of: Vec::new(),
+            file_format: crate::FORMAT_VERSION,
         }
     }
 }
@@ -97,11 +103,19 @@ pub struct StorageStatus {
     pub reserve_bytes: u64,
     pub file_bytes: u64,
     pub wal_bytes: u64,
+    /// Free pages inside the file (left by deleted recordings), which new writes reuse before growing the file.
+    pub reusable_bytes: u64,
     pub state: StorageState,
 }
 
 impl StorageStatus {
-    pub(crate) fn new(space: Space, reserve_bytes: u64, file_bytes: u64, wal_bytes: u64) -> Self {
+    pub(crate) fn new(
+        space: Space,
+        reserve_bytes: u64,
+        file_bytes: u64,
+        wal_bytes: u64,
+        reusable_bytes: u64,
+    ) -> Self {
         let state = if space.free < reserve_bytes {
             StorageState::Refusing
         } else if space.free < reserve_bytes.saturating_mul(2) {
@@ -115,6 +129,7 @@ impl StorageStatus {
             reserve_bytes,
             file_bytes,
             wal_bytes,
+            reusable_bytes,
             state,
         }
     }
@@ -122,12 +137,13 @@ impl StorageStatus {
     /// One JSON object; no time estimate, since no write rate is known.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"free_bytes\":{},\"total_bytes\":{},\"reserve_bytes\":{},\"file_bytes\":{},\"wal_bytes\":{},\"state\":\"{}\"}}",
+            "{{\"free_bytes\":{},\"total_bytes\":{},\"reserve_bytes\":{},\"file_bytes\":{},\"wal_bytes\":{},\"reusable_bytes\":{},\"state\":\"{}\"}}",
             self.free_bytes,
             self.total_bytes,
             self.reserve_bytes,
             self.file_bytes,
             self.wal_bytes,
+            self.reusable_bytes,
             self.state.as_str()
         )
     }
