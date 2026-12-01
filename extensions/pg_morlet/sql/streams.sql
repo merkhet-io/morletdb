@@ -1201,9 +1201,27 @@ BEGIN
   FOR t IN SELECT cl.relname FROM pg_class cl JOIN pg_namespace n ON n.oid=cl.relnamespace
       WHERE n.nspname=s AND cl.relkind='r' AND (cl.relname IN (c||'_chunks',c||'_segments',c||'_envelopes',c||'_ctx',
         c||'_ctx_segments',c||'_ctx_values',c||'_labels',c||'_acq',c||'_acq_channels',c||'_rollups',
-        c||'_episodes',c||'_ledger',c||'_kept_summaries',c||'_memory_runs',c||'_time_anchors',c||'_interpretation',c||'_calibration_sets',c||'_calibration_refs') OR (left(cl.relname,length(c)+8)=c||'_probes_' AND substr(cl.relname,length(c)+9) ~ '^[0-9]+$'))
+        c||'_episodes',c||'_ledger',c||'_kept_summaries',c||'_memory_runs',c||'_time_anchors',c||'_interpretation',c||'_calibration_sets',c||'_calibration_refs',
+        c||'_captures',c||'_capture_series',c||'_capture_setups') OR (left(cl.relname,length(c)+8)=c||'_probes_' AND substr(cl.relname,length(c)+9) ~ '^[0-9]+$'))
       ORDER BY cl.relname LOOP
-    IF t.relname=c||'_calibration_sets' THEN
+    IF t.relname=c||'_captures' THEN
+      -- Triggered captures (#688): a capture row follows its acquisition, visible through a visible channel; it is
+      -- written after the channels, so writing one needs that too.
+      cond:=format('public.morlet_acquisition_has_visible_channel(%L::regclass,%I.acquisition_id)',
+        format('%I.%I',s,c||'_acq_channels'),t.relname);
+      chk:=cond;
+    ELSIF t.relname=c||'_capture_series' THEN
+      -- A series has no recording of its own: visible to the role that created it (created_by, set by the database)
+      -- and to roles that see one of its captures; only its creator's name can be written.
+      cond:=format('%I.created_by=current_user OR EXISTS(SELECT 1 FROM %I.%I k WHERE k.series_id=%I.series_id)',
+        t.relname,s,c||'_captures',t.relname);
+      chk:=format('%I.created_by=current_user',t.relname);
+    ELSIF t.relname=c||'_capture_setups' THEN
+      -- A setup is visible through a visible capture that uses it. Inserting one is allowed: the table's check
+      -- recomputes the fingerprint from the setup, so a row cannot claim another setup's fingerprint.
+      cond:=format('EXISTS(SELECT 1 FROM %I.%I k WHERE k.fingerprint=%I.fingerprint)',s,c||'_captures',t.relname);
+      chk:='true';
+    ELSIF t.relname=c||'_calibration_sets' THEN
       -- A manifest is indivisible: never disclose a partly visible multi-recording set. Deleting a member recording
       -- cuts its reference (ON DELETE SET NULL), and a later recording under the same ID does not restore it, so
       -- evidence never follows a reused identifier (references are written with the revision and only cut after).
@@ -5413,4 +5431,414 @@ BEGIN
   RETURN jsonb_build_object('set_id',set_id,'revision',revision,'approved',saved->'approved',
     'manifest_sha256',saved->'manifest_sha256','members',statuses,
     'needs_review',EXISTS(SELECT 1 FROM jsonb_array_elements(statuses) x WHERE x->>'status'<>'unchanged'));
+END $$;
+
+-- Triggered captures (SQL 0.3.21, experimental; #688, docs/triggered-captures.md). One trigger event is one
+-- acquisition: one recording per role, each with its own rate and length, whose offset is minus its pre-trigger
+-- duration, so the trigger is at acquisition time 0. Three companion tables add what the acquisition cannot carry:
+-- the capture series (one device position over time), the setups by fingerprint, and one capture row per trigger
+-- with its idempotency key (series_id, epoch, seq), exact trigger time and completeness.
+
+-- The SHA-256 (lowercase hex) of the setup's RFC 8785 canonical JSON, after validating it.
+CREATE FUNCTION public.morlet_capture_fingerprint(setup jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
+  SELECT encode(sha256(public.morlet_capture_setup_canonical(setup)),'hex')
+$$;
+
+-- An opaque identifier: the SHA-256 (hex) of the parts, each as its UTF-8 byte length (4 bytes, big-endian) followed
+-- by its UTF-8 bytes, so no part's text can imitate a separator. Never parsed.
+CREATE FUNCTION public.morlet_capture_digest(parts text[])
+RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
+  SELECT encode(sha256(coalesce(string_agg(int4send(octet_length(convert_to(p,'UTF8')))||convert_to(p,'UTF8'),''::bytea
+    ORDER BY o),''::bytea)),'hex')
+  FROM unnest(parts) WITH ORDINALITY u(p,o)
+$$;
+
+CREATE FUNCTION public.morlet_enable_captures(collection regclass)
+RETURNS void LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE s text; c text;
+BEGIN
+  PERFORM public.morlet_acquisition_relations(collection);  -- captures are acquisitions
+  IF NOT (SELECT r.encoded FROM public.morlet_stream_relations(collection) r) THEN
+    RAISE EXCEPTION 'captures need a collection with encoded chunks';
+  END IF;
+  SELECT n.nspname,cl.relname INTO s,c FROM pg_class cl JOIN pg_namespace n ON n.oid=cl.relnamespace WHERE cl.oid=collection;
+  EXECUTE format('CREATE TABLE %1$I.%2$I (
+    series_id text PRIMARY KEY CHECK(series_id<>''''),
+    machine text NOT NULL,
+    kind text NOT NULL CHECK(kind IN (''triggered'',''trend'')),
+    provenance jsonb NOT NULL DEFAULT ''{}'' CHECK(jsonb_typeof(provenance)=''object''),
+    created_by name NOT NULL DEFAULT current_user,
+    created_at timestamptz NOT NULL DEFAULT now())',s,c||'_capture_series');
+  EXECUTE format('CREATE TABLE %1$I.%2$I (
+    fingerprint text PRIMARY KEY CHECK(fingerprint=public.morlet_capture_fingerprint(setup)),
+    setup jsonb NOT NULL)',s,c||'_capture_setups');
+  EXECUTE format('CREATE TABLE %1$I.%2$I (
+    acquisition_id text PRIMARY KEY REFERENCES %1$I.%5$I(acquisition_id) ON DELETE CASCADE,
+    series_id text NOT NULL REFERENCES %1$I.%3$I(series_id),
+    epoch text NOT NULL,
+    seq bigint CHECK(seq>=0),
+    fingerprint text NOT NULL REFERENCES %1$I.%4$I(fingerprint),
+    trigger_utc_ns bigint NOT NULL,
+    trigger_uncertainty_ns bigint CHECK(trigger_uncertainty_ns>=0),
+    clock_source text NOT NULL CHECK(clock_source IN (''daq'',''wallclock'',''controller'')),
+    trigger_sample bigint NOT NULL CHECK(trigger_sample>=0),
+    reference_role text NOT NULL,
+    complete boolean NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE(series_id,epoch,seq))',s,c||'_captures',c||'_capture_series',c||'_capture_setups',c||'_acq');
+  -- Without a device counter the trigger time is the key.
+  EXECUTE format('CREATE UNIQUE INDEX %I ON %I.%I(series_id,trigger_utc_ns) WHERE seq IS NULL',
+    c||'_cap_unsequenced',s,c||'_captures');
+  EXECUTE format('CREATE INDEX %I ON %I.%I(series_id,trigger_utc_ns)',c||'_cap_trigger',s,c||'_captures');
+  EXECUTE format('CREATE INDEX %I ON %I.%I(series_id,fingerprint,trigger_utc_ns)',c||'_cap_setup',s,c||'_captures');
+  IF public.morlet_row_security_enabled(collection) THEN PERFORM public.morlet_enable_row_security(collection); END IF;
+END $$;
+
+CREATE FUNCTION public.morlet_capture_relations(collection regclass)
+RETURNS TABLE(series regclass,setups regclass,captures regclass,acq regclass,channels regclass)
+LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE s text; c text;
+BEGIN
+  SELECT n.nspname,cl.relname INTO s,c FROM pg_class cl JOIN pg_namespace n ON n.oid=cl.relnamespace WHERE cl.oid=collection;
+  series:=to_regclass(format('%I.%I',s,c||'_capture_series'));
+  setups:=to_regclass(format('%I.%I',s,c||'_capture_setups'));
+  captures:=to_regclass(format('%I.%I',s,c||'_captures'));
+  IF series IS NULL OR setups IS NULL OR captures IS NULL THEN
+    RAISE EXCEPTION 'captures are not enabled for this collection (morlet_enable_captures)';
+  END IF;
+  SELECT a.acq,a.channels INTO acq,channels FROM public.morlet_acquisition_relations(collection) a;
+  RETURN NEXT;
+END $$;
+
+-- Creates a capture series, or verifies an identical one (false). kind is 'triggered' or 'trend'; provenance is
+-- device provenance (vendor, model, serial, firmware), which is not part of the setup.
+CREATE FUNCTION public.morlet_create_capture_series(collection regclass,series_id text,machine text,kind text,
+  provenance jsonb DEFAULT '{}'::jsonb)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record; existing record;
+BEGIN
+  IF collection IS NULL OR series_id IS NULL OR machine IS NULL OR kind IS NULL OR provenance IS NULL THEN
+    RAISE EXCEPTION 'no argument may be NULL';
+  END IF;
+  IF kind NOT IN ('triggered','trend') THEN RAISE EXCEPTION 'kind must be triggered or trend'; END IF;
+  IF jsonb_typeof(provenance)<>'object' THEN RAISE EXCEPTION 'provenance must be a JSON object'; END IF;
+  SELECT * INTO rel FROM public.morlet_capture_relations(collection);
+  PERFORM pg_advisory_xact_lock(hashtextextended('morlet-capture-series/'||collection::oid||'/'||series_id,0));
+  EXECUTE format('SELECT machine,kind,provenance FROM %s WHERE series_id=$1',rel.series) INTO existing USING series_id;
+  IF existing.machine IS NOT NULL THEN
+    IF existing.machine=machine AND existing.kind=kind AND existing.provenance=provenance THEN RETURN false; END IF;
+    RAISE EXCEPTION 'capture series % already exists with different attributes',series_id;
+  END IF;
+  BEGIN
+    EXECUTE format('INSERT INTO %s(series_id,machine,kind,provenance) VALUES ($1,$2,$3,$4)',rel.series)
+      USING series_id,machine,kind,provenance;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'capture series % already exists and is not visible to this role',series_id;
+  END;
+  RETURN true;
+END $$;
+
+-- Stores one triggered capture in one transaction (docs/triggered-captures.md): the setup if new, the acquisition
+-- (an opaque ID derived from the key), one recording per role with the setup's rate (and channel, unit and quantum),
+-- the memberships with offset_ns = minus the role's pre-trigger duration rounded to the nanosecond (the rounding as
+-- offset_uncertainty_ns: 0 when exact, else 1), the samples (raw little-endian float64, as morlet_append_chunks_raw
+-- takes them; an incomplete buffer is stored as given, never padded) and the capture row. The key is
+-- (series_id, epoch, seq), or (series_id, trigger_utc_ns) when seq is NULL. An identical retry returns false; a
+-- retry that differs in anything (setup, times, roles, samples, metadata) fails; any error leaves nothing.
+-- roles[1] is the reference role: trigger_sample must equal its pretrigger_samples. metadata is added to the
+-- acquisition's and every recording's metadata (for example the keys a row-security policy reads), next to
+-- {"capture": {"series": ..., "fingerprint": ...}}.
+CREATE FUNCTION public.morlet_append_capture(collection regclass,series_id text,epoch text,seq bigint,
+  trigger_utc_ns bigint,trigger_uncertainty_ns bigint,clock_source text,trigger_sample bigint,setup jsonb,
+  roles text[],samples bytea[],complete boolean,metadata jsonb DEFAULT '{}'::jsonb)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record; fp text; acq_id text; existing record; ser record; spec jsonb; meta jsonb; k integer; n bigint;
+  full_count integer:=0; rec_id text; rate numeric; num numeric; den numeric; off numeric; visible boolean; s bigint;
+  m bigint; e bigint; ch record; have text[]; same boolean;
+BEGIN
+  IF collection IS NULL OR series_id IS NULL OR epoch IS NULL OR trigger_utc_ns IS NULL OR clock_source IS NULL
+    OR trigger_sample IS NULL OR setup IS NULL OR roles IS NULL OR samples IS NULL OR complete IS NULL
+    OR metadata IS NULL THEN
+    RAISE EXCEPTION 'only seq and trigger_uncertainty_ns may be NULL';
+  END IF;
+  IF jsonb_typeof(metadata)<>'object' OR metadata ? 'capture' THEN
+    RAISE EXCEPTION 'metadata must be a JSON object without a capture member';
+  END IF;
+  IF array_ndims(roles) IS DISTINCT FROM 1 OR array_ndims(samples) IS DISTINCT FROM 1
+    OR array_lower(roles,1)<>1 OR array_lower(samples,1)<>1 OR cardinality(roles)<>cardinality(samples) THEN
+    RAISE EXCEPTION 'roles and samples must be one-dimensional arrays of the same length, with subscripts from 1';
+  END IF;
+  IF array_position(roles,NULL) IS NOT NULL OR array_position(samples,NULL) IS NOT NULL
+    OR (SELECT count(DISTINCT r) FROM unnest(roles) r)<>cardinality(roles) THEN
+    RAISE EXCEPTION 'roles must be distinct and samples must not be NULL';
+  END IF;
+  SELECT * INTO rel FROM public.morlet_capture_relations(collection);
+  fp:=public.morlet_capture_fingerprint(setup);  -- validates the setup
+  acq_id:=CASE WHEN seq IS NULL THEN public.morlet_capture_digest(ARRAY['capture','time',series_id,trigger_utc_ns::text])
+    ELSE public.morlet_capture_digest(ARRAY['capture','seq',series_id,epoch,seq::text]) END;
+  meta:=metadata||jsonb_build_object('capture',jsonb_build_object('series',series_id,'fingerprint',fp));
+  -- One writer per key at a time: a concurrent identical call waits here, then (READ COMMITTED) finds the
+  -- committed capture below and returns false.
+  PERFORM pg_advisory_xact_lock(hashtextextended('morlet-capture/'||collection::oid||'/'||acq_id,0));
+  IF seq IS NULL THEN
+    EXECUTE format('SELECT * FROM %s k WHERE k.series_id=$1 AND k.trigger_utc_ns=$2 AND k.seq IS NULL',rel.captures)
+      INTO existing USING series_id,trigger_utc_ns;
+  ELSE
+    EXECUTE format('SELECT * FROM %s k WHERE k.series_id=$1 AND k.epoch=$2 AND k.seq=$3',rel.captures)
+      INTO existing USING series_id,epoch,seq;
+  END IF;
+  IF existing.acquisition_id IS NOT NULL THEN
+    same:=existing.acquisition_id=acq_id AND existing.epoch=epoch AND existing.trigger_utc_ns=trigger_utc_ns
+      AND existing.trigger_uncertainty_ns IS NOT DISTINCT FROM trigger_uncertainty_ns
+      AND existing.clock_source=clock_source AND existing.trigger_sample=trigger_sample
+      AND existing.reference_role=roles[1] AND existing.fingerprint=fp AND existing.complete=complete;
+    IF same THEN
+      EXECUTE format('SELECT metadata FROM %s WHERE acquisition_id=$1',rel.acq) INTO spec USING acq_id;
+      same:=spec IS NOT DISTINCT FROM meta;
+    END IF;
+    IF same THEN
+      EXECUTE format('SELECT array_agg(c.role ORDER BY c.role) FROM %s c WHERE c.acquisition_id=$1',rel.channels)
+        INTO have USING acq_id;
+      same:=(SELECT array_agg(r ORDER BY r) FROM unnest(roles) r) IS NOT DISTINCT FROM have;
+    END IF;
+    k:=1;
+    WHILE same AND k<=cardinality(roles) LOOP
+      EXECUTE format('SELECT c.recording_id,(r.checkpoint->>''end'')::bigint AS n,r.metadata FROM %s c
+          JOIN %s r ON r.recording_id=c.recording_id WHERE c.acquisition_id=$1 AND c.role=$2',rel.channels,collection)
+        INTO ch USING acq_id,roles[k];
+      same:=ch.n IS NOT NULL AND octet_length(samples[k])%8=0 AND ch.n=octet_length(samples[k])/8
+        AND ch.metadata IS NOT DISTINCT FROM meta
+        AND (ch.n=0 OR public.morlet_read_interval_raw(collection,ch.recording_id,0,ch.n)=samples[k]);
+      k:=k+1;
+    END LOOP;
+    IF same THEN RETURN false; END IF;
+    RAISE EXCEPTION 'capture % of series % already exists with different attributes or samples',
+      coalesce(seq::text,'at '||trigger_utc_ns),series_id;
+  END IF;
+
+  EXECUTE format('SELECT machine,kind FROM %s WHERE series_id=$1',rel.series) INTO ser USING series_id;
+  IF ser.machine IS NULL THEN RAISE EXCEPTION 'capture series % does not exist or is not visible',series_id; END IF;
+  IF ser.kind<>'triggered' THEN
+    RAISE EXCEPTION 'capture series % is a % series; morlet_append_capture takes triggered captures only',series_id,ser.kind;
+  END IF;
+  IF (SELECT array_agg(r ORDER BY r) FROM unnest(roles) r)
+    IS DISTINCT FROM (SELECT array_agg(r ORDER BY r) FROM jsonb_object_keys(setup->'roles') r) THEN
+    RAISE EXCEPTION 'roles must be exactly the roles of the setup';
+  END IF;
+  FOR k IN 1..cardinality(roles) LOOP
+    spec:=setup->'roles'->roles[k];
+    n:=octet_length(samples[k]);
+    IF n%8<>0 THEN RAISE EXCEPTION 'samples of role % must be a multiple of 8 bytes (little-endian float64)',roles[k]; END IF;
+    n:=n/8;
+    IF n>(spec->>'buffer_samples')::bigint THEN
+      RAISE EXCEPTION 'role % has % samples, more than the setup''s buffer_samples %',roles[k],n,spec->>'buffer_samples';
+    END IF;
+    IF n=(spec->>'buffer_samples')::bigint THEN full_count:=full_count+1; END IF;
+  END LOOP;
+  IF complete AND full_count<cardinality(roles) THEN
+    RAISE EXCEPTION 'a complete capture needs buffer_samples samples in every role';
+  ELSIF NOT complete AND full_count=cardinality(roles) THEN
+    RAISE EXCEPTION 'an incomplete capture misses samples in at least one role';
+  END IF;
+  IF trigger_sample<>(setup->'roles'->roles[1]->>'pretrigger_samples')::bigint THEN
+    RAISE EXCEPTION 'trigger_sample must equal pretrigger_samples of the reference role % (roles[1])',roles[1];
+  END IF;
+
+  -- Setups are stored once per fingerprint. The table's check recomputes the fingerprint, so a row under it always
+  -- holds this setup; a row another writer stored and this role cannot see is therefore the same setup.
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM %s WHERE fingerprint=$1)',rel.setups) INTO visible USING fp;
+  IF NOT visible THEN
+    BEGIN
+      EXECUTE format('INSERT INTO %s(fingerprint,setup) VALUES ($1,$2)',rel.setups) USING fp,setup;
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+  END IF;
+  IF NOT public.morlet_create_acquisition(collection,acq_id,ser.machine,
+      '1970-01-01 00:00:00+00'::timestamptz+floor(trigger_utc_ns::numeric/1000)::bigint*interval '1 microsecond',meta) THEN
+    RAISE EXCEPTION 'acquisition % exists without its capture row',acq_id;
+  END IF;
+  FOR k IN 1..cardinality(roles) LOOP
+    spec:=setup->'roles'->roles[k];
+    rec_id:=public.morlet_capture_digest(ARRAY['capture-role',acq_id,roles[k]]);
+    PERFORM public.morlet_start_recording(collection,rec_id,(spec->>'rate_hz')::float8,coalesce(spec->>'channel',roles[k]),
+      coalesce(spec->>'unit',''),meta,512,256,'zscore','morlet-energy-v1',coalesce((spec->>'quantum')::float8,1));
+    -- Minus the pre-trigger duration pretrigger/rate in ns, exactly: rate = den/10^scale, so the duration is
+    -- pretrigger*10^(9+scale)/den ns, rounded half up.
+    rate:=(spec->>'rate_hz')::numeric;
+    den:=rate*power(10::numeric,scale(rate));
+    num:=(spec->>'pretrigger_samples')::numeric*power(10::numeric,9+scale(rate));
+    off:=div(2*num+den,2*den);
+    PERFORM public.morlet_add_acquisition_channel(collection,acq_id,rec_id,roles[k],(-off)::bigint,clock_source,
+      CASE WHEN mod(num,den)=0 THEN 0::bigint ELSE 1::bigint END);
+  END LOOP;
+  FOR k IN 1..cardinality(roles) LOOP
+    rec_id:=public.morlet_capture_digest(ARRAY['capture-role',acq_id,roles[k]]);
+    n:=octet_length(samples[k])/8;
+    s:=0;
+    WHILE s<n LOOP
+      m:=least(262144,n-s);
+      e:=public.morlet_append_chunks_raw(collection,rec_id,s,substring(samples[k] FROM (8*s+1)::integer FOR (8*m)::integer),32768);
+      IF e IS DISTINCT FROM s+m THEN
+        RAISE EXCEPTION 'the append of role % of capture % ended at % instead of %',roles[k],acq_id,e,s+m;
+      END IF;
+      s:=s+m;
+    END LOOP;
+  END LOOP;
+  EXECUTE format('INSERT INTO %s(acquisition_id,series_id,epoch,seq,fingerprint,trigger_utc_ns,trigger_uncertainty_ns,
+      clock_source,trigger_sample,reference_role,complete) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',rel.captures)
+    USING acq_id,series_id,epoch,seq,fp,trigger_utc_ns,trigger_uncertainty_ns,clock_source,trigger_sample,roles[1],complete;
+  RETURN true;
+END $$;
+
+-- The query behind morlet_list_captures and morlet_capture_gaps: the captures of a series ($1) whose trigger lies in
+-- [$2, $3), each with its predecessor in the series (by trigger time, whatever its setup or completeness) and the gap
+-- between them: 'none', 'missed' (a jump in seq within an epoch; missed is the count) or 'unknown' (reason: an epoch
+-- change, a capture without seq, or a seq that does not increase); NULL for the series' first capture.
+CREATE FUNCTION public.morlet_capture_sequence_sql(captures regclass)
+RETURNS text LANGUAGE sql STABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
+  SELECT format('SELECT k.*,p.acquisition_id AS p_acquisition_id,p.epoch AS p_epoch,p.seq AS p_seq,
+      p.trigger_utc_ns AS p_trigger_utc_ns,
+      CASE WHEN p.acquisition_id IS NULL THEN NULL
+        WHEN k.seq IS NULL OR p.seq IS NULL OR p.epoch<>k.epoch OR k.seq<=p.seq THEN ''unknown''
+        WHEN k.seq=p.seq+1 THEN ''none'' ELSE ''missed'' END AS gap,
+      CASE WHEN p.acquisition_id IS NULL THEN NULL
+        WHEN k.seq IS NULL OR p.seq IS NULL THEN ''no sequence number'' WHEN p.epoch<>k.epoch THEN ''epoch change''
+        WHEN k.seq<=p.seq THEN ''sequence not increasing'' END AS reason,
+      CASE WHEN p.epoch=k.epoch AND k.seq>p.seq THEN k.seq-p.seq-1 END AS missed
+    FROM %1$s k LEFT JOIN LATERAL (SELECT q.acquisition_id,q.epoch,q.seq,q.trigger_utc_ns FROM %1$s q
+        WHERE q.series_id=k.series_id AND q.trigger_utc_ns<=k.trigger_utc_ns
+          AND (q.trigger_utc_ns,coalesce(q.seq,-1),q.acquisition_id)<(k.trigger_utc_ns,coalesce(k.seq,-1),k.acquisition_id)
+        ORDER BY q.trigger_utc_ns DESC,coalesce(q.seq,-1) DESC,q.acquisition_id DESC LIMIT 1) p ON true
+    WHERE k.series_id=$1 AND k.trigger_utc_ns>=$2 AND k.trigger_utc_ns<$3',captures)
+$$;
+
+-- Captures of a series with a trigger in [t_from, t_to) (UTC ns), in trigger order, at most lim, with the gap marker
+-- before each one (gap_before: NULL for the series' first capture, else 'none', 'missed' or 'unknown'; missed_before:
+-- the number of missed captures, NULL when unknown). fingerprint restricts the list to one setup and only_complete to
+-- complete buffers; the markers still refer to the series' previous capture. Under row security only visible
+-- captures count, so a capture the caller cannot see shows as missed.
+CREATE FUNCTION public.morlet_list_captures(collection regclass,series_id text,t_from bigint,t_to bigint,
+  fingerprint text DEFAULT NULL,only_complete boolean DEFAULT false,lim integer DEFAULT 1000)
+RETURNS TABLE(acquisition_id text,epoch text,seq bigint,trigger_utc_ns bigint,trigger_uncertainty_ns bigint,
+  clock_source text,trigger_sample bigint,reference_role text,setup_fingerprint text,complete boolean,
+  received_at timestamptz,gap_before text,missed_before bigint)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record;
+BEGIN
+  IF collection IS NULL OR series_id IS NULL OR t_from IS NULL OR t_to IS NULL OR only_complete IS NULL OR lim IS NULL THEN
+    RAISE EXCEPTION 'only fingerprint may be NULL';
+  END IF;
+  IF t_to<=t_from THEN RAISE EXCEPTION 't_to must be after t_from'; END IF;
+  IF lim NOT BETWEEN 1 AND 100000 THEN RAISE EXCEPTION 'lim must be 1..100000'; END IF;
+  SELECT * INTO rel FROM public.morlet_capture_relations(collection);
+  RETURN QUERY EXECUTE format('SELECT x.acquisition_id,x.epoch,x.seq,x.trigger_utc_ns,x.trigger_uncertainty_ns,
+      x.clock_source,x.trigger_sample,x.reference_role,x.fingerprint,x.complete,x.received_at,x.gap,x.missed
+    FROM (%s) x WHERE ($4::text IS NULL OR x.fingerprint=$4) AND (NOT $5 OR x.complete)
+    ORDER BY x.trigger_utc_ns,coalesce(x.seq,-1),x.acquisition_id LIMIT $6',
+    public.morlet_capture_sequence_sql(rel.captures))
+    USING series_id,t_from,t_to,fingerprint,only_complete,lim;
+END $$;
+
+-- The gaps of a series before each capture with a trigger in [t_from, t_to): 'missed' ranges of seq within an epoch
+-- (first_missed..last_missed, missed captures), and 'unknown' spans where the number of missed captures cannot be
+-- known (reason: an epoch change, no sequence number, or a sequence that does not increase), never reported as zero.
+-- Nothing is reported before the series' first capture or after the last one in the range. Under row security only
+-- visible captures count.
+CREATE FUNCTION public.morlet_capture_gaps(collection regclass,series_id text,t_from bigint,t_to bigint)
+RETURNS TABLE(kind text,reason text,epoch_before text,epoch_after text,first_missed bigint,last_missed bigint,
+  missed bigint,acquisition_before text,trigger_before_ns bigint,acquisition_after text,trigger_after_ns bigint)
+LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record;
+BEGIN
+  IF t_to<=t_from THEN RAISE EXCEPTION 't_to must be after t_from'; END IF;
+  SELECT * INTO rel FROM public.morlet_capture_relations(collection);
+  RETURN QUERY EXECUTE format('SELECT x.gap,x.reason,x.p_epoch,x.epoch,
+      CASE WHEN x.gap=''missed'' THEN x.p_seq+1 END,CASE WHEN x.gap=''missed'' THEN x.seq-1 END,
+      CASE WHEN x.gap=''missed'' THEN x.missed END,x.p_acquisition_id,x.p_trigger_utc_ns,x.acquisition_id,x.trigger_utc_ns
+    FROM (%s) x WHERE x.gap IN (''missed'',''unknown'')
+    ORDER BY x.trigger_utc_ns,coalesce(x.seq,-1),x.acquisition_id',public.morlet_capture_sequence_sql(rel.captures))
+    USING series_id,t_from,t_to;
+END $$;
+
+-- Indicators of a whole capture recording: rms, peak, crest_factor, kurtosis, then the band RMS of each band
+-- (morlet_interval_indicators); NULL for a recording without samples.
+CREATE FUNCTION public.morlet_capture_indicators(collection regclass,recording_id text,bands float8[])
+RETURNS float8[] LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE n bigint; i record;
+BEGIN
+  EXECUTE format('SELECT (checkpoint->>''end'')::bigint FROM %s WHERE recording_id=$1',collection) INTO n USING recording_id;
+  IF n IS NULL OR n=0 THEN RETURN NULL; END IF;
+  SELECT * INTO i FROM public.morlet_interval_indicators(collection,recording_id,0,n,bands);
+  RETURN ARRAY[i.rms,i.peak,i.crest_factor,i.kurtosis]||coalesce(i.band_rms,
+    array_fill(NULL::float8,ARRAY[coalesce(array_length(bands,1),0)]));
+END $$;
+
+-- Compares a capture with the previous complete captures of its series with the same setup (fingerprint), at most
+-- `previous` of them, per role and indicator (rms, peak, crest_factor, kurtosis and the band RMS of each [low, high)
+-- band in Hz, from morlet_interval_indicators over each recording's samples). For each: the value, the number of
+-- history values, its rank among them and itself (ascending: 1 + the number of history values below it), the
+-- history's median and median absolute deviation (MAD), and the robust deviation 0.6745*(value - median)/MAD.
+-- status is 'within' (|deviation| <= 3.5), 'outside' (above, or a value off a history whose MAD is 0),
+-- 'insufficient_history' (fewer than 5 history values; no deviation) or 'undefined' (no value, for example the
+-- kurtosis of a constant signal). A rank and a deviation describe the history; they are not a diagnosis.
+CREATE FUNCTION public.morlet_compare_capture(collection regclass,acquisition_id text,previous integer DEFAULT 20,
+  bands float8[] DEFAULT NULL)
+RETURNS TABLE(role text,indicator text,value float8,history integer,rank integer,median float8,mad float8,
+  robust_deviation float8,status text)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record; cap record; ch record; names text[]; hist_ids text[]; cur float8[]; vals float8[]; h text;
+  hv float8[]; allv float8[]; j integer; med float8; dev float8;
+BEGIN
+  IF collection IS NULL OR acquisition_id IS NULL OR previous IS NULL THEN
+    RAISE EXCEPTION 'only bands may be NULL';
+  END IF;
+  IF previous NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'previous must be 1..1000'; END IF;
+  IF bands IS NOT NULL AND cardinality(bands)>0 AND (array_ndims(bands)<>2 OR array_length(bands,2)<>2) THEN
+    RAISE EXCEPTION 'bands must be an n x 2 array of [low, high) in Hz';
+  END IF;
+  IF cardinality(bands)=0 THEN bands:=NULL; END IF;
+  SELECT * INTO rel FROM public.morlet_capture_relations(collection);
+  EXECUTE format('SELECT * FROM %s WHERE acquisition_id=$1',rel.captures) INTO cap USING acquisition_id;
+  IF cap.acquisition_id IS NULL THEN
+    RAISE EXCEPTION 'capture % does not exist or is not visible',acquisition_id;
+  END IF;
+  names:=ARRAY['rms','peak','crest_factor','kurtosis']||coalesce(ARRAY(SELECT format('band_rms[%s,%s)',bands[b][1],
+    bands[b][2]) FROM generate_subscripts(bands,1) b ORDER BY b),'{}');
+  EXECUTE format('SELECT array_agg(q.acquisition_id) FROM (SELECT k.acquisition_id FROM %s k
+      WHERE k.series_id=$1 AND k.fingerprint=$2 AND k.complete AND k.acquisition_id<>$3
+        AND (k.trigger_utc_ns,coalesce(k.seq,-1),k.acquisition_id)<($4,coalesce($5,-1),$3)
+      ORDER BY k.trigger_utc_ns DESC,coalesce(k.seq,-1) DESC,k.acquisition_id DESC LIMIT $6) q',rel.captures)
+    INTO hist_ids USING cap.series_id,cap.fingerprint,cap.acquisition_id,cap.trigger_utc_ns,cap.seq,previous;
+  FOR ch IN EXECUTE format('SELECT c.role,c.recording_id FROM %s c WHERE c.acquisition_id=$1 ORDER BY c.role',
+      rel.channels) USING cap.acquisition_id
+  LOOP
+    cur:=public.morlet_capture_indicators(collection,ch.recording_id,bands);
+    allv:=NULL;  -- one row per history capture with this role
+    FOREACH h IN ARRAY coalesce(hist_ids,'{}') LOOP
+      hv:=NULL;
+      EXECUTE format('SELECT public.morlet_capture_indicators($1,c.recording_id,$2) FROM %s c
+          WHERE c.acquisition_id=$3 AND c.role=$4',rel.channels) INTO hv USING collection,bands,h,ch.role;
+      IF hv IS NOT NULL THEN allv:=allv||ARRAY[hv]; END IF;
+    END LOOP;
+    FOR j IN 1..cardinality(names) LOOP
+      role:=ch.role; indicator:=names[j]; value:=cur[j];
+      vals:=coalesce(ARRAY(SELECT allv[r][j] FROM generate_subscripts(allv,1) r WHERE allv[r][j] IS NOT NULL),'{}');
+      history:=cardinality(vals);
+      rank:=CASE WHEN value IS NULL THEN NULL ELSE 1+(SELECT count(*) FROM unnest(vals) v WHERE v<value) END;
+      median:=NULL; mad:=NULL; robust_deviation:=NULL;
+      IF history>0 THEN
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY v) INTO med FROM unnest(vals) v;
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY abs(v-med)) INTO dev FROM unnest(vals) v;
+        median:=med; mad:=dev;
+      END IF;
+      IF value IS NULL THEN status:='undefined';
+      ELSIF history<5 THEN status:='insufficient_history';
+      ELSE
+        robust_deviation:=CASE WHEN mad>0 THEN 0.6745*(value-median)/mad WHEN value=median THEN 0 END;
+        status:=CASE WHEN robust_deviation IS NULL OR abs(robust_deviation)>3.5 THEN 'outside' ELSE 'within' END;
+      END IF;
+      RETURN NEXT;
+    END LOOP;
+  END LOOP;
 END $$;

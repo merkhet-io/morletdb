@@ -990,6 +990,42 @@ fn morlet_band_rms_raw(
         .collect()
 }
 
+fn capture_value(v: &serde_json::Value) -> Result<morlet_core::capture::Value, String> {
+    use morlet_core::capture::Value;
+    Ok(match v {
+        serde_json::Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| Ok((k.clone(), capture_value(x)?)))
+                .collect::<Result<_, String>>()?,
+        ),
+        serde_json::Value::Array(a) => Value::Array(a.iter().map(capture_value).collect::<Result<_, _>>()?),
+        serde_json::Value::String(s) => Value::String(s.clone()),
+        serde_json::Value::Number(n) => match n.as_i64() {
+            Some(i) if !n.is_f64() => Value::Integer(i),
+            _ if n.is_u64() => return Err("setup integers must be below 2^53 in magnitude".into()),
+            _ => {
+                return Err(format!(
+                    "setup numbers must be integers; write the non-integer quantity {n} as a normalized decimal string"
+                ))
+            }
+        },
+        serde_json::Value::Bool(_) | serde_json::Value::Null => {
+            return Err("setup values must be objects, arrays, strings or integers (no booleans or null)".into())
+        }
+    })
+}
+
+/// The RFC 8785 canonical JSON of a triggered-capture setup as UTF-8 bytes (#688, docs/triggered-captures.md), after
+/// validating it (morlet_core::capture::validate_setup). Its SHA-256 is the setup's fingerprint
+/// (`morlet_capture_fingerprint`). The argument is jsonb, so duplicate member names are already resolved by
+/// PostgreSQL (the last one wins) before this sees them.
+#[pg_extern(immutable, parallel_safe, strict)]
+fn morlet_capture_setup_canonical(setup: JsonB) -> Vec<u8> {
+    let v = capture_value(&setup.0).unwrap_or_else(|e| pgrx::error!("{}", e));
+    morlet_core::capture::validate_setup(&v).unwrap_or_else(|e| pgrx::error!("{}", e));
+    morlet_core::capture::canonical(&v).into_bytes()
+}
+
 /// Why `morlet_envelope_distance` gave its value for one pair (#573): the winning lag, the correlations and bounded
 /// contribution bins. A diagnostic of the similarity score, not of a fault's cause; search ranking never calls it.
 #[pg_extern(immutable, parallel_safe, strict)]
@@ -7707,6 +7743,602 @@ END $$"#).unwrap();
     fn rejects_unequal_lengths() {
         Spi::run("SELECT morlet_distance(ARRAY[1.]::float8[],ARRAY[1.,2.]::float8[],'none')")
             .unwrap();
+    }
+
+    // Triggered captures (#688, docs/triggered-captures.md). Expected fingerprints are SHA-256 digests of hand-written
+    // RFC 8785 strings, computed with Python's hashlib; expected IDs likewise (4-byte big-endian length, then the UTF-8
+    // bytes of each part); offsets and statistics are computed by hand in the comments.
+    const CAPTURE_SETUP: &str = r#"
+        SELECT morlet_create_stream_collection('public','cap');
+        SELECT morlet_enable_acquisitions('cap');
+        SELECT morlet_enable_captures('cap');
+        SELECT morlet_create_capture_series('cap','axis-3','M7','triggered','{"vendor":"v","firmware":"1.2"}');
+        CREATE FUNCTION pg_temp.err(q text) RETURNS text LANGUAGE plpgsql AS $f$ BEGIN EXECUTE q; RETURN 'ok';
+          EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $f$;
+        CREATE FUNCTION pg_temp.le(a float8[]) RETURNS bytea LANGUAGE sql AS $f$ SELECT morlet_float8_le_bytes(a) $f$;
+        CREATE FUNCTION pg_temp.sq(a float8, n integer) RETURNS bytea LANGUAGE sql AS $f$
+          SELECT morlet_float8_le_bytes(ARRAY(SELECT CASE WHEN i%2=0 THEN a ELSE -a END FROM generate_series(0,n-1) i)) $f$;
+        CREATE FUNCTION pg_temp.b() RETURNS jsonb LANGUAGE sql AS $f$
+          SELECT '{"roles":{"x":{"rate_hz":"1000","buffer_samples":8,"pretrigger_samples":2}}}'::jsonb $f$;
+    "#;
+    const SETUP_A_FINGERPRINT: &str =
+        "51067c05b5781ec29358fc9becb8afe4f4df65ec90d397e5ee831ef56fb07cf6";
+
+    fn capture_setup() {
+        Spi::run(CAPTURE_SETUP).unwrap();
+    }
+    fn cap_text(q: &str) -> String {
+        Spi::get_one::<String>(q)
+            .unwrap()
+            .unwrap_or_else(|| "<NULL>".into())
+    }
+    fn cap_err(q: &str) -> String {
+        Spi::get_one_with_args::<String>("SELECT pg_temp.err($1)", &[q.into()])
+            .unwrap()
+            .unwrap()
+    }
+    fn cap_assert_err(q: &str, needle: &str) {
+        let e = cap_err(q);
+        assert!(
+            e.contains(needle),
+            "{q}\n  expected an error containing {needle:?}, got {e:?}"
+        );
+    }
+
+    #[pg_test]
+    fn capture_fingerprints_follow_rfc8785() {
+        capture_setup();
+        // Members in another order, with whitespace; escapes and a non-ASCII character in a string.
+        let a = r#"'{"trigger": {"source": "ia", "level": "-1.5", "edge": "rising", "hysteresis": "0.05"},
+            "roles": {"vib": {"unit": "g", "rate_hz": "25600", "pretrigger_samples": 8, "buffer_samples": 32},
+                      "ia": {"rate_hz": "8000", "quantum": "0.001", "unit": "A", "channel": "I phase A",
+                             "buffer_samples": 16, "pretrigger_samples": 4}},
+            "buffer_note": "line1\nline2 \"q\" µ"}'::jsonb"#;
+        assert_eq!(
+            cap_text(&format!(
+                "SELECT convert_from(morlet_capture_setup_canonical({a}),'UTF8')"
+            )),
+            r#"{"buffer_note":"line1\nline2 \"q\" µ","roles":{"ia":{"buffer_samples":16,"channel":"I phase A","pretrigger_samples":4,"quantum":"0.001","rate_hz":"8000","unit":"A"},"vib":{"buffer_samples":32,"pretrigger_samples":8,"rate_hz":"25600","unit":"g"}},"trigger":{"edge":"rising","hysteresis":"0.05","level":"-1.5","source":"ia"}}"#
+        );
+        assert_eq!(
+            cap_text(&format!("SELECT morlet_capture_fingerprint({a})")),
+            SETUP_A_FINGERPRINT
+        );
+        assert_eq!(
+            cap_text("SELECT morlet_capture_fingerprint(pg_temp.b())"),
+            "423b2e64ed4d3146070ce53bf5f5ac2e3557ac4e0aee449b7888e0073c982084"
+        );
+        assert_eq!(
+            cap_text(
+                r#"SELECT morlet_capture_fingerprint('{ "roles" : {"x":{"pretrigger_samples":2,"rate_hz":"1000","buffer_samples":8}}}')"#
+            ),
+            "423b2e64ed4d3146070ce53bf5f5ac2e3557ac4e0aee449b7888e0073c982084",
+            "member order and whitespace do not change the fingerprint"
+        );
+        // Members sorted by UTF-16 code units: U+1F600 (D83D DE00) before U+FB01, unlike code point order.
+        let c = r#"'{"ﬁ":1,"😀":2,"roles":{"x":{"rate_hz":"1000","buffer_samples":8,"pretrigger_samples":2}}}'::jsonb"#;
+        assert_eq!(
+            cap_text(&format!(
+                "SELECT convert_from(morlet_capture_setup_canonical({c}),'UTF8')"
+            )),
+            r#"{"roles":{"x":{"buffer_samples":8,"pretrigger_samples":2,"rate_hz":"1000"}},"😀":2,"ﬁ":1}"#
+        );
+        assert_eq!(
+            cap_text(&format!("SELECT morlet_capture_fingerprint({c})")),
+            "925ddb20b42a02e719cd7bc7a3faab123423d466c2139dcc68f1f184524e1ac7"
+        );
+        let refuse = |role: &str, extra: &str, needle: &str| {
+            cap_assert_err(
+                &format!(
+                    r#"SELECT morlet_capture_fingerprint('{{"roles":{{"x":{{{role}}}}}{extra}}}')"#
+                ),
+                needle,
+            )
+        };
+        let ok_role = r#""rate_hz":"1000","buffer_samples":8,"pretrigger_samples":2"#;
+        for bad in [
+            "1000.0", "01000", "1e3", "1000.", ".5", "+1000", "-0", " 1000",
+        ] {
+            refuse(
+                &format!(r#""rate_hz":"{bad}","buffer_samples":8,"pretrigger_samples":2"#),
+                "",
+                "must be a normalized decimal string",
+            );
+        }
+        refuse(
+            r#""rate_hz":1000,"buffer_samples":8,"pretrigger_samples":2"#,
+            "",
+            "must be a normalized decimal string",
+        );
+        refuse(
+            r#""rate_hz":"-1000","buffer_samples":8,"pretrigger_samples":2"#,
+            "",
+            "must be positive",
+        );
+        refuse(
+            &format!(r#"{ok_role},"quantum":"0""#),
+            "",
+            "must be positive",
+        );
+        refuse(
+            ok_role,
+            r#","trigger":{"level":0.5}"#,
+            "setup numbers must be integers",
+        );
+        refuse(
+            ok_role,
+            r#","trigger":{"level":"5E-1"}"#,
+            "trigger.level must be a normalized decimal string",
+        );
+        refuse(ok_role, r#","n":9007199254740992"#, "below 2^53");
+        refuse(ok_role, r#","n":-9007199254740992"#, "below 2^53");
+        refuse(
+            ok_role,
+            r#","n":18446744073709551616"#,
+            "setup numbers must be integers",
+        );
+        refuse(ok_role, r#","flag":true"#, "no booleans or null");
+        refuse(ok_role, r#","none":null"#, "no booleans or null");
+        refuse(
+            r#""rate_hz":"1000","buffer_samples":8,"pretrigger_samples":9"#,
+            "",
+            "pretrigger_samples must be",
+        );
+        // Buffers are capped at the whole-interval indicator limit, so every capture can be compared.
+        refuse(
+            r#""rate_hz":"1000","buffer_samples":4194305,"pretrigger_samples":2"#,
+            "",
+            "buffer_samples must be 1..4194304 (the indicator limit per capture recording)",
+        );
+        refuse(
+            r#""rate_hz":"1000","buffer_samples":8.0,"pretrigger_samples":2"#,
+            "",
+            "setup numbers must be integers",
+        );
+        refuse(&format!(r#"{ok_role},"unit":3"#), "", "must be a string");
+        assert_eq!(
+            cap_text(
+                r#"SELECT (morlet_capture_fingerprint('{"roles":{"x":{"rate_hz":"1000","buffer_samples":8,"pretrigger_samples":2}},"n":9007199254740991}') IS NOT NULL)::text"#
+            ),
+            "true"
+        );
+        cap_assert_err(
+            "SELECT morlet_capture_fingerprint('[]')",
+            "must be a JSON object",
+        );
+        cap_assert_err(
+            r#"SELECT morlet_capture_fingerprint('{"roles":{}}')"#,
+            "must not be empty",
+        );
+        // The setup table recomputes the fingerprint: a row cannot claim another setup's fingerprint.
+        cap_assert_err(
+            &format!("INSERT INTO cap_capture_setups VALUES ('{SETUP_A_FINGERPRINT}',pg_temp.b())"),
+            "violates check constraint",
+        );
+    }
+
+    #[pg_test]
+    fn capture_append_retry_and_trigger_aligned_reads() {
+        capture_setup();
+        Spi::run(r#"
+            CREATE FUNCTION pg_temp.a() RETURNS jsonb LANGUAGE sql AS $f$ SELECT '{"buffer_note":"line1\nline2 \"q\" µ",
+              "roles":{"ia":{"buffer_samples":16,"channel":"I phase A","pretrigger_samples":4,"quantum":"0.001",
+                "rate_hz":"8000","unit":"A"},"vib":{"buffer_samples":32,"pretrigger_samples":8,"rate_hz":"25600","unit":"g"}},
+              "trigger":{"edge":"rising","hysteresis":"0.05","level":"-1.5","source":"ia"}}'::jsonb $f$;
+            CREATE FUNCTION pg_temp.ia() RETURNS bytea LANGUAGE sql AS $f$
+              SELECT pg_temp.le(ARRAY(SELECT CASE WHEN i=0 THEN '-0'::float8 ELSE (i-4)*0.5 END FROM generate_series(0,15) i)) $f$;
+            CREATE FUNCTION pg_temp.vib() RETURNS bytea LANGUAGE sql AS $f$
+              SELECT pg_temp.le(ARRAY(SELECT sin(i) FROM generate_series(0,31) i)) $f$;
+            CREATE FUNCTION pg_temp.app(roles text[],samples bytea[],t bigint DEFAULT 1767225600123456789,
+              u bigint DEFAULT 1000,setup jsonb DEFAULT pg_temp.a(),ts bigint DEFAULT 4) RETURNS boolean LANGUAGE sql AS $f$
+              SELECT morlet_append_capture('cap','axis-3','boot-1',7,t,u,'controller',ts,setup,roles,samples,true) $f$;
+        "#).unwrap();
+        assert_eq!(
+            cap_text(
+                "SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.vib()])::text"
+            ),
+            "true"
+        );
+        assert_eq!(
+            cap_text(
+                "SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.vib()])::text"
+            ),
+            "false",
+            "identical retry"
+        );
+        let state = "SELECT (SELECT count(*) FROM cap_acq)||'/'||(SELECT count(*) FROM cap)||'/'||(SELECT count(*) FROM cap_chunks)
+            ||'/'||(SELECT count(*) FROM cap_captures)||'/'||(SELECT count(*) FROM cap_capture_setups)";
+        assert_eq!(cap_text(state), "1/2/2/1/1");
+        // The opaque IDs (hashlib: sha256 of length-prefixed "capture","seq","axis-3","boot-1","7", then of
+        // "capture-role", acquisition ID, role).
+        assert_eq!(
+            cap_text("SELECT acquisition_id FROM cap_captures"),
+            "be6033768b9f01cd4edc2948c333212983ac78a98f0b9f78fc82c0954d57493d"
+        );
+        // Offsets: 4 samples at 8000 Hz = 500000 ns, 8 at 25600 Hz = 312500 ns, both exact.
+        assert_eq!(
+            cap_text("SELECT string_agg(role||'='||recording_id||':'||offset_ns||':'||offset_uncertainty_ns||':'||clock_source,',' ORDER BY role) FROM cap_acq_channels"),
+            "ia=cfab0f53d2673e4f054c0fd7d5fec49e8bd735b03dadb97ca2dfc59acd90ff0e:-500000:0:controller,\
+             vib=3bf252967f3fec1b13e1aedcadf5cbf8051a9aec9c59b18fea62696f96f60f9d:-312500:0:controller"
+                .replace(' ', "")
+        );
+        assert_eq!(
+            cap_text("SELECT string_agg(channel||'/'||unit||'/'||sample_rate_hz||'/'||sample_quantum||'/'||(checkpoint->>'end'),',' ORDER BY channel) FROM cap"),
+            "I phase A/A/8000/0.001/16,vib/g/25600/1/32"
+        );
+        assert_eq!(
+            cap_text(&format!(
+                r#"SELECT bool_and(metadata='{{"capture":{{"series":"axis-3","fingerprint":"{SETUP_A_FINGERPRINT}"}}}}'::jsonb)::text FROM cap"#
+            )),
+            "true"
+        );
+        assert_eq!(
+            cap_text("SELECT machine||' '||to_char(origin_utc AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS.US') FROM cap_acq"),
+            "M7 2026-01-01 00:00:00.123456"
+        );
+        assert_eq!(
+            cap_text("SELECT epoch||'/'||seq||'/'||trigger_utc_ns||'/'||trigger_uncertainty_ns||'/'||trigger_sample||'/'||reference_role||'/'||complete||'/'||fingerprint FROM cap_captures"),
+            format!("boot-1/7/1767225600123456789/1000/4/ia/true/{SETUP_A_FINGERPRINT}")
+        );
+        // Trigger-aligned reads: [-500 us, 0) is the pre-trigger part, [0, 1 ms) the first millisecond after it.
+        let acq = "(SELECT acquisition_id FROM cap_captures)";
+        assert_eq!(
+            cap_text(&format!("SELECT string_agg(role||':'||start_sample||'-'||end_sample||'@'||trim_scale(start_time_ns),',' ORDER BY role) FROM morlet_read_acquisition_raw('cap',{acq},-500000,0)")),
+            "ia:0-4@-500000,vib:0-8@-312500"
+        );
+        assert_eq!(
+            cap_text(&format!("SELECT string_agg(role||':'||start_sample||'-'||end_sample,',' ORDER BY role) FROM morlet_read_acquisition_raw('cap',{acq},0,1000000)")),
+            "ia:4-12,vib:8-32"
+        );
+        assert_eq!(
+            cap_text(&format!("SELECT bool_and(samples=CASE role WHEN 'ia' THEN substring(pg_temp.ia() FROM 1 FOR 32) ELSE substring(pg_temp.vib() FROM 1 FOR 64) END)::text FROM morlet_read_acquisition_raw('cap',{acq},-500000,0)")),
+            "true",
+            "pre-trigger samples bit for bit, including -0"
+        );
+        assert_eq!(
+            cap_text("SELECT bool_and(morlet_read_interval_raw('cap',recording_id,0,CASE role WHEN 'ia' THEN 16 ELSE 32 END)=CASE role WHEN 'ia' THEN pg_temp.ia() ELSE pg_temp.vib() END)::text FROM cap_acq_channels"),
+            "true"
+        );
+        // Conflicting retries fail and change nothing: +0 for -0, one other sample, another trigger time or
+        // uncertainty, another setup, another reference role, a missing role.
+        for (q, needle) in [
+            ("SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.le(ARRAY(SELECT CASE WHEN i=0 THEN 0 ELSE (i-4)*0.5 END FROM generate_series(0,15) i)),pg_temp.vib()])", "already exists with different"),
+            ("SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.le(ARRAY(SELECT CASE WHEN i=31 THEN 7 ELSE sin(i) END FROM generate_series(0,31) i))])", "already exists with different"),
+            ("SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.vib()],t=>1767225600123456790)", "already exists with different"),
+            ("SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.vib()],u=>NULL)", "already exists with different"),
+            ("SELECT pg_temp.app(ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.vib()],setup=>jsonb_set(pg_temp.a(),'{trigger,level}','\"-1.4\"'))", "already exists with different"),
+            ("SELECT pg_temp.app(ARRAY['vib','ia'],ARRAY[pg_temp.vib(),pg_temp.ia()],ts=>8)", "already exists with different"),
+            ("SELECT pg_temp.app(ARRAY['ia'],ARRAY[pg_temp.ia()])", "already exists with different"),
+            ("SELECT morlet_append_capture('cap','axis-3','boot-1',7,1767225600123456789,1000,'controller',4,pg_temp.a(),ARRAY['ia','vib'],ARRAY[pg_temp.ia(),pg_temp.vib()],true,'{\"site\":\"x\"}')", "already exists with different"),
+        ] {
+            cap_assert_err(q, needle);
+        }
+        assert_eq!(cap_text(state), "1/2/2/1/1");
+        assert_eq!(
+            cap_text("SELECT count(*)::text FROM cap_capture_series"),
+            "1"
+        );
+        // The search filter of the design: recording metadata restricts to a series or a setup.
+        assert_eq!(
+            cap_text(
+                r#"SELECT count(*)::text FROM cap WHERE metadata @> '{"capture":{"series":"axis-3"}}'"#
+            ),
+            "2"
+        );
+    }
+
+    #[pg_test]
+    fn capture_append_is_all_or_nothing() {
+        capture_setup();
+        Spi::run(r#"
+            CREATE FUNCTION pg_temp.d(rate_b text DEFAULT '1000') RETURNS jsonb LANGUAGE sql AS $f$ SELECT jsonb_build_object('roles',
+              jsonb_build_object('a',jsonb_build_object('rate_hz','1000','buffer_samples',4,'pretrigger_samples',1),
+                                 'b',jsonb_build_object('rate_hz',rate_b,'buffer_samples',4,'pretrigger_samples',1))) $f$;
+            CREATE FUNCTION pg_temp.app(b bytea,rate_b text DEFAULT '1000') RETURNS boolean LANGUAGE sql AS $f$
+              SELECT morlet_append_capture('cap','axis-3','boot',1,1767225600000000000,NULL,'daq',1,pg_temp.d(rate_b),
+                ARRAY['a','b'],ARRAY[pg_temp.le(ARRAY[1,2,3,4]::float8[]),b],true) $f$;
+            CREATE FUNCTION public.capture_boom() RETURNS trigger LANGUAGE plpgsql AS $f$
+              BEGIN RAISE EXCEPTION 'boom at the capture row'; END $f$;
+        "#).unwrap();
+        let state = "SELECT (SELECT count(*) FROM cap_acq)||'/'||(SELECT count(*) FROM cap)||'/'||(SELECT count(*) FROM cap_chunks)
+            ||'/'||(SELECT count(*) FROM cap_acq_channels)||'/'||(SELECT count(*) FROM cap_captures)||'/'||(SELECT count(*) FROM cap_capture_setups)";
+        // Role b's append fails after role a's samples are stored: a sample beyond the codec's range.
+        cap_assert_err(
+            "SELECT pg_temp.app(pg_temp.le(ARRAY[1,2,3,1e10]::float8[]))",
+            "samples must be finite",
+        );
+        assert_eq!(cap_text(state), "0/0/0/0/0/0");
+        // Role b's recording is refused by the existing rate validation, after role a's recording exists.
+        cap_assert_err(
+            "SELECT pg_temp.app(pg_temp.le(ARRAY[1,2,3,4]::float8[]),'100')",
+            "rate 128..200000",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app(pg_temp.le(ARRAY[1,2,3,4]::float8[]),'250000')",
+            "rate 128..200000",
+        );
+        assert_eq!(cap_text(state), "0/0/0/0/0/0");
+        // The very last step fails, after every append.
+        Spi::run("CREATE TRIGGER boom BEFORE INSERT ON cap_captures FOR EACH ROW EXECUTE FUNCTION public.capture_boom()").unwrap();
+        cap_assert_err(
+            "SELECT pg_temp.app(pg_temp.le(ARRAY[5,6,7,8]::float8[]))",
+            "boom at the capture row",
+        );
+        assert_eq!(cap_text(state), "0/0/0/0/0/0");
+        Spi::run("DROP TRIGGER boom ON cap_captures").unwrap();
+        // After the failures, the same capture is stored once.
+        assert_eq!(
+            cap_text("SELECT pg_temp.app(pg_temp.le(ARRAY[5,6,7,8]::float8[]))::text"),
+            "true"
+        );
+        assert_eq!(
+            cap_text("SELECT pg_temp.app(pg_temp.le(ARRAY[5,6,7,8]::float8[]))::text"),
+            "false"
+        );
+        assert_eq!(cap_text(state), "1/2/2/2/1/1");
+    }
+
+    #[pg_test]
+    fn capture_incomplete_buffers_sequences_and_gaps() {
+        capture_setup();
+        Spi::run(r#"
+            CREATE FUNCTION pg_temp.app(e text,s bigint,k integer,n integer,complete boolean DEFAULT true,
+              series text DEFAULT 'axis-3',a float8 DEFAULT 1) RETURNS boolean LANGUAGE sql AS $f$
+              SELECT morlet_append_capture('cap',series,e,s,1767225600000000000+k*1000000000::bigint,NULL,'daq',2,pg_temp.b(),
+                ARRAY['x'],ARRAY[pg_temp.sq(a,n)],complete) $f$;
+            SELECT morlet_create_capture_series('cap','bench','M7','trend');
+        "#).unwrap();
+        assert_eq!(cap_text("SELECT morlet_create_capture_series('cap','axis-3','M7','triggered','{\"firmware\":\"1.2\",\"vendor\":\"v\"}')::text"), "false");
+        cap_assert_err("SELECT morlet_create_capture_series('cap','axis-3','M8','triggered','{\"vendor\":\"v\",\"firmware\":\"1.2\"}')", "already exists with different");
+        cap_assert_err("SELECT morlet_create_capture_series('cap','axis-3','M7','triggered','{\"vendor\":\"v\",\"firmware\":\"1.3\"}')", "already exists with different");
+        cap_assert_err(
+            "SELECT morlet_create_capture_series('cap','z','M7','burst')",
+            "kind must be triggered or trend",
+        );
+        // 1..2 complete, 5 incomplete (3 and 4 missed), epoch e2 from 0, a capture without seq, then 3.
+        assert_eq!(
+            cap_text("SELECT string_agg(pg_temp.app(e,s,k,n,c)::text,',' ORDER BY k) FROM (VALUES ('e1',1::bigint,0,8,true),('e1',2,1,8,true),
+                ('e1',5,2,5,false),('e2',0,3,8,true),('e2',1,4,8,true),('e2',NULL,5,8,true),('e2',3,6,8,true)) v(e,s,k,n,c)"),
+            "true,true,true,true,true,true,true"
+        );
+        assert_eq!(
+            cap_text("SELECT pg_temp.app('e2',NULL,5,8)::text"),
+            "false",
+            "identical retry without seq"
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e3',NULL,5,8)",
+            "already exists with different",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e2',NULL,5,8,a=>2)",
+            "already exists with different",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e1',2,9,8)",
+            "already exists with different",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e1',9,9,5,true)",
+            "a complete capture needs buffer_samples",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e1',9,9,8,false)",
+            "an incomplete capture misses samples",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e1',9,9,9)",
+            "more than the setup's buffer_samples",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e1',9,9,8,series=>'bench')",
+            "is a trend series",
+        );
+        cap_assert_err(
+            "SELECT pg_temp.app('e1',9,9,8,series=>'nope')",
+            "does not exist or is not visible",
+        );
+        cap_assert_err("SELECT morlet_append_capture('cap','axis-3','e1',9,0,NULL,'daq',2,pg_temp.b(),ARRAY['y'],ARRAY[pg_temp.sq(1,8)],true)", "roles must be exactly the roles of the setup");
+        cap_assert_err("SELECT morlet_append_capture('cap','axis-3','e1',9,0,NULL,'daq',3,pg_temp.b(),ARRAY['x'],ARRAY[pg_temp.sq(1,8)],true)", "trigger_sample must equal pretrigger_samples");
+        cap_assert_err("SELECT morlet_append_capture('cap','axis-3','e1',9,0,NULL,'gps',2,pg_temp.b(),ARRAY['x'],ARRAY[pg_temp.sq(1,8)],true)", "clock_source");
+        cap_assert_err("SELECT morlet_append_capture('cap','axis-3','e1',9,0,NULL,'daq',2,pg_temp.b(),ARRAY['x'],ARRAY[substring(pg_temp.sq(1,8) FROM 2)],true)", "multiple of 8 bytes");
+        assert_eq!(cap_text("SELECT count(*)::text FROM cap_captures"), "7");
+        // The incomplete buffer is stored as given: 5 samples, not padded to 8.
+        assert_eq!(
+            cap_text("SELECT r.checkpoint->>'end' FROM cap r JOIN cap_acq_channels c USING (recording_id) JOIN cap_captures k USING (acquisition_id) WHERE k.seq=5"),
+            "5"
+        );
+        let list = |args: &str| {
+            cap_text(&format!("SELECT coalesce(string_agg(coalesce(seq::text,'-')||':'||coalesce(gap_before,'first')||':'||coalesce(missed_before::text,'?')||':'||complete,',' ORDER BY trigger_utc_ns),'') FROM morlet_list_captures('cap','axis-3',{args})"))
+        };
+        let t0 = 1767225600000000000_i64;
+        let s = 1000000000_i64;
+        assert_eq!(
+            list(&format!("{},{}", t0, t0 + 7 * s)),
+            "1:first:?:true,2:none:0:true,5:missed:2:false,0:unknown:?:true,1:none:0:true,-:unknown:?:true,3:unknown:?:true"
+        );
+        assert_eq!(
+            list(&format!("{},{}", t0 + 2 * s, t0 + 4 * s)),
+            "5:missed:2:false,0:unknown:?:true"
+        );
+        assert_eq!(
+            list(&format!("{},{},only_complete=>true", t0, t0 + 7 * s)),
+            "1:first:?:true,2:none:0:true,0:unknown:?:true,1:none:0:true,-:unknown:?:true,3:unknown:?:true"
+        );
+        assert_eq!(
+            list(&format!("{},{},lim=>2", t0, t0 + 7 * s)),
+            "1:first:?:true,2:none:0:true"
+        );
+        assert_eq!(
+            list(&format!(
+                "{},{},fingerprint=>'{}'",
+                t0,
+                t0 + 7 * s,
+                SETUP_A_FINGERPRINT
+            )),
+            ""
+        );
+        assert_eq!(
+            list(&format!(
+                "{},{},fingerprint=>morlet_capture_fingerprint(pg_temp.b()),only_complete=>true",
+                t0 + 5 * s,
+                t0 + 7 * s
+            )),
+            "-:unknown:?:true,3:unknown:?:true"
+        );
+        let gaps = |a: i64, b: i64| {
+            cap_text(&format!("SELECT coalesce(string_agg(kind||'/'||coalesce(reason,'')||'/'||coalesce(epoch_before,'')||'>'||epoch_after||'/'||coalesce(first_missed::text,'')||'-'||coalesce(last_missed::text,'')||'/'||coalesce(missed::text,''),',' ORDER BY trigger_after_ns),'') FROM morlet_capture_gaps('cap','axis-3',{a},{b})"))
+        };
+        assert_eq!(
+            gaps(t0, t0 + 7 * s),
+            "missed//e1>e1/3-4/2,unknown/epoch change/e1>e2/-/,unknown/no sequence number/e2>e2/-/,unknown/no sequence number/e2>e2/-/"
+        );
+        assert_eq!(
+            gaps(t0 + 3 * s, t0 + 5 * s),
+            "unknown/epoch change/e1>e2/-/"
+        );
+        assert_eq!(gaps(t0, t0 + 2 * s), "");
+        assert_eq!(
+            cap_text(&format!("SELECT acquisition_before||'>'||acquisition_after FROM morlet_capture_gaps('cap','axis-3',{},{}) WHERE kind='missed'", t0, t0 + 7 * s)),
+            cap_text("SELECT string_agg(acquisition_id,'>' ORDER BY seq) FROM cap_captures WHERE epoch='e1' AND seq IN (2,5)")
+        );
+        cap_assert_err(
+            &format!("SELECT * FROM morlet_list_captures('cap','axis-3',{t0},{t0})"),
+            "t_to must be after t_from",
+        );
+        cap_assert_err(
+            &format!(
+                "SELECT * FROM morlet_list_captures('cap','axis-3',{t0},{},lim=>0)",
+                t0 + 1
+            ),
+            "lim must be",
+        );
+    }
+
+    #[pg_test]
+    fn capture_mixed_rates_and_rounded_offsets() {
+        capture_setup();
+        Spi::run(r#"
+            SELECT morlet_append_capture('cap','axis-3','b',1,1767225600000000000,5,'wallclock',1,jsonb_build_object('roles',jsonb_build_object(
+                'r3000',jsonb_build_object('rate_hz','3000','buffer_samples',6,'pretrigger_samples',1),
+                'r25600',jsonb_build_object('rate_hz','25600','buffer_samples',6,'pretrigger_samples',3),
+                'r8333',jsonb_build_object('rate_hz','8333.3333','buffer_samples',6,'pretrigger_samples',1),
+                'r200k',jsonb_build_object('rate_hz','200000','buffer_samples',10,'pretrigger_samples',7))),
+              ARRAY['r3000','r25600','r8333','r200k'],
+              ARRAY[pg_temp.le(ARRAY[1,2,3,4,5,6]::float8[]),pg_temp.le(ARRAY[1,2,3,4,5,6]::float8[]),
+                    pg_temp.le(ARRAY[1,2,3,4,5,6]::float8[]),pg_temp.le(ARRAY[0,1,2,3,4,5,6,7,8,9]::float8[])],true);
+        "#).unwrap();
+        // 1/3000 s = 333333.33 ns; 3/25600 s = 117187.5 ns (half up: 117188); 1/8333.3333 s = 120000.00048 ns;
+        // 7/200000 s = 35000 ns exactly.
+        assert_eq!(
+            cap_text(r#"SELECT string_agg(c.role||':'||c.offset_ns||':'||c.offset_uncertainty_ns||':'||r.sample_rate_hz||':'||(r.checkpoint->>'end'),',' ORDER BY c.role COLLATE "C") FROM cap_acq_channels c JOIN cap r USING (recording_id)"#),
+            "r200k:-35000:0:200000:10,r25600:-117188:1:25600:6,r3000:-333333:1:3000:6,r8333:-120000:1:8333.3333:6"
+        );
+        assert_eq!(
+            cap_text("SELECT reference_role||':'||trigger_sample FROM cap_captures"),
+            "r3000:1"
+        );
+        // Around the trigger: [0, 1 ns) holds the first sample at or after it, where one lies inside.
+        assert_eq!(
+            cap_text(
+                r#"SELECT string_agg(role||':'||start_sample||'-'||end_sample,',' ORDER BY role COLLATE "C") FROM morlet_read_acquisition_raw('cap',(SELECT acquisition_id FROM cap_captures),0,1)"#
+            ),
+            "r200k:7-8,r3000:1-2,r8333:1-2"
+        );
+        assert_eq!(
+            cap_text(
+                r#"SELECT string_agg(role||':'||start_sample||'-'||end_sample,',' ORDER BY role COLLATE "C") FROM morlet_read_acquisition_raw('cap',(SELECT acquisition_id FROM cap_captures),-1000000,0)"#
+            ),
+            "r200k:0-7,r25600:0-4,r3000:0-1,r8333:0-1"
+        );
+    }
+
+    #[pg_test]
+    fn capture_compare_with_previous_captures() {
+        capture_setup();
+        // Square waves +-a: rms = peak = a, crest factor 1, kurtosis 1. History a = 1..6 (seq 1..6), then a = 20
+        // (seq 7), an incomplete capture (seq 8) and one with another setup (seq 9), then a = 4 (seq 10).
+        Spi::run(r#"
+            CREATE FUNCTION pg_temp.app(s bigint,a float8,n integer DEFAULT 8,setup jsonb DEFAULT pg_temp.b()) RETURNS boolean
+              LANGUAGE sql AS $f$ SELECT morlet_append_capture('cap','axis-3','e',s,1767225600000000000+s*60000000000,NULL,'daq',2,
+                setup,ARRAY['x'],ARRAY[pg_temp.sq(a,n)],n=8) $f$;
+            SELECT pg_temp.app(s,s) FROM generate_series(1,6) s;
+            SELECT pg_temp.app(7,20);
+            SELECT pg_temp.app(8,50,5);
+            SELECT pg_temp.app(9,100,8,pg_temp.b()||'{"trigger":{"level":"0.5"}}');
+            SELECT pg_temp.app(10,4);
+            CREATE FUNCTION pg_temp.cmp(s bigint,prev integer DEFAULT 20,bands float8[] DEFAULT NULL,series text DEFAULT 'axis-3') RETURNS text LANGUAGE sql AS $f$
+              SELECT string_agg(indicator||'='||coalesce(round(value::numeric,9)::text,'-')||'/'||history||'/'||coalesce(rank::text,'-')||'/'||
+                coalesce(round(median::numeric,9)::text,'-')||'/'||coalesce(round(mad::numeric,9)::text,'-')||'/'||
+                coalesce(round(robust_deviation::numeric,6)::text,'-')||'/'||status,',')
+              FROM morlet_compare_capture('cap',(SELECT acquisition_id FROM cap_captures WHERE seq=s AND series_id=series),prev,bands) $f$;
+        "#).unwrap();
+        // seq 7 against a = 1..6: median 3.5, MAD median(2.5,1.5,.5,.5,1.5,2.5) = 1.5, deviation 0.6745*16.5/1.5.
+        assert_eq!(
+            cap_text("SELECT pg_temp.cmp(7)"),
+            "rms=20.000000000/6/7/3.500000000/1.500000000/7.419500/outside,peak=20.000000000/6/7/3.500000000/1.500000000/7.419500/outside,\
+             crest_factor=1.000000000/6/1/1.000000000/0.000000000/0.000000/within,kurtosis=1.000000000/6/1/1.000000000/0.000000000/0.000000/within"
+                .replace(' ', "")
+        );
+        // Three previous captures (a = 4..6): below the minimum history of 5, no deviation.
+        assert_eq!(
+            cap_text("SELECT pg_temp.cmp(7,3)"),
+            "rms=20.000000000/3/4/5.000000000/1.000000000/-/insufficient_history,peak=20.000000000/3/4/5.000000000/1.000000000/-/insufficient_history,\
+             crest_factor=1.000000000/3/1/1.000000000/0.000000000/-/insufficient_history,kurtosis=1.000000000/3/1/1.000000000/0.000000000/-/insufficient_history"
+                .replace(' ', "")
+        );
+        // seq 10 (a = 4) against a = 1..6, 20 (not the incomplete seq 8, not seq 9 with another setup): median 4,
+        // MAD median(3,2,1,0,1,2,16) = 2, deviation 0, rank 4.
+        assert!(cap_text("SELECT pg_temp.cmp(10)")
+            .starts_with("rms=4.000000000/7/4/4.000000000/2.000000000/0.000000/within,"));
+        assert!(cap_text("SELECT pg_temp.cmp(1)")
+            .starts_with("rms=1.000000000/0/1/-/-/-/insufficient_history,"));
+        // A constant history (MAD 0): the same value deviates by 0; another value is 'outside' without a deviation.
+        Spi::run("SELECT morlet_create_capture_series('cap','flat','M7','triggered'); SELECT morlet_append_capture('cap','flat','e',s,s,NULL,'daq',2,pg_temp.b(),ARRAY['x'],ARRAY[pg_temp.sq(CASE WHEN s=7 THEN 2 ELSE 1 END,8)],true) FROM generate_series(1,7) s").unwrap();
+        assert!(cap_text("SELECT pg_temp.cmp(6,series=>'flat')")
+            .contains("rms=1.000000000/5/1/1.000000000/0.000000000/0.000000/within"));
+        assert!(cap_text("SELECT string_agg(indicator||'/'||coalesce(robust_deviation::text,'-')||'/'||status,',') FROM morlet_compare_capture('cap',(SELECT acquisition_id FROM cap_captures WHERE series_id='flat' AND seq=7))")
+            .starts_with("rms/-/outside,"));
+        // Band RMS rows follow the indicators (64-sample buffers: a Welch segment needs at least 16 samples). The
+        // band RMS of +-a scales with a, so a = 20 ranks above a = 1..6 as the RMS does.
+        Spi::run(r#"SELECT morlet_create_capture_series('cap','long','M7','triggered');
+            SELECT morlet_append_capture('cap','long','e',s,s,NULL,'daq',0,
+              '{"roles":{"x":{"rate_hz":"1000","buffer_samples":64,"pretrigger_samples":0}}}',ARRAY['x'],
+              ARRAY[pg_temp.sq(CASE WHEN s=7 THEN 20 ELSE s END,64)],true) FROM generate_series(1,7) s"#).unwrap();
+        assert_eq!(
+            cap_text("SELECT string_agg(indicator||'/'||history||'/'||rank||'/'||status,',') FROM morlet_compare_capture('cap',(SELECT acquisition_id FROM cap_captures WHERE series_id='long' AND seq=7),20,ARRAY[[300,500]]::float8[]) WHERE indicator LIKE 'band%'"),
+            "band_rms[300,500)/6/7/outside"
+        );
+        cap_assert_err(
+            "SELECT * FROM morlet_compare_capture('cap',(SELECT acquisition_id FROM cap_captures WHERE series_id='axis-3' AND seq=7),20,ARRAY[[300,500]]::float8[])",
+            "fewer than one segment",
+        );
+        cap_assert_err(
+            "SELECT * FROM morlet_compare_capture('cap','nope')",
+            "does not exist or is not visible",
+        );
+        cap_assert_err("SELECT * FROM morlet_compare_capture('cap',(SELECT acquisition_id FROM cap_captures LIMIT 1),0)", "previous must be");
+    }
+
+    #[pg_test]
+    fn capture_tables_need_acquisitions_and_encoded_chunks() {
+        Spi::run("SELECT morlet_create_stream_collection('public','plain'); CREATE FUNCTION pg_temp.err(q text) RETURNS text LANGUAGE plpgsql AS $f$ BEGIN EXECUTE q; RETURN 'ok'; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $f$").unwrap();
+        cap_assert_err(
+            "SELECT morlet_enable_captures('plain')",
+            "acquisitions are not enabled",
+        );
+        cap_assert_err(
+            "SELECT * FROM morlet_list_captures('plain','s',0,1)",
+            "captures are not enabled",
+        );
+        Spi::run(
+            "SELECT morlet_enable_acquisitions('plain'); SELECT morlet_enable_captures('plain')",
+        )
+        .unwrap();
+        assert_eq!(
+            cap_text("SELECT string_agg(indexrelid::regclass::text,',' ORDER BY indexrelid::regclass::text) FROM pg_index WHERE indrelid='plain_captures'::regclass"),
+            "plain_cap_setup,plain_cap_trigger,plain_cap_unsequenced,plain_captures_pkey,plain_captures_series_id_epoch_seq_key"
+        );
     }
 }
 

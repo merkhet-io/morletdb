@@ -1,8 +1,18 @@
 # Triggered captures (design, #688)
 
-Status: **proposal, for review.** Nothing here is implemented. Decisions marked **(owner)** need the maintainer's
-agreement before code. Related: capture file import #626, sub-nanosecond time #627, many short recordings #629,
-typed metadata #207, the storage guard #689.
+Status: **accepted 2026-11-30 (owner); server SQL implemented in SQL 0.3.21, experimental.** The embedded edition
+(file format 2) is in progress; the SDK and Studio follow. Related: capture file import #626, sub-nanosecond time
+#627, many short recordings #629, typed metadata #207, the storage guard #689.
+
+## Decisions (owner, 2026-11-30)
+
+1. The capture model below is agreed.
+2. Embedded edition: **file format 2** (option a below), with the acquisition and capture tables and, from #689, the
+   declarative retention policy and its audit table. Format-1 files stay readable.
+3. Retention of captures follows the configured-policy decision in #689.
+
+The server SQL is described in [What SQL 0.3.21 implements](#what-sql-0321-implements); the sections before it are
+the design as agreed.
 
 ## The problem
 
@@ -149,37 +159,150 @@ Search restricted to a series uses the existing envelope search with a metadata 
    rate-validation and core changes tracked in #626 and #629 first. The capture model itself does not depend on the
    rate.
 
-## Embedded edition **(owner)**
+## Embedded edition (decided: file format 2; in progress)
 
 The SQLite file format 1 has recordings and chunks only, and its readers refuse any other `user_version`. Captures
-there need acquisitions, memberships and the capture tables. The options:
+there need acquisitions, memberships and the capture tables. The options were:
 
-- **(a) File format 2 (recommended).** It adds those tables. Format-2 files need a library that knows format 2, and
-  format-1 files stay readable forever, as promised. This is an explicit format-version decision under
+- **(a) File format 2 (chosen, 2026-11-30).** It adds those tables. Format-2 files need a library that knows format
+  2, and format-1 files stay readable forever, as promised. This is an explicit format-version decision under
   AGENTS.md.
 - **(b) Optional tables inside format 1.** Older libraries would read the samples but not see the capture structure.
   It is less honest about what a file contains.
 
-Captures are ingested on the edge, often by the embedded edition, so this decision gates the SDK and device
-adapters.
+Captures are ingested on the edge, often by the embedded edition, so this work gates the SDK and device adapters. The
+setup validation and canonical JSON are in `morlet_core::capture`, so the embedded edition computes the same
+fingerprints as the server.
 
 ## Retention
 
 The natural policy for captures is "keep the last N, or N days, but keep labelled ones". It deletes raw samples, so
-it falls under the steward's rule that deletions need an approved plan, and under the ring-buffer decision in #689:
-option (c) there would allow a configured rolling policy for capture series only. Until that decision, captures
-follow the existing retention tools.
+it falls under the steward's rule that deletions need an approved plan. Captures follow the configured-policy decision
+in #689; until that policy exists, they follow the existing retention tools. Deleting a capture's acquisition deletes
+its capture row; its series and setup stay.
+
+## What SQL 0.3.21 implements
+
+Experimental (see [api-stability.md](api-stability.md)); the changelog lists every change.
+
+```sql
+morlet_enable_captures(collection regclass) RETURNS void
+morlet_create_capture_series(collection regclass, series_id text, machine text, kind text,
+  provenance jsonb DEFAULT '{}') RETURNS boolean
+morlet_append_capture(collection regclass, series_id text, epoch text, seq bigint, trigger_utc_ns bigint,
+  trigger_uncertainty_ns bigint, clock_source text, trigger_sample bigint, setup jsonb, roles text[],
+  samples bytea[], complete boolean, metadata jsonb DEFAULT '{}') RETURNS boolean
+morlet_list_captures(collection regclass, series_id text, t_from bigint, t_to bigint, fingerprint text DEFAULT NULL,
+  only_complete boolean DEFAULT false, lim integer DEFAULT 1000)
+  RETURNS TABLE(acquisition_id, epoch, seq, trigger_utc_ns, trigger_uncertainty_ns, clock_source, trigger_sample,
+    reference_role, setup_fingerprint, complete, received_at, gap_before, missed_before)
+morlet_capture_gaps(collection regclass, series_id text, t_from bigint, t_to bigint)
+  RETURNS TABLE(kind, reason, epoch_before, epoch_after, first_missed, last_missed, missed,
+    acquisition_before, trigger_before_ns, acquisition_after, trigger_after_ns)
+morlet_compare_capture(collection regclass, acquisition_id text, previous integer DEFAULT 20,
+  bands float8[] DEFAULT NULL)
+  RETURNS TABLE(role, indicator, value, history, rank, median, mad, robust_deviation, status)
+morlet_capture_fingerprint(setup jsonb) RETURNS text
+```
+
+**Tables.** `morlet_enable_captures` needs acquisitions (`morlet_enable_acquisitions`) and encoded chunks, and creates
+`<c>_capture_series` (`series_id`, `machine`, `kind`, `provenance`, `created_by`, `created_at`),
+`<c>_capture_setups` (`fingerprint` primary key, `setup`; a check recomputes the fingerprint from the setup) and
+`<c>_captures` (the columns of the table above plus `reference_role`), with unique `(series_id, epoch, seq)`, unique
+`(series_id, trigger_utc_ns)` where `seq` is NULL, and indexes on `(series_id, trigger_utc_ns)` and
+`(series_id, fingerprint, trigger_utc_ns)`. Times are UTC nanoseconds; `[t_from, t_to)` is half-open.
+
+**Setup.** A JSON object of objects, arrays, strings and integers of magnitude below 2^53; booleans, null and
+non-integer numbers are refused.
+- `roles` (required, not empty) maps each role to an object with `rate_hz` (a positive normalized decimal string),
+  `buffer_samples` (1..4,194,304) and `pretrigger_samples` (0..`buffer_samples`). `channel`, `unit` and `source`
+  are strings when present, and `quantum` a positive normalized decimal string.
+- `buffer_samples` is capped at the limit of `morlet_interval_indicators` (4,194,304 samples per interval), so every
+  stored capture can be compared as a whole; a larger setup is refused with that message rather than compared in
+  pieces. Longer buffers would need indicators merged exactly from parts, which kurtosis and band RMS do not offer.
+- `trigger`, when present, is an object; its `level` and `hysteresis` are normalized decimal strings when present.
+- Other members are free (they are part of the fingerprint). The server can only check the decimal form of the
+  quantities it knows by name; writers normalize the others themselves.
+- Normalized decimal: `-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?`, and not `-0`.
+- The argument is `jsonb`, so PostgreSQL resolves duplicate member names (the last wins) before validation; the
+  embedded edition and the SDK must refuse them.
+
+**Fingerprint.** The lowercase hex SHA-256 of the UTF-8 bytes of the setup's RFC 8785 canonical JSON. For this
+restricted shape that is: members sorted by the UTF-16 code units of their names, no whitespace, strings escaped as
+ECMAScript does (`\"`, `\\`, `\b`, `\t`, `\n`, `\f`, `\r`, other controls as `\u00xx`, everything else literal),
+integers in plain decimal. The canonical form is computed by `morlet_core::capture` (no dependencies), the hash by
+PostgreSQL's `sha256`. The tests hold hand-written canonical strings and their digests computed with Python's
+`hashlib`.
+
+**Identifiers.** The acquisition ID is the hex SHA-256 of the parts `capture`, `seq`, series, epoch, seq (or
+`capture`, `time`, series, trigger time when `seq` is NULL), each part written as its UTF-8 byte length (4 bytes,
+big-endian) followed by its bytes. A role's recording ID is the same digest of `capture-role`, the acquisition ID and
+the role. Neither is ever parsed.
+
+**Append.** One transaction, in this order: validate; look the key up and compare (see retries); store the setup if
+it is new; create the acquisition (machine from the series, `origin_utc` the trigger time floored to the
+microsecond); one recording per role with the setup's rate, `channel` (default: the role), `unit` (default empty) and
+`quantum` (default 1), with the default extractor, so rates outside 128 Hz..200 kHz are refused by the existing
+validation; one membership per role; the samples per role through `morlet_append_chunks_raw` (the ordinary append
+rules, not the synchronous group); then the capture row. Any error leaves nothing.
+- **Reference role and offsets.** `roles[1]` is the reference role, stored as `reference_role`; `trigger_sample` must
+  equal its `pretrigger_samples`. Each role's `offset_ns` is minus `pretrigger_samples / rate_hz` in nanoseconds,
+  computed exactly from the decimal rate and rounded half up; `offset_uncertainty_ns` is 0 when that is exact and 1
+  otherwise. `clock_source` is the given one (`daq`, `wallclock` or `controller`).
+- **Incomplete buffers.** A complete capture has `buffer_samples` samples in every role; an incomplete one has fewer
+  in at least one role (possibly none), never more. Samples are stored as given, not padded: an incomplete buffer is
+  taken to miss samples at its end. A buffer that lost pre-trigger samples cannot be expressed yet.
+- **Metadata.** Every recording and the acquisition get `{"capture": {"series": ..., "fingerprint": ...}}`, merged
+  with the optional `metadata` argument (which may not contain `capture`). Row-security policies on the recordings
+  table usually read a metadata key, such as a tenant, so a writer under such a policy passes it here.
+- **Retries.** The key is `(series_id, epoch, seq)`, or `(series_id, trigger_utc_ns)` when `seq` is NULL. A call
+  whose key exists returns false when everything else is identical: epoch, times, uncertainty, clock source, trigger
+  sample, reference role, fingerprint, completeness, metadata, the set of roles and every role's samples bit for bit
+  (signed zero included). Anything else fails. Concurrent identical calls wait for each other and the second returns
+  false. A capture whose samples were since compacted or deleted cannot be verified, so a retry of it fails.
+- **Series kinds.** `morlet_append_capture` takes `triggered` series only; a `trend` series can be created, but
+  stretches of trend data are not implemented yet.
+
+**Gaps.** `morlet_list_captures` and `morlet_capture_gaps` compare each capture with its predecessor in the series
+(by trigger time, whatever its setup or completeness, also before `t_from`). Within an epoch, a jump in `seq` is
+`missed` with its range and count; an epoch change, a capture without `seq`, or a `seq` that does not increase is
+`unknown`, never zero. The list marks the series' first capture with NULL. Nothing is reported before the first
+capture or after the last one in the range.
+
+**Compare.** For each role of the capture and each indicator (`rms`, `peak`, `crest_factor`, `kurtosis`, and
+`band_rms[low,high)` per band, from `morlet_interval_indicators` over each recording's samples), against the
+`previous` latest complete captures of the same series and fingerprint before it in trigger order:
+- `rank` is 1 + the number of history values below the value;
+- `median` and `mad` (median absolute deviation) describe the history, and `robust_deviation` is
+  0.6745 × (value − median) / MAD;
+- `status` is `within` (|deviation| ≤ 3.5), `outside` (above, or a value that differs from a history whose MAD is 0),
+  `insufficient_history` (fewer than 5 history values; no deviation) or `undefined` (no value, for example the
+  kurtosis of a constant signal);
+- band RMS needs at least 16 samples per recording;
+- the capture itself may be incomplete, while its history holds complete captures only;
+- a rank and a deviation describe the history; they are not a diagnosis.
+
+**Row-level security** (`morlet_enable_row_security`, in either order with `morlet_enable_captures`):
+- a capture row is visible and writable through a visible channel of its acquisition, as the acquisition is;
+- a series is visible to the role that created it (`created_by`, set by the database) and to roles that see one of
+  its captures, and only its creator's name can be written;
+- a setup is visible through a visible capture that uses it. Inserting one is allowed, because the table's check
+  recomputes the fingerprint; a writer whose setup another tenant already stored reuses that row without seeing it;
+- under row security, the gap functions count only visible captures, so a capture the caller cannot see shows as
+  missed. Captures of one series normally belong to one tenant.
+
+Not yet implemented from the sketch: comparing across fingerprints with a list of differing fields, reporting
+firmware changes in comparisons, choosing indicators, the MCP listing and Studio, trend stretches, and the
+embedded edition.
 
 ## Plan
 
-1. Agree on this note **(owner)**: the model, the fingerprint rule and the embedded-edition format option.
+1. ~~Agree on this note **(owner)**~~: agreed 2026-11-30 (decisions above).
 2. Add the #629 "many short captures" measurement case and run it as a development measurement.
-3. SQL: companion tables, `morlet_append_capture` and the read functions. Tests:
-   - identical and conflicting retries, rollback in the middle;
-   - incomplete buffers, sequence gaps, epoch changes;
-   - row-level security with a non-owner role in both enablement orders;
-   - upgrade and fresh install.
-4. SDK and embedded edition (after the format decision).
+3. ~~SQL: companion tables, `morlet_append_capture` and the read functions~~: SQL 0.3.21, with tests for identical
+   and conflicting retries, rollback in the middle, incomplete buffers, sequence gaps, epoch changes, row-level
+   security with non-owner roles in both enablement orders (`tests/capture_rls.sh`), upgrade and fresh install.
+4. Embedded edition (file format 2, in progress), then the SDK.
 5. Studio: capture list and trigger-aligned overlay.
 
 ## Not in scope

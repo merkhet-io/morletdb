@@ -1,4 +1,5 @@
 //! Portable signal primitives and the versioned Morlet extractor.
+pub mod capture;
 pub mod chunks;
 pub mod compare;
 pub mod envelope;
