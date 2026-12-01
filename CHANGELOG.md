@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Capture comparison caches indicators (SQL 0.3.21, #699).** `morlet_compare_capture` computes each recording's
+  indicators once per band set and stores them in a new companion table, `<c>_cap_indicators`, keyed by the
+  recording's end. Later comparisons read them instead of decoding every history capture again, and the values are
+  identical bit for bit. A cached row is used only while the recording's end is unchanged. Collections with memory
+  levels do not use the cache. A role or transaction that cannot write (read-only, no `INSERT`, row security)
+  computes as before. The table follows its recording under row security. `morlet_compare_capture` is now
+  `VOLATILE`, because it may write the cache.
 - **Capture series choose their feature extractor (SQL 0.3.21, #697).** `morlet_create_capture_series` takes an
   optional `extractor`: `morlet-energy-v1` (the default, as before) or `none`. A `none` series stores raw samples
   only: no feature segments and a small checkpoint, so appends are faster and need less storage. Envelopes and

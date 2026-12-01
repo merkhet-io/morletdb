@@ -8504,6 +8504,84 @@ END $$"#).unwrap();
     }
 
     #[pg_test]
+    fn capture_comparison_caches_indicators() {
+        // #699: indicators are computed once per recording, band set and end, then read from the cache; the result
+        // is the same bit for bit. Stale, bypassed and unwritable caches fall back to computing.
+        capture_setup();
+        Spi::run(r#"
+            SELECT morlet_append_capture('cap','axis-3','e',s,s*1000,NULL,'daq',2,pg_temp.b(),ARRAY['x'],
+              ARRAY[morlet_float8_le_bytes(ARRAY(SELECT sin(s*i)+s FROM generate_series(1,8) i))],true)
+            FROM generate_series(1,12) s;
+            CREATE FUNCTION pg_temp.cmp(s bigint) RETURNS text LANGUAGE sql AS $f$
+              SELECT string_agg(x::text,';' ORDER BY x.indicator) FROM morlet_compare_capture('cap',
+                (SELECT acquisition_id FROM cap_captures WHERE seq=s),20) x $f$;
+        "#)
+        .unwrap();
+        let rows = || cap_text("SELECT count(*)::text FROM cap_cap_indicators");
+        assert_eq!(rows(), "0");
+        let first = cap_text("SELECT pg_temp.cmp(12)");
+        assert_eq!(rows(), "12", "the capture and its 11 predecessors");
+        assert_eq!(
+            cap_text("SELECT pg_temp.cmp(12)"),
+            first,
+            "read from the cache"
+        );
+        assert_eq!(rows(), "12");
+        // the values come from the cache: a changed row changes the result; without rows they are computed again
+        Spi::run("UPDATE cap_cap_indicators SET indicators[1]=indicators[1]+1 WHERE recording_id=(SELECT c.recording_id FROM cap_acq_channels c JOIN cap_captures k USING (acquisition_id) WHERE k.seq=12)").unwrap();
+        assert_ne!(cap_text("SELECT pg_temp.cmp(12)"), first);
+        Spi::run("DELETE FROM cap_cap_indicators").unwrap();
+        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), first);
+        // more samples (a later end) make the cached row stale: it is not used, and the new end gets its own row
+        let rid = cap_text("SELECT c.recording_id FROM cap_acq_channels c JOIN cap_captures k USING (acquisition_id) WHERE k.seq=12");
+        let before = rows();
+        Spi::run(&format!(
+            "SELECT morlet_append_chunk('cap','{rid}',8,ARRAY[100.0,100.0]::float8[])"
+        ))
+        .unwrap();
+        let grown = cap_text("SELECT pg_temp.cmp(12)");
+        assert_ne!(grown, first);
+        assert_eq!(rows(), (before.parse::<i64>().unwrap() + 1).to_string());
+        Spi::run("DELETE FROM cap_cap_indicators").unwrap();
+        assert_eq!(
+            cap_text("SELECT pg_temp.cmp(12)"),
+            grown,
+            "the same as computed without a cache"
+        );
+        // with memory levels (samples can be compacted), the cache is neither read nor written
+        Spi::run("DELETE FROM cap_cap_indicators; CREATE TABLE cap_episodes(x int)").unwrap();
+        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), grown);
+        assert_eq!(rows(), "0");
+        Spi::run("DROP TABLE cap_episodes").unwrap();
+        // a read-only transaction computes without writing
+        Spi::run("SET LOCAL transaction_read_only = on").unwrap();
+        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), grown);
+        assert_eq!(rows(), "0");
+    }
+
+    #[pg_test]
+    fn captures_fit_the_longest_collection_names() {
+        // Every capture table name stays within 63 bytes for a 46-byte collection name, so two such names that
+        // differ only in their last byte both enable captures (#699 review).
+        let a = format!("{}a", "c".repeat(45));
+        let b = format!("{}b", "c".repeat(45));
+        for c in [&a, &b] {
+            Spi::run(&format!(
+                "SELECT morlet_create_stream_collection('public','{c}'); SELECT morlet_enable_acquisitions('{c}');
+                 SELECT morlet_enable_captures('{c}')"
+            ))
+            .unwrap();
+        }
+        assert_eq!(
+            Spi::get_one::<i64>(&format!(
+                "SELECT count(*) FROM pg_class WHERE relname IN ('{a}_cap_indicators','{b}_cap_indicators')"
+            ))
+            .unwrap(),
+            Some(2)
+        );
+    }
+
+    #[pg_test]
     fn capture_tables_need_acquisitions_and_encoded_chunks() {
         Spi::run("SELECT morlet_create_stream_collection('public','plain'); CREATE FUNCTION pg_temp.err(q text) RETURNS text LANGUAGE plpgsql AS $f$ BEGIN EXECUTE q; RETURN 'ok'; EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $f$").unwrap();
         cap_assert_err(

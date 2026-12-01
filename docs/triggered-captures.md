@@ -128,7 +128,7 @@ grid only jitters, [time anchors](clock-drift.md) can record the timing, as for 
 | `morlet_append_capture(collection, series_id, epoch, seq, trigger_utc_ns, trigger_uncertainty_ns, clock_source, trigger_sample, setup, roles, samples, complete)` | One transaction: stores the setup if new, then creates the acquisition, one recording per role (with its own rate and length), the memberships with their offsets, the samples (one append per role, all in this transaction) and the capture row. An identical retry returns false; a conflicting one fails; an interrupted call leaves nothing. |
 | `morlet_list_captures(collection, series_id, t_from, t_to, fingerprint, only_complete, limit)` | Captures in time order, with gap markers. |
 | `morlet_capture_gaps(collection, series_id, t_from, t_to)` | Missed ranges per epoch, and unknown spans. |
-| `morlet_compare_capture(collection, acquisition_id, previous, indicators, bands)` | Per role and indicator (RMS, peak, crest, kurtosis, band RMS): this capture against the previous N complete captures with the same fingerprint, as rank and robust deviation. With fewer than the minimum history it says so instead of returning a status. |
+| `morlet_compare_capture(collection, acquisition_id, previous, indicators, bands)` | Per role and indicator (RMS, peak, crest, kurtosis, band RMS): this capture against the previous N complete captures with the same fingerprint, as rank and robust deviation. With fewer than the minimum history it says so instead of returning a status. Each recording's indicators are cached per band set in `<c>_cap_indicators` (#699), so a long history is not decoded again on every call. A role with `SELECT` on the cache reuses cached indicators; with `INSERT` it also stores the ones it computes. Collections with memory levels and roles without `SELECT` compute the indicators every time. |
 
 Search restricted to a series uses the existing envelope search with a metadata filter. Studio gets a capture list
 (with missed and incomplete markers) and an overlay of captures aligned on the trigger.
@@ -181,7 +181,7 @@ comparison. Differences:
 - duplicate member names in a setup are refused (the server's `jsonb` cannot see them);
 - the embedded edition stores no feature segments, like a server series with extractor `none`, so its series take no
   extractor;
-- `compare_capture` has no bands yet;
+- `compare_capture` has no bands yet, and computes the indicators on every call (no cache);
 - no row-level security: a file is one owner's;
 - retention deletes recordings by policy ([embedded edition](embedded-edition.md)); a capture's acquisition and
   capture row go with its last recording. A rule with `"match": {"metadata": {"capture": {"series": ...}}}` and
