@@ -12,6 +12,7 @@ library (crates/morlet-sqlite, SQLite included) is looked up at MORLETDB_SQLITE_
 from __future__ import annotations
 
 import ctypes
+from array import array
 import json
 import operator
 import os
@@ -144,7 +145,11 @@ def _load() -> ctypes.CDLL:
                 "retention_policy_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
                 "pin": [_P, _C, ctypes.c_int32, _C, _I64],
                 "retention": [_P, ctypes.c_int32, _I64, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
-                "last_retention_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]}
+                "last_retention_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
+                # triggered captures in file format 2 (#688)
+                "create_capture_series": [_P, _C, _C, _C, _C, _I64, ctypes.POINTER(ctypes.c_int32)],
+                "append_capture": [_P, _C, _C, _P, ctypes.c_size_t, _I64, ctypes.POINTER(ctypes.c_int32)],
+                "capture_query": [_P, _C, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]}
     for name, args in optional.items():
         f = getattr(lib, "morlet_sqlite_" + name, None)
         if f is not None:
@@ -329,6 +334,77 @@ class LocalStore:
         if n.value < len(buf):
             return json.loads(buf.value.decode())
         return _json_out(_native("last_retention_json"), h)     # never apply twice to size the buffer
+
+    # --- triggered captures (#688, file format 2; experimental) -------------------------------------------------
+    def create_capture_series(self, series_id: str, *, machine: str, kind: str = "triggered",
+                              provenance: Mapping[str, Any] | None = None,
+                              now: datetime | int | None = None) -> bool:
+        """Creates a capture series (one device position measured by one capture configuration, see
+        docs/triggered-captures.md). Returns False for an identical existing series; other attributes are refused."""
+        try:
+            prov = json.dumps(dict(provenance or {}), allow_nan=False)
+        except (TypeError, ValueError) as e:
+            raise InvalidInputError(f"provenance is not JSON: {e}") from None
+        out = ctypes.c_int32(0)
+        _check(_native("create_capture_series")(self._handle(), _cstr("series_id", series_id),
+                                                 _cstr("machine", machine), _cstr("kind", kind),
+                                                 _cstr("provenance", prov), _now_ns(now), ctypes.byref(out)))
+        return bool(out.value)
+
+    def append_capture(self, series_id: str, *, epoch: str, seq: int | None, trigger_utc_ns: int,
+                       trigger_uncertainty_ns: int | None, clock_source: str, trigger_sample: int,
+                       setup: Mapping[str, Any] | str, samples: Mapping[str, Any], complete: bool = True,
+                       metadata: Mapping[str, Any] | None = None, now: datetime | int | None = None) -> bool:
+        """Appends one triggered capture atomically: every role's samples (`samples` maps role to float64
+        samples; its first role is the reference role) and the capture's attributes. Returns True when written,
+        False for an identical retry (every attribute and sample bit for bit); a conflicting retry is refused, and
+        a refused append leaves nothing. `setup` may be JSON text, so that duplicate member names are refused."""
+        try:
+            setup_text = setup if isinstance(setup, str) else json.dumps(setup, allow_nan=False)
+            meta = dict(metadata or {})
+            roles, arrays = [], []
+            for role, xs in samples.items():
+                a = array("d", (float(x) for x in xs))
+                roles.append({"role": role, "samples": len(a)})
+                arrays.append(a)
+            req = json.dumps({"series_id": series_id, "epoch": epoch, "seq": seq, "trigger_utc_ns": trigger_utc_ns,
+                              "trigger_uncertainty_ns": trigger_uncertainty_ns, "clock_source": clock_source,
+                              "trigger_sample": trigger_sample, "complete": bool(complete), "metadata": meta,
+                              "roles": roles}, allow_nan=False)
+        except (TypeError, ValueError) as e:
+            raise InvalidInputError(f"capture: {e}") from None
+        flat = array("d")
+        for a in arrays:
+            flat.extend(a)
+        buf = (ctypes.c_double * len(flat)).from_buffer(flat) if flat else None
+        out = ctypes.c_int32(0)
+        _check(_native("append_capture")(self._handle(), _cstr("request", req), _cstr("setup", setup_text),
+                                          buf, len(flat), _now_ns(now), ctypes.byref(out)))
+        return bool(out.value)
+
+    def _capture_query(self, **req: Any) -> Any:
+        return _json_out(_native("capture_query"), self._handle(), _cstr("request", json.dumps(req)))
+
+    def list_captures(self, series_id: str, t_from: int, t_to: int, *, fingerprint: str | None = None,
+                      only_complete: bool = False, limit: int = 1000) -> list[dict[str, Any]]:
+        """Captures with trigger times in [t_from, t_to) (UTC ns) in series order, each with the gap before it
+        (`gap_before`: None for the series' first, "none", "missed" with `missed_before`, or "unknown")."""
+        return self._capture_query(op="list", series_id=series_id, t_from=t_from, t_to=t_to,
+                                   fingerprint=fingerprint, only_complete=only_complete, limit=limit)
+
+    def capture_gaps(self, series_id: str, t_from: int, t_to: int) -> list[dict[str, Any]]:
+        """Missed capture ranges and unknown spans, so that "no capture" stays distinguishable from "no event"."""
+        return self._capture_query(op="gaps", series_id=series_id, t_from=t_from, t_to=t_to)
+
+    def compare_capture(self, acquisition_id: str, *, previous: int = 20) -> list[dict[str, Any]]:
+        """Per role and indicator (rms, peak, crest_factor, kurtosis): this capture against the previous complete
+        captures with the same setup, as rank, median, MAD, robust deviation and status. Not a diagnosis."""
+        return self._capture_query(op="compare", acquisition_id=acquisition_id, previous=previous)
+
+    def capture_fingerprint(self, setup: Mapping[str, Any] | str) -> str:
+        """The setup fingerprint (SHA-256 of the RFC 8785 canonical JSON), as the server computes it."""
+        text = setup if isinstance(setup, str) else json.dumps(setup, allow_nan=False)
+        return self._capture_query(op="fingerprint", setup=text)["fingerprint"]
 
     def recordings(self) -> list[Recording]:
         n = ctypes.c_size_t(0)

@@ -21,7 +21,7 @@
 //! - Order: oldest first by start time, ties by recording ID. Rules run in order; a recording deleted by one rule no
 //!   longer counts for the next.
 use crate::{invalid, Error, Result};
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 
 pub const SCHEMA_ID: &str = "morlet-retention/1";
@@ -468,6 +468,21 @@ pub(crate) fn apply(tx: &Transaction, plan: &Plan) -> Result<()> {
             "DELETE FROM chunks WHERE recording_id = ?1",
             [&d.recording_id],
         )?;
+        // a capture's acquisition (and its capture row) goes with its last recording
+        let acq: Option<String> = tx
+            .query_row(
+                "DELETE FROM acquisition_members WHERE recording_id = ?1 RETURNING acquisition_id",
+                [&d.recording_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(acq) = acq {
+            tx.execute(
+                "DELETE FROM acquisitions WHERE acquisition_id = ?1
+                   AND NOT EXISTS (SELECT 1 FROM acquisition_members WHERE acquisition_id = ?1)",
+                [&acq],
+            )?;
+        }
         tx.execute(
             "DELETE FROM recordings WHERE recording_id = ?1",
             [&d.recording_id],
@@ -491,7 +506,6 @@ pub fn empty_report(now_ns: i64, applied: bool) -> String {
 
 /// The newest policy in the file, if any.
 pub fn current(conn: &Connection) -> Result<Option<(i64, String)>> {
-    use rusqlite::OptionalExtension;
     Ok(conn
         .query_row(
             "SELECT version, document FROM retention_policies ORDER BY version DESC LIMIT 1",

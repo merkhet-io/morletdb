@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Triggered captures in the embedded edition (file format 2, #688, experimental).** Format 2 now also holds
+  acquisitions, their members (role, recording, offset to the trigger) and the capture series, setup and capture
+  tables, with the server's model and rules: `create_capture_series`, `append_capture` (one transaction per
+  capture; identical retries return False, conflicting ones fail, a failure leaves nothing), `list_captures`,
+  `capture_gaps` and `compare_capture` (rms, peak, crest factor and kurtosis; band RMS is not yet in the embedded
+  edition). Setups are refused when a member name repeats. Fingerprints, acquisition and recording IDs and offsets
+  equal the server's bit for bit (tested with the server's vectors), and capture chunks use the server's 32,768-sample
+  layout. Retention deletes a capture's acquisition and capture row with its last recording. In C:
+  `morlet_sqlite_create_capture_series`, `morlet_sqlite_append_capture`, `morlet_sqlite_capture_query`. The format-2
+  corpus (`testdata/morlet-file-2`) gains two captures; format 2 is still a draft, so this is not a format change
+  after release. Files created as format 2 by development builds before this change get the capture tables when
+  opened.
 - **Triggered captures, server SQL (SQL 0.3.21, #688, experimental).** `morlet_enable_captures` adds capture series,
   setups (by fingerprint) and capture rows to a collection with acquisitions. `morlet_append_capture` stores one
   trigger event in one transaction: an acquisition with one recording per role (each with its own rate and length,
@@ -17,8 +29,8 @@
   the SHA-256 of its RFC 8785 canonical JSON, computed by the new `morlet_core::capture` module so the embedded
   edition will match it. `morlet_enable_row_security` covers the three new tables, in either enablement order
   (`tests/capture_rls.sh`). `ALTER EXTENSION pg_morlet UPDATE` adds the functions and replaces
-  `morlet_enable_row_security`; no table changes. The embedded edition (file format 2) is in progress
-  ([design and rules](docs/triggered-captures.md)).
+  `morlet_enable_row_security`; no table changes. The embedded edition follows in file format 2 (entry above;
+  [design and rules](docs/triggered-captures.md)).
 - **Embedded edition: file format 2 and declarative retention (#689, experimental).**
   - **New files are file format 2:** format 1 plus a versioned retention policy, pins and a retention log
     ([file-format.md](docs/file-format.md)). `morletdb.open(path, file_format=1)` still creates format 1, a format-1

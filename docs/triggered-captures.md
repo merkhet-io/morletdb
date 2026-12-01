@@ -1,7 +1,7 @@
 # Triggered captures (design, #688)
 
-Status: **accepted 2026-11-30 (owner); server SQL implemented in SQL 0.3.21, experimental.** The embedded edition
-(file format 2) is in progress; the SDK and Studio follow. Related: capture file import #626, sub-nanosecond time
+Status: **accepted 2026-11-30 (owner); server SQL implemented in SQL 0.3.21, and the embedded edition in file
+format 2 with the Python SDK's local store, both experimental.** Studio follows. Related: capture file import #626, sub-nanosecond time
 #627, many short recordings #629, typed metadata #207, the storage guard #689.
 
 ## Decisions (owner, 2026-11-30)
@@ -159,7 +159,7 @@ Search restricted to a series uses the existing envelope search with a metadata 
    rate-validation and core changes tracked in #626 and #629 first. The capture model itself does not depend on the
    rate.
 
-## Embedded edition (decided: file format 2; in progress)
+## Embedded edition (decided: file format 2; implemented)
 
 The SQLite file format 1 has recordings and chunks only, and its readers refuse any other `user_version`. Captures
 there need acquisitions, memberships and the capture tables. The options were:
@@ -173,6 +173,17 @@ there need acquisitions, memberships and the capture tables. The options were:
 Captures are ingested on the edge, often by the embedded edition, so this work gates the SDK and device adapters. The
 setup validation and canonical JSON are in `morlet_core::capture`, so the embedded edition computes the same
 fingerprints as the server.
+
+**Implemented** in `crates/morlet-sqlite` (tables in [file-format.md](file-format.md#capture-tables-688)) and
+the Python SDK (`LocalStore.create_capture_series`, `append_capture`, `list_captures`, `capture_gaps`,
+`compare_capture`, `capture_fingerprint`), with the server's rules for validation, IDs, offsets, retries, gaps and
+comparison. Differences:
+- duplicate member names in a setup are refused (the server's `jsonb` cannot see them);
+- `compare_capture` has no bands yet;
+- no row-level security: a file is one owner's;
+- retention deletes recordings by policy ([embedded edition](embedded-edition.md)); a capture's acquisition and
+  capture row go with its last recording. A rule with `"match": {"metadata": {"capture": {"series": ...}}}` and
+  `max_count` keeps the last captures of a series (it counts recordings, one per role).
 
 ## Retention
 
@@ -292,8 +303,7 @@ capture or after the last one in the range.
   missed. Captures of one series normally belong to one tenant.
 
 Not yet implemented from the sketch: comparing across fingerprints with a list of differing fields, reporting
-firmware changes in comparisons, choosing indicators, the MCP listing and Studio, trend stretches, and the
-embedded edition.
+firmware changes in comparisons, choosing indicators, the MCP listing and Studio, and trend stretches.
 
 ## Plan
 
@@ -302,7 +312,7 @@ embedded edition.
 3. ~~SQL: companion tables, `morlet_append_capture` and the read functions~~: SQL 0.3.21, with tests for identical
    and conflicting retries, rollback in the middle, incomplete buffers, sequence gaps, epoch changes, row-level
    security with non-owner roles in both enablement orders (`tests/capture_rls.sh`), upgrade and fresh install.
-4. Embedded edition (file format 2, in progress), then the SDK.
+4. ~~Embedded edition (file format 2), then the SDK~~: implemented (local store); the server SDK follows.
 5. Studio: capture list and trigger-aligned overlay.
 
 ## Not in scope

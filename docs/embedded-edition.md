@@ -171,6 +171,29 @@ db.apply_retention()                              # deletes, and logs each delet
 From C: `morlet_sqlite_set_retention_policy`, `morlet_sqlite_pin`, `morlet_sqlite_retention` (plan or apply) and
 `morlet_sqlite_last_retention_json` (`include/morlet_sqlite.h`).
 
+## Triggered captures (file format 2)
+
+Devices that record triggered captures (servo-drive traces, oscilloscopes, DAQ systems in trigger mode, test
+benches) store each trigger event as one capture: every channel's buffer, the trigger time and position, the setup
+and the device's capture counter, in one transaction ([design](triggered-captures.md)).
+
+```python
+db.create_capture_series("axis-3", machine="M7", provenance={"firmware": "1.2"})
+setup = {"roles": {"ia": {"rate_hz": "8000", "unit": "A", "buffer_samples": 8192, "pretrigger_samples": 1024},
+                   "vib": {"rate_hz": "8000", "unit": "g", "buffer_samples": 8192, "pretrigger_samples": 1024}},
+         "trigger": {"source": "ia", "edge": "rising", "level": "12.5"}}
+db.append_capture("axis-3", epoch="boot-1", seq=42, trigger_utc_ns=t, trigger_uncertainty_ns=1000,
+                  clock_source="controller", trigger_sample=1024, setup=setup,
+                  samples={"ia": ia, "vib": vib})           # False for an identical retry
+db.list_captures("axis-3", t0, t1)                      # with the gap before each: none, missed, unknown
+db.capture_gaps("axis-3", t0, t1)                       # missed sequence ranges, unknown spans
+db.compare_capture(acquisition_id, previous=20)         # rank and robust deviation against the history
+```
+
+The capture's IDs and the setup fingerprint are the server's, so a capture keeps its identity when it moves to
+PostgreSQL. From C: `morlet_sqlite_create_capture_series`, `morlet_sqlite_append_capture` and
+`morlet_sqlite_capture_query`.
+
 ## Guarantees
 
 - **Lossless:** every chunk is decoded again after encoding and compared bit for bit before it is written.
@@ -186,7 +209,7 @@ From C: `morlet_sqlite_set_retention_policy`, `morlet_sqlite_pin`, `morlet_sqlit
 
 Formats 1 and 2 are specified in [file-format.md](file-format.md):
 - **The file:** an ordinary SQLite database with `recordings` and `chunks` tables, and an application id and
-  version. Format 2 adds the retention policy, pins and the retention log.
+  version. Format 2 adds the retention policy, pins and the retention log, and the capture tables.
 - **New files** are format 2. `morletdb.open(path, file_format=1)` creates format 1 for readers that only know
   format 1. An existing file keeps its format until `upgrade_format()`.
 - **Promise:** a format-1 file stays readable by every later version.

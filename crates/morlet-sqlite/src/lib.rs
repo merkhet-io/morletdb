@@ -104,6 +104,9 @@ impl From<rusqlite::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+pub mod captures;
+#[cfg(all(test, unix))]
+mod captures_tests;
 pub mod ffi;
 mod guard;
 #[cfg(all(test, unix))]
@@ -112,6 +115,7 @@ pub mod retention;
 #[cfg(all(test, unix))]
 mod retention_tests;
 
+pub use captures::CaptureAppend;
 pub use guard::{OpenOptions, StorageState, StorageStatus};
 
 /// Decodes one stored chunk. File format 1 holds chunk format versions 2 and 3 only (docs/file-format.md), so a
@@ -233,6 +237,7 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             if create_format >= 2 {
                 tx.execute_batch(SCHEMA_2)?;
+                tx.execute_batch(captures::SCHEMA)?;
             }
             tx.execute(
                 "INSERT INTO morlet_meta VALUES ('format','morletdb-sqlite'),('format_version',?1),('created_by',?2)",
@@ -251,6 +256,20 @@ impl Store {
                 "MorletDB file format {version}; this library reads formats 1 to {FORMAT_VERSION}"
             ));
         }
+        if version == 2 {
+            // format-2 files written before the capture tables were added (development builds only, format 2 was
+            // not released without them) get them now
+            let has: i64 = self.conn.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='captures'",
+                [],
+                |r| r.get(0),
+            )?;
+            if has == 0 {
+                let tx = self.conn.unchecked_transaction()?;
+                tx.execute_batch(captures::SCHEMA)?;
+                tx.commit()?;
+            }
+        }
         Ok(version)
     }
 
@@ -259,7 +278,7 @@ impl Store {
         self.format
     }
 
-    /// Upgrades a format-1 file to format 2 (adds the retention tables); a format-2 file is left as it is. Returns
+    /// Upgrades a format-1 file to format 2 (adds the retention and capture tables); a format-2 file is left as it is. Returns
     /// true if the file changed. Format-1 readers cannot open the file afterwards.
     pub fn upgrade_format(&mut self) -> Result<bool> {
         if self.format >= 2 {
@@ -271,6 +290,7 @@ impl Store {
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version == 1 {
             tx.execute_batch(SCHEMA_2)?;
+            tx.execute_batch(captures::SCHEMA)?;
             tx.execute(
                 "UPDATE morlet_meta SET value='2' WHERE key='format_version'",
                 [],
@@ -424,6 +444,241 @@ impl Store {
             self.apply_retention_in(now_ns())?;
         }
         Ok(())
+    }
+
+    // --- triggered captures (#688, file format 2) -------------------------------------------------------------
+
+    /// Creates a capture series (`kind` is `triggered` or `trend`; `provenance` a JSON object). Returns false for
+    /// an identical existing series; a series with the same ID and different attributes is refused.
+    pub fn create_capture_series(
+        &mut self,
+        series_id: &str,
+        machine: &str,
+        kind: &str,
+        provenance_json: &str,
+        now_ns: i64,
+    ) -> Result<bool> {
+        self.need_format_2("captures")?;
+        if series_id.is_empty() {
+            return invalid("series_id must not be empty");
+        }
+        if !matches!(kind, "triggered" | "trend") {
+            return invalid("kind must be triggered or trend");
+        }
+        let prov: serde_json::Value = serde_json::from_str(provenance_json)
+            .map_err(|e| Error::Invalid(format!("provenance: {e}")))?;
+        if !prov.is_object() {
+            return invalid("provenance must be a JSON object");
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let have: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT machine, kind, provenance FROM capture_series WHERE series_id=?1",
+                [series_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((m, k, p)) = have {
+            let same = m == machine
+                && k == kind
+                && serde_json::from_str::<serde_json::Value>(&p).ok() == Some(prov);
+            if same {
+                return Ok(false);
+            }
+            return invalid(format!(
+                "capture series {series_id} already exists with different attributes"
+            ));
+        }
+        tx.execute(
+            "INSERT INTO capture_series(series_id, machine, kind, provenance, created_at_ns) VALUES (?1,?2,?3,?4,?5)",
+            params![series_id, machine, kind, prov.to_string(), now_ns],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Appends one capture atomically (docs/triggered-captures.md): the setup if new, the acquisition, one
+    /// recording per role with its samples, and the capture row. Returns true when written, false for an identical
+    /// retry (every attribute and every sample bit for bit); a conflicting retry is refused, and a refused or
+    /// interrupted append leaves nothing. `received_at_ns` is recorded with the capture.
+    pub fn append_capture(&mut self, c: &CaptureAppend, received_at_ns: i64) -> Result<bool> {
+        self.need_format_2("captures")?;
+        let p = captures::prepare(c)?;
+        let settle = |conn: &Connection| -> Result<Option<bool>> {
+            match captures::existing(conn, c)? {
+                None => Ok(None),
+                Some(e) if captures::is_identical(conn, &e, c, &p)? => Ok(Some(false)),
+                Some(_) => invalid(format!(
+                    "capture {} of series {} already exists with different attributes or samples",
+                    c.seq
+                        .map_or(format!("at {}", c.trigger_utc_ns), |s| s.to_string()),
+                    c.series_id
+                )),
+            }
+        };
+        if let Some(r) = settle(&self.conn)? {
+            return Ok(r); // a retry never makes room
+        }
+        let lengths: Vec<Vec<usize>> = p
+            .roles
+            .iter()
+            .map(|r| chunk_lengths(c.roles[r.index].1.len(), captures::CHUNK))
+            .collect::<Result<_>>()?;
+        let rows: Vec<NewRecording> = p
+            .roles
+            .iter()
+            .map(|r| NewRecording {
+                recording_id: &r.recording_id,
+                sample_rate_hz: r.rate_hz,
+                channel: &r.channel,
+                unit: &r.unit,
+                sample_quantum: r.quantum,
+                metadata_json: &r.metadata,
+            })
+            .collect();
+        for row in &rows {
+            row.validate()?;
+        }
+        let payload: u64 = rows
+            .iter()
+            .zip(&lengths)
+            .map(|(row, l)| row.payload() + chunks_bound(row.recording_id, l) + 256)
+            .sum::<u64>()
+            + (p.metadata.len() + p.setup.canonical.len() + 512) as u64;
+        self.make_room(payload)?;
+        let guard = self.guard()?;
+        if let Some(g) = &guard {
+            check_space(&self.conn, g, payload)?;
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(r) = settle(&tx)? {
+            return Ok(r);
+        }
+        let (machine, kind): (String, String) = tx
+            .query_row(
+                "SELECT machine, kind FROM capture_series WHERE series_id=?1",
+                [c.series_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                Error::Invalid(format!("capture series {} does not exist", c.series_id))
+            })?;
+        if kind != "triggered" {
+            return invalid(format!(
+                "capture series {} is a {kind} series; append_capture takes triggered captures only",
+                c.series_id
+            ));
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO capture_setups(fingerprint, setup) VALUES (?1, ?2)",
+            params![p.setup.fingerprint, p.setup.canonical],
+        )?;
+        let origin_utc_ns = c.trigger_utc_ns.div_euclid(1000) * 1000;
+        tx.execute(
+            "INSERT INTO acquisitions(acquisition_id, machine, origin_utc_ns, metadata) VALUES (?1,?2,?3,?4)",
+            params![p.acquisition_id, machine, origin_utc_ns, p.metadata],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Error::Invalid(format!(
+                    "acquisition {} exists without its capture row",
+                    p.acquisition_id
+                ))
+            }
+            e => Error::Sqlite(e),
+        })?;
+        for (r, row) in p.roles.iter().zip(&rows) {
+            row.insert(&tx)?;
+            tx.execute(
+                "INSERT INTO acquisition_members(acquisition_id, role, recording_id, offset_ns, offset_uncertainty_ns,
+                                                 clock_source) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![p.acquisition_id, r.role, r.recording_id, r.offset_ns, r.offset_uncertainty_ns, c.clock_source],
+            )?;
+        }
+        let mut written = 0u64;
+        for ((r, row), l) in p.roles.iter().zip(&rows).zip(&lengths) {
+            let samples = c.roles[r.index].1;
+            if !samples.is_empty() {
+                write_chunks(
+                    &tx,
+                    guard.as_ref(),
+                    &r.recording_id,
+                    0,
+                    samples,
+                    l,
+                    r.quantum,
+                    written + row.payload(),
+                )?;
+            }
+            written += row.payload() + chunks_bound(&r.recording_id, l);
+        }
+        tx.execute(
+            "INSERT INTO captures(acquisition_id, series_id, epoch, seq, fingerprint, trigger_utc_ns,
+                                  trigger_uncertainty_ns, clock_source, trigger_sample, reference_role, complete,
+                                  received_at_ns) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                p.acquisition_id,
+                c.series_id,
+                c.epoch,
+                c.seq,
+                p.setup.fingerprint,
+                c.trigger_utc_ns,
+                c.trigger_uncertainty_ns,
+                c.clock_source,
+                c.trigger_sample,
+                c.roles[0].0,
+                c.complete,
+                received_at_ns
+            ],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The captures of a series with trigger times in `[t_from, t_to)` (ns), in series order, with the gap before
+    /// each (`none`, `missed` with `missed_before`, `unknown`, or null for the series' first capture), as a JSON
+    /// array. Optionally only one setup (`fingerprint`) or complete captures; at most `limit` (1..100000).
+    pub fn list_captures(
+        &self,
+        series_id: &str,
+        t_from: i64,
+        t_to: i64,
+        fingerprint: Option<&str>,
+        only_complete: bool,
+        limit: i64,
+    ) -> Result<String> {
+        self.need_format_2("captures")?;
+        captures::list_json(
+            &self.conn,
+            series_id,
+            t_from,
+            t_to,
+            fingerprint,
+            only_complete,
+            limit,
+        )
+    }
+
+    /// Missed ranges (a jump in `seq` within an epoch) and unknown spans (epoch change, no sequence number, a
+    /// sequence that does not increase) of a series in `[t_from, t_to)`, as a JSON array.
+    pub fn capture_gaps(&self, series_id: &str, t_from: i64, t_to: i64) -> Result<String> {
+        self.need_format_2("captures")?;
+        captures::gaps_json(&self.conn, series_id, t_from, t_to)
+    }
+
+    /// Per role and indicator (rms, peak, crest factor, kurtosis), a capture against the `previous` (1..1000)
+    /// latest complete captures of the same series and setup before it: rank, median, MAD, robust deviation and
+    /// status, as a JSON array (the server's `morlet_compare_capture` without bands).
+    pub fn compare_capture(&self, acquisition_id: &str, previous: i64) -> Result<String> {
+        self.need_format_2("captures")?;
+        captures::compare_json(&self.conn, acquisition_id, previous)
     }
 
     /// The underlying connection, for queries over the tables (read-only use is advised).
