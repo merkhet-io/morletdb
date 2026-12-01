@@ -129,10 +129,24 @@ class Bridge:
             sql.Identifier(rel["nspname"], rel["relname"])), (recording,))
         if not row:
             raise ValueError("source recording unavailable")
-        spec = json.loads(json.dumps({k: v for k, v in row.items() if k != "checkpoint"}, default=str))
+        spec = json.loads(json.dumps({k: v for k, v in row.items() if k not in self._derived(rel["qualified"])},
+                                     default=str))
         axis = self.one("SELECT public.morlet_time_axis_version(%s::regclass, %s) AS v",
                         (rel["qualified"], recording))["v"]
         return rel["qualified"], spec, axis, self._revision(rel["qualified"], recording), int(row["checkpoint"]["end"])
+
+    def _derived(self, collection):
+        """Columns that are progress or derived, not specification: the checkpoint and stored generated columns (the
+        recording end, end_sample, from SQL 0.3.21, #698). A plain column of any name stays in the specification."""
+        rows = self.all("""SELECT a.attname FROM pg_attribute a WHERE a.attrelid = to_regclass(%s)
+            AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated <> ''""", (collection,))
+        return {"checkpoint"} | {r["attname"] for r in rows}
+
+    def _same_spec(self, collection, stored, spec):
+        """A stored specification matches when it equals the current one without derived columns: a source registered
+        by an earlier bridge after the extension update holds end_sample, which is progress, not a change."""
+        derived = self._derived(collection)
+        return isinstance(stored, dict) and {k: v for k, v in stored.items() if k not in derived} == spec
 
     def _revision(self, collection, recording):
         """The interpretation revision (#600), None when the collection tracks no history. History that exists but
@@ -166,8 +180,9 @@ class Bridge:
         row = self.one("""SELECT * FROM morlet_bridge.sources
             WHERE collection = %s AND recording_id = %s AND calculation = %s FOR UPDATE""",
             (qualified, recording, CALCULATION))
-        if (row["asset"], row["channel"], row["window_samples"], row["specification"], row["time_axis_version"],
-                row["interpretation_revision"]) != (asset, channel, window_samples, spec, axis, revision):
+        if (row["asset"], row["channel"], row["window_samples"], row["time_axis_version"],
+                row["interpretation_revision"]) != (asset, channel, window_samples, axis, revision) \
+                or not self._same_spec(qualified, row["specification"], spec):
             raise ValueError("conflicting source registration")
         return row["source_id"]
 
@@ -176,7 +191,7 @@ class Bridge:
         if not row:
             raise ValueError("source registration unavailable")
         _, spec, axis, revision, received = self.source(row["collection"], row["recording_id"])
-        if spec != row["specification"] or axis != row["time_axis_version"]:
+        if not self._same_spec(row["collection"], row["specification"], spec) or axis != row["time_axis_version"]:
             raise ValueError("source specification or time axis changed; earlier metrics need review")
         if revision != row["interpretation_revision"]:
             raise ValueError("interpretation revision changed (a unit or calibration correction); earlier metrics "

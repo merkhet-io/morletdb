@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Recording end as a generated column (SQL 0.3.21, #698).** Recordings tables gain `end_sample`, the checkpoint's
+  `end` as a stored generated column. `morlet_collection_status`, `morlet_collection_storage`, `morlet_coverage` and
+  `morlet_latest_per_stream` read it instead of decompressing every recording's checkpoint, which carries the
+  extractor's carry-over samples. The results are unchanged. The update to 0.3.21 adds the column to every existing
+  stream collection and **rewrites each recordings table once** (chunk tables are untouched).
+  `morlet_add_recording_end(collection)` adds it to a collection restored from an older dump. Without the column, the
+  functions fall back to the checkpoint. The metric bridge leaves the column out of a recording's specification.
 - **Triggered captures in the embedded edition (file format 2, #688, experimental).** Format 2 now also holds
   acquisitions, their members (role, recording, offset to the trigger) and the capture series, setup and capture
   tables, with the server's model and rules: `create_capture_series`, `append_capture` (one transaction per
