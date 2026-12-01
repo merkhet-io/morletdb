@@ -734,7 +734,10 @@ BEGIN
     WHERE p.relkind IN ('r','p')
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=p.oid AND a.attname='checkpoint' AND NOT a.attisdropped)
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_constraint f JOIN pg_catalog.pg_class k ON k.oid=f.conrelid
-        WHERE f.contype='f' AND f.confrelid=p.oid AND k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
+        JOIN pg_catalog.pg_attribute fa ON fa.attrelid=f.conrelid AND fa.attnum=f.conkey[1]
+        JOIN pg_catalog.pg_attribute pa ON pa.attrelid=f.confrelid AND pa.attnum=f.confkey[1]
+        WHERE f.contype='f' AND f.confrelid=p.oid AND cardinality(f.conkey)=1 AND fa.attname='recording_id'
+          AND pa.attname='recording_id' AND k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
       AND NOT p.relispartition
     ORDER BY 1
   LOOP

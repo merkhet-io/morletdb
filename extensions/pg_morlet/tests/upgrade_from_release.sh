@@ -288,8 +288,11 @@ ends=$(psql -d morlet_upgrade_rel_old -c "SELECT count(*) FILTER (WHERE e.attgen
   FROM pg_class c JOIN pg_attribute k ON k.attrelid=c.oid AND k.attname='checkpoint' AND NOT k.attisdropped
   LEFT JOIN pg_attribute e ON e.attrelid=c.oid AND e.attname='end_sample' AND NOT e.attisdropped
   WHERE c.relkind IN ('r','p') AND NOT c.relispartition
-    AND EXISTS(SELECT 1 FROM pg_constraint f JOIN pg_class x ON x.oid=f.conrelid WHERE f.contype='f'
-      AND f.confrelid=c.oid AND x.relnamespace=c.relnamespace AND x.relname=c.relname||'_chunks')")
+    AND EXISTS(SELECT 1 FROM pg_constraint f JOIN pg_class x ON x.oid=f.conrelid
+      JOIN pg_attribute fa ON fa.attrelid=f.conrelid AND fa.attnum=f.conkey[1]
+      JOIN pg_attribute pa ON pa.attrelid=f.confrelid AND pa.attnum=f.confkey[1]
+      WHERE f.contype='f' AND f.confrelid=c.oid AND cardinality(f.conkey)=1 AND fa.attname='recording_id'
+        AND pa.attname='recording_id' AND x.relnamespace=c.relnamespace AND x.relname=c.relname||'_chunks')")
 read -r with_end streams <<<"$ends"
 [ "$streams" -gt 0 ] && [ "$with_end" = "$streams" ] || { echo "FAIL: $with_end of $streams stream collections have end_sample"; exit 1; }
 psql -d morlet_upgrade_rel_old <<'SQL'
