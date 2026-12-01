@@ -19,6 +19,7 @@ import os
 import sys
 import time
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -36,6 +37,7 @@ _NAMES = {"darwin": "libmorlet_sqlite.dylib", "win32": "morlet_sqlite.dll"}
 _P, _C, _D, _I64 = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double, ctypes.c_int64
 _I64_MAX = 2**63 - 1
 _U64_MAX = 2**64 - 1
+_MAX_CAPTURE_SAMPLES = 4_194_304     # the largest buffer_samples a capture setup allows (docs/triggered-captures.md)
 MAX_READ = 1 << 24      # crates/morlet-sqlite MAX_READ: the most samples one read returns
 
 
@@ -364,14 +366,17 @@ class LocalStore:
             meta = dict(metadata or {})
             roles, arrays = [], []
             for role, xs in samples.items():
-                a = array("d", (float(x) for x in xs))
+                # bounded while converting: no role holds more than the largest buffer_samples a setup allows
+                a = array("d", (float(x) for x in islice(xs, _MAX_CAPTURE_SAMPLES + 1)))
+                if len(a) > _MAX_CAPTURE_SAMPLES:
+                    raise InvalidInputError(f"capture: role {role!r} has more than {_MAX_CAPTURE_SAMPLES} samples")
                 roles.append({"role": role, "samples": len(a)})
                 arrays.append(a)
             req = json.dumps({"series_id": series_id, "epoch": epoch, "seq": seq, "trigger_utc_ns": trigger_utc_ns,
                               "trigger_uncertainty_ns": trigger_uncertainty_ns, "clock_source": clock_source,
                               "trigger_sample": trigger_sample, "complete": bool(complete), "metadata": meta,
                               "roles": roles}, allow_nan=False)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise InvalidInputError(f"capture: {e}") from None
         flat = array("d")
         for a in arrays:
@@ -403,7 +408,10 @@ class LocalStore:
 
     def capture_fingerprint(self, setup: Mapping[str, Any] | str) -> str:
         """The setup fingerprint (SHA-256 of the RFC 8785 canonical JSON), as the server computes it."""
-        text = setup if isinstance(setup, str) else json.dumps(setup, allow_nan=False)
+        try:
+            text = setup if isinstance(setup, str) else json.dumps(setup, allow_nan=False)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise InvalidInputError(f"setup: {e}") from None
         return self._capture_query(op="fingerprint", setup=text)["fingerprint"]
 
     def recordings(self) -> list[Recording]:

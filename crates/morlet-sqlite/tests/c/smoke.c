@@ -93,8 +93,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     /* a triggered capture (#688): written once, an identical retry is a no-op, then listed */
-    int32_t flag = -1;
-    check(morlet_sqlite_create_capture_series(s, "ax", "m", "triggered", "{}", 0, &flag), "create_capture_series");
+    int32_t created = -1, flag = -1;
+    check(morlet_sqlite_create_capture_series(s, "ax", "m", "triggered", "{}", 0, &created), "create_capture_series");
     double cap[4] = {1.0, -0.0, 2.5, 3.0};
     const char *req = "{\"series_id\":\"ax\",\"epoch\":\"b\",\"seq\":1,\"trigger_utc_ns\":1000,"
                       "\"trigger_uncertainty_ns\":null,\"clock_source\":\"daq\",\"trigger_sample\":1,"
@@ -106,8 +106,8 @@ int main(int argc, char **argv) {
     char list[2048];
     check(morlet_sqlite_capture_query(s, "{\"op\":\"list\",\"series_id\":\"ax\",\"t_from\":0,\"t_to\":2000}", list,
                                       sizeof list, &len), "capture_query");
-    if (flag != 1 || again != 0 || strstr(list, "\"seq\":1") == NULL) {
-        fprintf(stderr, "captures: %d %d %s\n", flag, again, list);
+    if (created != 1 || flag != 1 || again != 0 || strstr(list, "\"seq\":1") == NULL) {
+        fprintf(stderr, "captures: %d %d %d %s\n", created, flag, again, list);
         return 1;
     }
     morlet_sqlite_close(s);

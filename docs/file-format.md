@@ -144,7 +144,9 @@ The meaning is the server's ([triggered-captures.md](triggered-captures.md)): on
 each captured channel one recording in it (a role), offset by minus its pre-trigger duration so that the trigger is
 at time 0.
 - **`capture_setups.setup`** is the setup's RFC 8785 canonical JSON, and `fingerprint` the lowercase hex SHA-256 of
-  its UTF-8 bytes.
+  its UTF-8 bytes. The schema cannot check this: it is a validity rule for every writer, and a file whose setup is
+  not canonical or whose fingerprint is not the setup's digest is invalid. A reader that relies on capture identity
+  recomputes the digest.
 - **IDs** are the server's: the acquisition ID is the digest of the capture key, a role's recording ID the digest of
   the acquisition ID and the role (length-prefixed parts). They are never parsed.
 - **Capture recordings** have `metadata.capture` (`series`, `fingerprint`) and `metadata.start_ns` (the trigger time

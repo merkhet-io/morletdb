@@ -191,26 +191,92 @@ pub fn role_recording_id(acquisition_id: &str, role: &str) -> String {
 }
 
 /// Minus the pre-trigger duration `pretrigger / rate` in ns, exactly from the normalized decimal rate and rounded
-/// half up, and its uncertainty (0 when exact, else 1): the server's rule.
+/// half up, and its uncertainty (0 when exact, else 1): the server's rule. Exact for any scale the server's
+/// `numeric` accepts (up to 16383 decimals): with `rate = den / 10^scale` the duration is
+/// `pretrigger * 10^(9+scale) / den` ns, computed on base-10^9 limbs.
 pub fn pretrigger_offset(rate_hz: &str, pretrigger: i64) -> Result<(i64, i64)> {
     let (int, frac) = rate_hz.split_once('.').unwrap_or((rate_hz, ""));
-    let den: u128 = format!("{int}{frac}")
-        .parse()
-        .map_err(|_| Error::Invalid(format!("rate_hz {rate_hz:?} is not a decimal")))?;
-    if den == 0 {
+    if int.is_empty() || !int.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit()) {
+        return invalid(format!("rate_hz {rate_hz:?} is not a decimal"));
+    }
+    if frac.len() > 16383 {
+        return invalid("rate_hz has more than 16383 decimals");
+    }
+    if pretrigger < 0 {
+        return invalid("pretrigger_samples must not be negative");
+    }
+    let den = limbs(&format!("{int}{frac}"));
+    if den.is_empty() {
         return invalid("rate_hz must be positive");
     }
-    let scale = frac.len() as u32;
-    if scale > 20 {
-        return invalid("rate_hz has too many decimals");
+    if pretrigger == 0 {
+        return Ok((0, 0));
     }
-    let num = (pretrigger as u128)
-        .checked_mul(10u128.pow(9 + scale))
-        .ok_or_else(|| Error::Invalid("pre-trigger offset overflows".into()))?;
-    let off = (2 * num + den) / (2 * den);
-    let off =
-        i64::try_from(off).map_err(|_| Error::Invalid("pre-trigger offset overflows".into()))?;
-    Ok((-off, if num % den == 0 { 0 } else { 1 }))
+    let overflow = || Error::Invalid("pre-trigger offset overflows".into());
+    // twice the numerator, 2 * pretrigger * 10^(9+scale)
+    let num2 = limbs(&format!(
+        "{}{}",
+        2 * pretrigger as i128,
+        "0".repeat(9 + frac.len())
+    ));
+    // the rounded quotient r satisfies (2r-1)*den <= 2*num < (2r+1)*den; start from a float estimate
+    let rate: f64 = rate_hz.parse().map_err(|_| overflow())?;
+    let estimate = (pretrigger as f64 * 1e9 / rate).round();
+    if estimate.is_nan() || estimate >= i64::MAX as f64 {
+        return Err(overflow());
+    }
+    let mut r = estimate.max(0.0) as u128;
+    loop {
+        if cmp_limbs(&mul_small(&den, 2 * r + 1), &num2).is_le() {
+            r += 1;
+        } else if r > 0 && cmp_limbs(&mul_small(&den, 2 * r - 1), &num2).is_gt() {
+            r -= 1;
+        } else {
+            break;
+        }
+    }
+    let off = i64::try_from(r).map_err(|_| overflow())?;
+    let exact = cmp_limbs(&mul_small(&den, 2 * r), &num2).is_eq();
+    Ok((-off, if exact { 0 } else { 1 }))
+}
+
+const LIMB: u128 = 1_000_000_000;
+
+/// A decimal digit string as base-10^9 limbs, least significant first, without high zero limbs.
+fn limbs(digits: &str) -> Vec<u64> {
+    let b = digits.as_bytes();
+    let mut out: Vec<u64> = b
+        .rchunks(9)
+        .map(|c| c.iter().fold(0u64, |a, d| a * 10 + u64::from(d - b'0')))
+        .collect();
+    while out.last() == Some(&0) {
+        out.pop();
+    }
+    out
+}
+
+fn mul_small(a: &[u64], k: u128) -> Vec<u64> {
+    let mut out = Vec::with_capacity(a.len() + 3);
+    let mut carry = 0u128;
+    for &x in a {
+        let t = u128::from(x) * k + carry;
+        out.push((t % LIMB) as u64);
+        carry = t / LIMB;
+    }
+    while carry > 0 {
+        out.push((carry % LIMB) as u64);
+        carry /= LIMB;
+    }
+    while out.last() == Some(&0) {
+        out.pop();
+    }
+    out
+}
+
+fn cmp_limbs(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    a.len()
+        .cmp(&b.len())
+        .then_with(|| a.iter().rev().cmp(b.iter().rev()))
 }
 
 /// Recording metadata of a capture: the caller's object plus `capture` (series and fingerprint).
@@ -258,6 +324,8 @@ pub(crate) struct Prepared {
     pub setup: Setup,
     pub acquisition_id: String,
     pub metadata: String,
+    /// The acquisition origin: the trigger time floored to whole microseconds, as the server's timestamptz.
+    pub origin_utc_ns: i64,
     pub roles: Vec<PreparedRole>,
 }
 
@@ -359,6 +427,11 @@ pub(crate) fn prepare(c: &CaptureAppend) -> Result<Prepared> {
         ));
     }
     let acq = acquisition_id(c.series_id, c.epoch, c.seq, c.trigger_utc_ns);
+    let origin_utc_ns = c
+        .trigger_utc_ns
+        .div_euclid(1000)
+        .checked_mul(1000)
+        .ok_or_else(|| Error::Invalid("trigger_utc_ns is out of range".into()))?;
     let meta = capture_metadata(c.metadata_json, c.series_id, &setup.fingerprint)?;
     let mut roles = Vec::with_capacity(c.roles.len());
     for (index, (name, _)) in c.roles.iter().enumerate() {
@@ -368,9 +441,21 @@ pub(crate) fn prepare(c: &CaptureAppend) -> Result<Prepared> {
             .find(|r| r.name == *name)
             .expect("checked");
         let m = role_member(&setup.value, name);
-        let rate_hz: f64 = spec.rate_hz.parse().expect("normalized decimal");
-        let quantum: f64 =
-            str_member(m, "quantum").map_or(1.0, |q| q.parse().expect("normalized decimal"));
+        // as the server, which casts both to float8 and starts the recording with its default extractor
+        let float = |what: &str, v: &str| -> Result<f64> {
+            v.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| Error::Invalid(format!("role {name}: {what} {v} is out of range")))
+        };
+        let rate_hz = float("rate_hz", &spec.rate_hz)?;
+        if !(128.0..=200000.0).contains(&rate_hz) {
+            return invalid(format!(
+                "role {name}: rate_hz {} is outside 128..200000 Hz",
+                spec.rate_hz
+            ));
+        }
+        let quantum = str_member(m, "quantum").map_or(Ok(1.0), |q| float("quantum", q))?;
         let (offset_ns, offset_uncertainty_ns) =
             pretrigger_offset(&spec.rate_hz, spec.pretrigger_samples)?;
         // the first sample's time, so that retention can tell a capture recording's age
@@ -396,6 +481,7 @@ pub(crate) fn prepare(c: &CaptureAppend) -> Result<Prepared> {
         setup,
         acquisition_id: acq,
         metadata: meta.to_string(),
+        origin_utc_ns,
         roles,
     })
 }

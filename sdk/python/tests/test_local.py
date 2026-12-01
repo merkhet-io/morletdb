@@ -1,5 +1,6 @@
 """The embedded edition (#351). Needs the morlet-sqlite library: MORLETDB_SQLITE_LIB or a platform wheel; set
 MORLET_SDK_REQUIRE_SQLITE=1 to fail instead of skipping without it."""
+import itertools
 import os
 import sqlite3
 import tempfile
@@ -382,6 +383,13 @@ class CaptureTest(unittest.TestCase):
                 db.append_capture("axis-3", epoch="e", seq=1, trigger_utc_ns=1, trigger_uncertainty_ns=None,
                                   clock_source="daq", trigger_sample=4,
                                   setup='{"roles":{},"roles":{}}', samples={"ia": ia})
+            # SDK errors, never raw Python ones; an unbounded role stops at the largest buffer
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.append(db, 10, self.T + 3 * 10**9, [10**400] + [0.0] * 15)
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.append(db, 10, self.T + 3 * 10**9, itertools.repeat(0.0))
+            with self.assertRaises(morletdb.InvalidInputError):
+                db.capture_fingerprint({"roles": object()})
 
 
 if __name__ == "__main__":

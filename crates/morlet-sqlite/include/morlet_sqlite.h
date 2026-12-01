@@ -99,9 +99,10 @@ int32_t morlet_sqlite_last_retention_json(morlet_sqlite_store *store, char *buf,
 int32_t morlet_sqlite_create_capture_series(morlet_sqlite_store *store, const char *series_id, const char *machine,
                                             const char *kind, const char *provenance_json, int64_t now_ns,
                                             int32_t *created);
-/* One capture, atomically. request_json: series_id, epoch, seq (or null), trigger_utc_ns, trigger_uncertainty_ns
- * (or null), clock_source, trigger_sample, complete, metadata (optional object) and roles: [{"role", "samples": n}],
- * reference role first; samples holds the roles' samples one after the other. written = 0 for an identical retry. */
+/* One capture, atomically. request_json: series_id, epoch, seq (null allowed, never omitted), trigger_utc_ns,
+ * trigger_uncertainty_ns (null allowed, never omitted), clock_source, trigger_sample, complete, metadata (optional
+ * object) and roles: [{"role", "samples": n}], reference role first; samples holds the roles' samples one after the
+ * other. written = 0 for an identical retry. */
 int32_t morlet_sqlite_append_capture(morlet_sqlite_store *store, const char *request_json, const char *setup_json,
                                      const double *samples, size_t n_samples, int64_t received_at_ns,
                                      int32_t *written);

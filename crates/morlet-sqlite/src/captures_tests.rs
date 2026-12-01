@@ -134,6 +134,31 @@ fn fingerprints_and_identifiers_match_the_server() {
         captures::pretrigger_offset("1.5", 1).unwrap(),
         (-666_666_667, 1)
     );
+    // exact beyond 20 decimals and beyond f64 precision, as the server's numeric (expected values from Python's
+    // fractions.Fraction)
+    assert_eq!(
+        captures::pretrigger_offset("1000.000000000000000000000001", 3).unwrap(),
+        (-3_000_000, 1)
+    );
+    assert_eq!(
+        captures::pretrigger_offset("25600.0000000000000000000000000000000000001", 8).unwrap(),
+        (-312_500, 1)
+    );
+    let long = format!("128.{}1", "0".repeat(52));
+    assert_eq!(
+        captures::pretrigger_offset(&long, 4_194_304).unwrap(),
+        (-32_768_000_000_000, 1)
+    );
+    // exactly half way: 10^9 / rate = 5^27 / 2, rounded half up
+    assert_eq!(
+        captures::pretrigger_offset("0.000000000268435456", 1).unwrap(),
+        (-3_725_290_298_461_914_063, 1)
+    );
+    assert!(captures::pretrigger_offset("0.000000000002147483648", 1)
+        .unwrap_err()
+        .to_string()
+        .contains("overflows"));
+    assert!(captures::pretrigger_offset(&format!("1.{}1", "0".repeat(16383)), 1).is_err());
 }
 
 #[test]
@@ -230,7 +255,25 @@ fn invalid_appends_and_rollback_leave_nothing() {
     let short = &b[..31];
     let only: [(&str, &[f64]); 1] = [("ia", &a)];
     let partial: [(&str, &[f64]); 2] = [("ia", &a), ("vib", short)];
+    let x8 = [0.0; 8];
+    let x: [(&str, &[f64]); 1] = [("x", &x8)];
+    let setup = |m: &str| {
+        format!(r#"{{"roles":{{"x":{{{m},"buffer_samples":8,"pretrigger_samples":2}}}}}}"#)
+    };
+    let (slow, fast) = (
+        setup(r#""rate_hz":"127.9""#),
+        setup(r#""rate_hz":"200000.1""#),
+    );
+    let huge = setup(&format!(
+        r#""rate_hz":"1000","quantum":"1{}""#,
+        "0".repeat(400)
+    ));
     let cases: Vec<(CaptureAppend, &str)> = vec![
+        // the server's default extractor takes 128..200000 Hz; a quantum must fit a float8
+        (cap(Some(1), t, &slow, &x), "outside 128..200000"),
+        (cap(Some(1), t, &fast, &x), "outside 128..200000"),
+        (cap(Some(1), t, &huge, &x), "quantum"),
+        (cap(Some(1), i64::MIN, SETUP_B, &x), "out of range"),
         (cap(Some(1), t, SETUP_A, &only), "exactly the roles"),
         (cap(Some(1), t, SETUP_A, &partial), "complete capture needs"),
         (

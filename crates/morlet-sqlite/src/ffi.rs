@@ -636,7 +636,7 @@ pub unsafe extern "C" fn morlet_sqlite_create_capture_series(
 }
 
 /// Appends one capture atomically. `request_json` is an object: `series_id`, `epoch` (strings), `seq` (integer or
-/// null), `trigger_utc_ns` (integer), `trigger_uncertainty_ns` (integer or null), `clock_source`, `trigger_sample`,
+/// null, but present), `trigger_utc_ns` (integer), `trigger_uncertainty_ns` (integer or null, but present), `clock_source`, `trigger_sample`,
 /// `complete` (boolean), `metadata` (object, optional) and `roles`: an array of `{"role": name, "samples": n}`,
 /// the reference role first. `samples` holds every role's samples one after the other, in that order (the counts
 /// add up to `n_samples`). The setup is passed separately as JSON text (`setup_json`), so that duplicate member
@@ -682,8 +682,10 @@ pub unsafe extern "C" fn morlet_sqlite_append_capture(
         }
         let s = |k: &str| obj.get(k).and_then(|v| v.as_str()).ok_or_else(|| bad(k));
         let i = |k: &str| obj.get(k).and_then(|v| v.as_i64()).ok_or_else(|| bad(k));
+        // seq and trigger_uncertainty_ns may be null but must be given, as the server's parameters
         let opt = |k: &str| match obj.get(k) {
-            None | Some(serde_json::Value::Null) => Ok(None),
+            None => Err(bad(k)),
+            Some(serde_json::Value::Null) => Ok(None),
             Some(v) => v.as_i64().map(Some).ok_or_else(|| bad(k)),
         };
         let metadata = match obj.get("metadata") {

@@ -407,6 +407,24 @@ fn a_policy_applied_when_the_reserve_is_reached_makes_room() {
     assert!(s
         .create_recording_and_append("new", 1000.0, "ch", "g", 1.0, &fresh, &x, 32768)
         .is_err());
+    // a capture for a missing series is refused before the policy can make room
+    let x8 = [0.0; 8];
+    let roles: [(&str, &[f64]); 1] = [("x", &x8)];
+    let c = crate::captures::CaptureAppend {
+        series_id: "nope",
+        epoch: "e",
+        seq: Some(1),
+        trigger_utc_ns: crate::now_ns(),
+        trigger_uncertainty_ns: None,
+        clock_source: "daq",
+        trigger_sample: 2,
+        setup_json: r#"{"roles":{"x":{"rate_hz":"1000","buffer_samples":8,"pretrigger_samples":2}}}"#,
+        roles: &roles,
+        complete: true,
+        metadata_json: "{}",
+    };
+    let err = s.append_capture(&c, 1).unwrap_err().to_string();
+    assert!(err.contains("does not exist"), "{err}");
     assert_eq!(
         (ids(&s).len(), logged(&s)),
         (5, 8),

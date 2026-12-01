@@ -183,7 +183,9 @@ comparison. Differences:
 - no row-level security: a file is one owner's;
 - retention deletes recordings by policy ([embedded edition](embedded-edition.md)); a capture's acquisition and
   capture row go with its last recording. A rule with `"match": {"metadata": {"capture": {"series": ...}}}` and
-  `max_count` keeps the last captures of a series (it counts recordings, one per role).
+  `max_count` limits recordings, not captures: each role is one recording, so a series with several roles keeps
+  `max_count / roles` whole captures only when `max_count` is a multiple of the role count; otherwise the oldest kept
+  capture can keep some of its roles.
 
 ## Retention
 

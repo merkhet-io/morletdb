@@ -518,9 +518,30 @@ impl Store {
                 )),
             }
         };
+        // the series' machine; a missing or trend series is refused before anything can make room
+        let series = |conn: &Connection| -> Result<String> {
+            let (machine, kind): (String, String) = conn
+                .query_row(
+                    "SELECT machine, kind FROM capture_series WHERE series_id=?1",
+                    [c.series_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    Error::Invalid(format!("capture series {} does not exist", c.series_id))
+                })?;
+            if kind != "triggered" {
+                return invalid(format!(
+                    "capture series {} is a {kind} series; append_capture takes triggered captures only",
+                    c.series_id
+                ));
+            }
+            Ok(machine)
+        };
         if let Some(r) = settle(&self.conn)? {
             return Ok(r); // a retry never makes room
         }
+        series(&self.conn)?;
         let lengths: Vec<Vec<usize>> = p
             .roles
             .iter()
@@ -558,30 +579,14 @@ impl Store {
         if let Some(r) = settle(&tx)? {
             return Ok(r);
         }
-        let (machine, kind): (String, String) = tx
-            .query_row(
-                "SELECT machine, kind FROM capture_series WHERE series_id=?1",
-                [c.series_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                Error::Invalid(format!("capture series {} does not exist", c.series_id))
-            })?;
-        if kind != "triggered" {
-            return invalid(format!(
-                "capture series {} is a {kind} series; append_capture takes triggered captures only",
-                c.series_id
-            ));
-        }
+        let machine = series(&tx)?;
         tx.execute(
             "INSERT OR IGNORE INTO capture_setups(fingerprint, setup) VALUES (?1, ?2)",
             params![p.setup.fingerprint, p.setup.canonical],
         )?;
-        let origin_utc_ns = c.trigger_utc_ns.div_euclid(1000) * 1000;
         tx.execute(
             "INSERT INTO acquisitions(acquisition_id, machine, origin_utc_ns, metadata) VALUES (?1,?2,?3,?4)",
-            params![p.acquisition_id, machine, origin_utc_ns, p.metadata],
+            params![p.acquisition_id, machine, p.origin_utc_ns, p.metadata],
         )
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
