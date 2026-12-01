@@ -132,6 +132,25 @@ pins=$(psql -d morlet_upgrade_old -c "SELECT count(*) FILTER (WHERE a.attcompres
 read -r pinned total <<<"$pins"
 [ "$total" -gt 0 ] && [ "$pinned" = "$total" ] || { echo "FAIL: $pinned of $total bulk columns pinned to pglz"; exit 1; }
 echo "ok: all $total bulk columns of the existing collections are pinned to pglz"
+# The update to 0.3.21 adds the generated recording end to every existing stream collection (#698).
+ends=$(psql -d morlet_upgrade_old -c "SELECT count(*) FILTER (WHERE e.attgenerated='s')||' '||count(*)
+  FROM pg_class c JOIN pg_attribute k ON k.attrelid=c.oid AND k.attname='checkpoint' AND NOT k.attisdropped
+  LEFT JOIN pg_attribute e ON e.attrelid=c.oid AND e.attname='end_sample' AND NOT e.attisdropped
+  WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+    AND to_regclass(format('public.%I',c.relname||'_chunks')) IS NOT NULL")
+read -r with_end streams <<<"$ends"
+[ "$streams" -gt 0 ] && [ "$with_end" = "$streams" ] || { echo "FAIL: $with_end of $streams stream collections have end_sample"; exit 1; }
+psql -d morlet_upgrade_old <<'SQL'
+DO $$ DECLARE t regclass; bad bigint; BEGIN
+  FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_attribute e ON e.attrelid=c.oid AND e.attname='end_sample'
+      AND e.attgenerated='s' AND NOT e.attisdropped
+      WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' LOOP
+    EXECUTE format('SELECT count(*) FROM %s WHERE end_sample IS DISTINCT FROM (checkpoint->>''end'')::bigint',t) INTO bad;
+    IF bad>0 THEN RAISE EXCEPTION '%: % recordings with end_sample unlike the checkpoint',t,bad; END IF;
+  END LOOP;
+END $$;
+SQL
+echo "ok: all $streams stream collections have end_sample, equal to the checkpoint's end"
 
 psql -d morlet_upgrade_old <<'SQL'
 -- Legacy collections keep float8[] chunks and accept appends and identical replays.

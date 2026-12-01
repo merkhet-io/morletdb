@@ -197,6 +197,28 @@ measured with pglz) stay valid (#280):
 
 Measurement on PostgreSQL 19rc1 and 17.11: [evaluation/toast_compression](../evaluation/toast_compression/RESULTS.md).
 
+## Recording end column (SQL 0.3.21)
+
+A recording's end is the `end` of its `checkpoint`. The checkpoint also carries the extractor's carry-over samples,
+so reading that one key detoasts and decompresses a few kB per recording, and functions that scan a whole collection
+spent most of their time doing so (#698). From SQL 0.3.21 the recordings table also has `end_sample bigint GENERATED
+ALWAYS AS ((checkpoint->>'end')::bigint) STORED`:
+
+- `morlet_create_stream_collection` creates it as the last column. It cannot drift from the checkpoint, and inserts
+  and updates never name it.
+- `ALTER EXTENSION pg_morlet UPDATE` to 0.3.21 adds it to every existing stream collection. Adding a stored generated
+  column **rewrites each recordings table once**, under an exclusive lock: plan the update for a quiet moment on large
+  collections (the chunk tables are not touched). The updating role must own the tables, as for the 0.3.6 update.
+- `morlet_add_recording_end(collection)` adds it to one collection without it, for example after restoring a dump of
+  an older version into a database where 0.3.21 is installed, and returns false when it is already there.
+- `morlet_collection_status`, `morlet_collection_storage`, `morlet_coverage` and `morlet_latest_per_stream` read the
+  column when the collection has it and the checkpoint otherwise, with the same results. Clients that read
+  `checkpoint->>'end'` keep working.
+- A client that copies every column of a recording (`SELECT *`) sees one more column. It must not insert it.
+- Tests: `recording_end_column_follows_the_checkpoint` (with and without the column, re-adding it, appends, a
+  conflicting column of the same name) and the upgrade tests (every upgraded collection has the column, equal to the
+  checkpoint).
+
 ## What PostgreSQL 19 adds for MorletDB
 
 A development review of the 19.0 release notes against pg_morlet ([evaluation/pg19_features](../evaluation/pg19_features/README.md)):

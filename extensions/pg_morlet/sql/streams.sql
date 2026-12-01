@@ -34,7 +34,8 @@ BEGIN
     channel text NOT NULL, unit text NOT NULL,
     metadata jsonb NOT NULL CHECK(jsonb_typeof(metadata)=''object''),
     checkpoint jsonb NOT NULL,
-    sample_quantum float8 NOT NULL DEFAULT 1 CHECK(sample_quantum>0 AND sample_quantum<''Infinity''))',schema_name,collection_name);
+    sample_quantum float8 NOT NULL DEFAULT 1 CHECK(sample_quantum>0 AND sample_quantum<''Infinity''),
+    end_sample bigint GENERATED ALWAYS AS ((checkpoint->>''end'')::bigint) STORED)',schema_name,collection_name);
   EXECUTE format('CREATE TABLE %I.%I (
     recording_id text NOT NULL REFERENCES %I.%I(recording_id) ON DELETE CASCADE,
     start_sample bigint NOT NULL CHECK(start_sample>=0),
@@ -48,6 +49,37 @@ BEGIN
     PRIMARY KEY(recording_id,start_sample))',schema_name,collection_name||'_segments',schema_name,collection_name);
   RETURN format('%I.%I',schema_name,collection_name)::regclass;
 END $$;
+
+-- A recording's end, the checkpoint's "end", is also a stored generated column, end_sample (SQL 0.3.21, #698): the
+-- checkpoint carries the extractor's carry-over buffer, so reading one key of it detoasts a few kB per recording,
+-- which dominated functions that scan a collection. The column cannot drift from the checkpoint. The extension update
+-- adds it to every existing collection; this function adds it to one created or restored without it (it rewrites
+-- the table). Returns false when the column is already there.
+CREATE FUNCTION public.morlet_add_recording_end(collection regclass)
+RETURNS boolean LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE g "char";
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=collection AND attname='checkpoint' AND NOT attisdropped) THEN
+    RAISE EXCEPTION '% is not a stream collection',collection;
+  END IF;
+  SELECT attgenerated INTO g FROM pg_attribute WHERE attrelid=collection AND attname='end_sample' AND NOT attisdropped;
+  IF FOUND THEN
+    IF g<>'s' THEN RAISE EXCEPTION '% has an end_sample column that is not the generated recording end',collection; END IF;
+    RETURN false;
+  END IF;
+  EXECUTE format('ALTER TABLE %s ADD COLUMN end_sample bigint GENERATED ALWAYS AS ((checkpoint->>''end'')::bigint) STORED',
+    collection);
+  RETURN true;
+END $$;
+
+-- The SQL expression of a recording's end for queries that scan a collection: the generated column when the
+-- collection has it, else the checkpoint (same value, slower). alias is '' or a table alias with its dot.
+CREATE FUNCTION public.morlet_recording_end_sql(collection regclass,alias text)
+RETURNS text LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=collection AND attname='end_sample'
+      AND attgenerated='s' AND NOT attisdropped)
+    THEN alias||'end_sample' ELSE format('(%scheckpoint->>''end'')::bigint',alias) END
+$$;
 
 -- TOAST compression of the stored samples and everything derived from them is pinned to pglz (#280).
 -- PostgreSQL 19 changes default_toast_compression to lz4; without a pin, storage on 19 would differ from
@@ -808,7 +840,7 @@ RETURNS TABLE(recording_id text,sample_rate_hz float8,channel text,unit text,sta
   end_time timestamptz,samples float8[],sample_count bigint,min float8,max float8,mean float8,rms float8,note text)
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE rel record; r record; matching bigint; lo bigint; chunk_end bigint; st record; t numeric; pick text;
-  ids text[];
+  ids text[]; ends text;
 BEGIN
   IF collection IS NULL OR n IS NULL OR metadata_filter IS NULL OR max_recordings IS NULL THEN
     RAISE EXCEPTION 'collection, n, metadata_filter and max_recordings must not be NULL';
@@ -823,12 +855,13 @@ BEGIN
   SELECT * INTO rel FROM public.morlet_stream_relations(collection);
   IF n=0 AND NOT rel.encoded THEN RAISE EXCEPTION 'n = 0 (chunk statistics) needs a collection with encoded chunks'; END IF;
   -- the recordings to read: every matching recording with samples, or (stream_keys) the newest of each stream
+  ends:=public.morlet_recording_end_sql(collection,'t.');
   pick:=CASE WHEN stream_keys IS NULL THEN format('SELECT t.* FROM %s t WHERE t.metadata @> $1
-      AND coalesce((t.checkpoint->>''end'')::bigint,0)>0',collection)
+      AND coalesce(%s,0)>0',collection,ends)
     ELSE format('SELECT DISTINCT ON (ARRAY(SELECT t.metadata->>k FROM unnest($2) k)) t.* FROM %s t
-      WHERE t.metadata @> $1 AND coalesce((t.checkpoint->>''end'')::bigint,0)>0
+      WHERE t.metadata @> $1 AND coalesce(%s,0)>0
       ORDER BY ARRAY(SELECT t.metadata->>k FROM unnest($2) k),public.morlet_recording_start_ns(t.metadata) DESC NULLS LAST,
-        t.recording_id DESC',collection) END;
+        t.recording_id DESC',collection,ends) END;
   -- chosen once, at most max_recordings + 1 of them, so an oversized call holds no more than that; the reads below
   -- use the same recordings. Only for the error are all matches counted.
   EXECUTE format('SELECT array_agg(x.recording_id ORDER BY x.recording_id) FROM (SELECT y.recording_id FROM (%s) y
@@ -1087,7 +1120,7 @@ RETURNS TABLE(window_size integer,recordings bigint,raw_samples bigint,envelopes
   envelope_bytes bigint,probe_table_bytes bigint,probe_index_bytes bigint)
 LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE rels record; env regclass; probes regclass; w integer; n_rec bigint; n_samples bigint; mem record;
-  forgotten text;
+  forgotten text; ends text;
 BEGIN
   SELECT * INTO rels FROM public.morlet_stream_relations(collection);
   SELECT * INTO mem FROM public.morlet_memory_relations(collection);
@@ -1102,7 +1135,8 @@ BEGIN
       FROM %s o WHERE o.recording_id=b.recording_id AND o.end_sample>b.f)) x),0)',mem.episodes) END;
   SELECT to_regclass(format('%I.%I',ns.nspname,cl.relname||'_envelopes')) INTO env
     FROM pg_class cl JOIN pg_namespace ns ON ns.oid=cl.relnamespace WHERE cl.oid=collection;
-  EXECUTE format('SELECT count(*),coalesce(sum((checkpoint->>''end'')::bigint),0)::bigint FROM %s',collection) INTO n_rec,n_samples;
+  ends:=public.morlet_recording_end_sql(collection,'r.');
+  EXECUTE format('SELECT count(*),coalesce(sum(%s),0)::bigint FROM %s r',ends,collection) INTO n_rec,n_samples;
   row_security:=public.morlet_row_security_enabled(collection);
   recordings:=n_rec; raw_samples:=n_samples;
   recordings_bytes:=pg_total_relation_size(collection);
@@ -1115,10 +1149,10 @@ BEGIN
     EXECUTE format('SELECT count(*) FROM %s WHERE window_size=$1',env) INTO envelopes USING w;
     -- f: the end of a recording's last window (0 without one), e: its end.
     EXECUTE format('WITH last AS (SELECT recording_id,max(start_sample) s FROM %s WHERE window_size=$1 GROUP BY 1),
-        b AS (SELECT r.recording_id,l.s,coalesce(l.s+$1,0) AS f,coalesce((r.checkpoint->>''end'')::bigint,0) AS e
+        b AS (SELECT r.recording_id,l.s,coalesce(l.s+$1,0) AS f,coalesce(%s,0) AS e
           FROM %s r LEFT JOIN last l ON l.recording_id=r.recording_id)
       SELECT count(*) FILTER (WHERE b.s IS NULL),coalesce(sum(greatest(0,b.e-b.f)-%s),0)::bigint FROM b',
-      env,collection,forgotten)
+      env,ends,collection,forgotten)
       INTO recordings_without_envelopes,unbuilt_samples USING w;
     probes:=public.morlet_envelope_probe_relation(collection,w);
     IF probes IS NULL THEN
@@ -1134,8 +1168,8 @@ BEGIN
   IF NOT FOUND THEN
     window_size:=NULL; envelopes:=0; recordings_without_envelopes:=n_rec; unbuilt_samples:=n_samples;
     IF mem.episodes IS NOT NULL THEN
-      EXECUTE format('WITH b AS (SELECT r.recording_id,0::bigint AS f,coalesce((r.checkpoint->>''end'')::bigint,0) AS e
-        FROM %s r) SELECT coalesce(sum(b.e-%s),0)::bigint FROM b',collection,forgotten) INTO unbuilt_samples;
+      EXECUTE format('WITH b AS (SELECT r.recording_id,0::bigint AS f,coalesce(%s,0) AS e
+        FROM %s r) SELECT coalesce(sum(b.e-%s),0)::bigint FROM b',ends,collection,forgotten) INTO unbuilt_samples;
     END IF;
     probe_rows:=NULL; probe_backlog:=NULL; probe_table_bytes:=NULL; probe_index_bytes:=NULL;
     RETURN NEXT;
@@ -1150,7 +1184,8 @@ LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE relations record; n bigint; total bigint; r bigint; c bigint; g bigint; e bigint; envelopes regclass;
 BEGIN
   SELECT * INTO relations FROM public.morlet_stream_relations(collection);
-  EXECUTE format('SELECT count(*),coalesce(sum((checkpoint->>''end'')::bigint),0)::bigint FROM %s',collection)
+  EXECUTE format('SELECT count(*),coalesce(sum(%s),0)::bigint FROM %s',
+    public.morlet_recording_end_sql(collection,''),collection)
     INTO recordings,n;
   SELECT to_regclass(format('%I.%I',ns.nspname,cl.relname||'_envelopes')) INTO envelopes
     FROM pg_class cl JOIN pg_namespace ns ON ns.oid=cl.relnamespace WHERE cl.oid=collection;
@@ -4488,8 +4523,8 @@ BEGIN
   END IF;
   -- A sample's level is the lowest level of the episodes that contain it (0 without an episode): rows are removed
   -- only where no overlapping episode at a lower level still needs them.
-  RETURN QUERY EXECUTE format('WITH r AS (SELECT t.recording_id,int8multirange(int8range(0,(t.checkpoint->>''end'')::bigint)) AS f
-      FROM %1$s t WHERE ($1::text[] IS NULL OR t.recording_id=ANY($1)) AND coalesce((t.checkpoint->>''end'')::bigint,0)>0),
+  RETURN QUERY EXECUTE format('WITH r AS (SELECT t.recording_id,int8multirange(int8range(0,%7$s)) AS f
+      FROM %1$s t WHERE ($1::text[] IS NULL OR t.recording_id=ANY($1)) AND coalesce(%7$s,0)>0),
     st AS (SELECT c.recording_id,range_agg(int8range(c.start_sample,c.start_sample+%3$s)) AS m FROM %2$s c
       WHERE c.recording_id IN (SELECT r.recording_id FROM r) GROUP BY 1),
     w AS (%4$s), e AS (%5$s),
@@ -4509,7 +4544,8 @@ BEGIN
       UNION ALL SELECT p.recording_id,''gone'',p.rest*p.l4-p.stored FROM p
       UNION ALL SELECT p.recording_id,''missing'',p.rest*(p.l0+p.l1)-p.stored FROM p)
     SELECT s.recording_id,lower(x),upper(x),s.state,CASE WHEN s.state=''searchable'' THEN %6$s END
-    FROM s CROSS JOIN LATERAL unnest(s.m) x ORDER BY 1,2',collection,rel.chunks,rel.count_expr,w_sql,e_sql,n_sql)
+    FROM s CROSS JOIN LATERAL unnest(s.m) x ORDER BY 1,2',collection,rel.chunks,rel.count_expr,w_sql,e_sql,n_sql,
+    public.morlet_recording_end_sql(collection,'t.'))
     USING recording_ids,window_size;
 END $$;
 

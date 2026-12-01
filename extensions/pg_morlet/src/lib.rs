@@ -3001,6 +3001,88 @@ SET LOCAL ROLE xm_reader"#,
     }
 
     #[pg_test]
+    fn recording_end_column_follows_the_checkpoint() {
+        // #698: end_sample is the checkpoint's end as a stored generated column; the functions that scan a
+        // collection read it, and answer the same from the checkpoint when a collection lacks it.
+        serialize_shared_ddl();
+        envelope_fixture(); // 3 recordings x 16,384 samples
+        Spi::run(
+            "SELECT morlet_build_envelopes('env',r,2048,1024,3) FROM unnest(ARRAY['A','B','C']) r",
+        )
+        .unwrap();
+        let same = || {
+            Spi::get_one::<bool>(
+                "SELECT bool_and(end_sample IS NOT DISTINCT FROM (checkpoint->>'end')::bigint) FROM env",
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert!(same());
+        let answers = || {
+            Spi::get_one::<String>(
+                "SELECT concat_ws(' | ',
+                   (SELECT string_agg(x::text,',' ORDER BY x::text) FROM morlet_collection_status('env') x),
+                   (SELECT string_agg(row(x.recordings,x.samples,x.original_float64_bytes)::text,',')
+                      FROM morlet_collection_storage('env') x),
+                   (SELECT string_agg(x::text,',' ORDER BY x::text) FROM morlet_coverage('env') x),
+                   (SELECT string_agg(x::text,',' ORDER BY x::text)
+                      FROM morlet_latest_per_stream('env',NULL,1) x))",
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let with_column = answers();
+        assert!(with_column.contains("49152"), "{with_column}");
+        // without the column (a collection restored from an older dump): the same answers, from the checkpoint
+        Spi::run("ALTER TABLE env DROP COLUMN end_sample").unwrap();
+        assert_eq!(
+            Spi::get_one::<String>("SELECT morlet_recording_end_sql('env','r.')").unwrap(),
+            Some("(r.checkpoint->>'end')::bigint".into())
+        );
+        assert_eq!(answers(), with_column);
+        assert_eq!(
+            Spi::get_one::<bool>("SELECT morlet_add_recording_end('env')").unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            Spi::get_one::<bool>("SELECT morlet_add_recording_end('env')").unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            Spi::get_one::<String>("SELECT morlet_recording_end_sql('env','r.')").unwrap(),
+            Some("r.end_sample".into())
+        );
+        assert!(same());
+        assert_eq!(answers(), with_column);
+        // it follows every checkpoint write, including appends
+        Spi::run("SELECT morlet_append_chunk('env','A',16384,array_fill(0.5::float8,ARRAY[512]))")
+            .unwrap();
+        assert!(same());
+        assert_eq!(
+            Spi::get_one::<i64>("SELECT end_sample FROM env WHERE recording_id='A'").unwrap(),
+            Some(16896)
+        );
+        // a column of that name that is not the generated end is refused, and not read
+        Spi::run(
+            "ALTER TABLE env DROP COLUMN end_sample; ALTER TABLE env ADD COLUMN end_sample bigint",
+        )
+        .unwrap();
+        assert_eq!(
+            Spi::get_one::<String>("SELECT morlet_recording_end_sql('env','')").unwrap(),
+            Some("(checkpoint->>'end')::bigint".into())
+        );
+        Spi::run(
+            "DO $$ BEGIN
+               PERFORM morlet_add_recording_end('env');
+               RAISE EXCEPTION 'a foreign end_sample column was accepted';
+             EXCEPTION WHEN raise_exception THEN
+               IF SQLERRM NOT LIKE '%not the generated recording end%' THEN RAISE; END IF;
+             END $$",
+        )
+        .unwrap();
+    }
+
+    #[pg_test]
     fn envelope_functions_match_the_core_definition() {
         assert_eq!(
             Spi::get_one::<String>("SELECT morlet_envelope_version()")

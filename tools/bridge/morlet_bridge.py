@@ -129,7 +129,9 @@ class Bridge:
             sql.Identifier(rel["nspname"], rel["relname"])), (recording,))
         if not row:
             raise ValueError("source recording unavailable")
-        spec = json.loads(json.dumps({k: v for k, v in row.items() if k != "checkpoint"}, default=str))
+        # the checkpoint and its generated end column (SQL 0.3.21, #698) are progress, not specification
+        spec = json.loads(json.dumps({k: v for k, v in row.items() if k not in ("checkpoint", "end_sample")},
+                                     default=str))
         axis = self.one("SELECT public.morlet_time_axis_version(%s::regclass, %s) AS v",
                         (rel["qualified"], recording))["v"]
         return rel["qualified"], spec, axis, self._revision(rel["qualified"], recording), int(row["checkpoint"]["end"])
