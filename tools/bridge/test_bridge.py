@@ -146,6 +146,25 @@ class Database(DatabaseBase):
         with self.assertRaises(self.psycopg.errors.CheckViolation):
             self.c.execute("UPDATE morlet_bridge.ledger SET sample_count = 1000")
 
+    def test_the_generated_end_is_not_specification(self):
+        # #698: end_sample is progress. A source registered with it (an earlier bridge after the extension update)
+        # stays usable; a plain column of the same name would be specification.
+        spec = self.b.one("SELECT specification FROM morlet_bridge.sources WHERE source_id = %s", (self.sid,))
+        self.assertNotIn("end_sample", spec["specification"])
+        self.c.execute("UPDATE morlet_bridge.sources SET specification = specification || '{\"end_sample\": 0}'")
+        self.append("a", 1024)
+        with self.b.transaction():
+            self.b.publish(self.sid, 0, 1024)
+        with self.b.transaction():
+            self.assertEqual(self.b.register("public.signals", "a", "pump-A", "vib-x", 1024), self.sid)
+        if self.scalar("SELECT count(*) FROM pg_attribute WHERE attrelid = 'signals'::regclass "
+                       "AND attname = 'end_sample' AND attgenerated = 's'"):
+            self.c.execute("ALTER TABLE signals DROP COLUMN end_sample")
+            self.c.execute("ALTER TABLE signals ADD COLUMN end_sample bigint")
+            with self.assertRaisesRegex(ValueError, "specification or time axis changed"):
+                with self.b.transaction():
+                    self.b.publish(self.sid, 1024, 2048)
+
     def test_partial_misaligned_and_outside_publications_are_refused(self):
         self.append("a", 1024)
         for start, end in ((0, 512), (512, 1536), (0, 2048), (2048, 3072)):

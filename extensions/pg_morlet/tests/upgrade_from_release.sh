@@ -287,15 +287,17 @@ echo "ok: all $total bulk columns of the existing collections are pinned to pglz
 ends=$(psql -d morlet_upgrade_rel_old -c "SELECT count(*) FILTER (WHERE e.attgenerated='s')||' '||count(*)
   FROM pg_class c JOIN pg_attribute k ON k.attrelid=c.oid AND k.attname='checkpoint' AND NOT k.attisdropped
   LEFT JOIN pg_attribute e ON e.attrelid=c.oid AND e.attname='end_sample' AND NOT e.attisdropped
-  WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
-    AND to_regclass(format('public.%I',c.relname||'_chunks')) IS NOT NULL")
+  WHERE c.relkind IN ('r','p') AND NOT c.relispartition
+    AND EXISTS(SELECT 1 FROM pg_constraint f JOIN pg_class x ON x.oid=f.conrelid WHERE f.contype='f'
+      AND f.confrelid=c.oid AND x.relnamespace=c.relnamespace AND x.relname=c.relname||'_chunks')")
 read -r with_end streams <<<"$ends"
 [ "$streams" -gt 0 ] && [ "$with_end" = "$streams" ] || { echo "FAIL: $with_end of $streams stream collections have end_sample"; exit 1; }
 psql -d morlet_upgrade_rel_old <<'SQL'
 DO $$ DECLARE t regclass; bad bigint; BEGIN
   FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_attribute e ON e.attrelid=c.oid AND e.attname='end_sample'
       AND e.attgenerated='s' AND NOT e.attisdropped
-      WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' LOOP
+      WHERE c.relkind IN ('r','p') AND NOT c.relispartition LOOP
+    IF NOT public.morlet_recording_end_valid(t) THEN RAISE EXCEPTION '%: end_sample is not the generated end',t; END IF;
     EXECUTE format('SELECT count(*) FROM %s WHERE end_sample IS DISTINCT FROM (checkpoint->>''end'')::bigint',t) INTO bad;
     IF bad>0 THEN RAISE EXCEPTION '%: % recordings with end_sample unlike the checkpoint',t,bad; END IF;
   END LOOP;

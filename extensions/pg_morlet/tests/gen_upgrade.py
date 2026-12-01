@@ -6,8 +6,8 @@ script is stale)
 morlet_create_capture_series, morlet_append_capture, morlet_list_captures, morlet_capture_gaps, morlet_compare_capture
 and morlet_capture_fingerprint, with their helpers and the Rust function that validates a setup and writes its RFC 8785
 canonical JSON. It replaces morlet_enable_row_security, which covers the three capture tables. It also adds the
-recording end as a stored generated column, end_sample (#698): new functions morlet_add_recording_end and
-morlet_recording_end_sql; morlet_create_stream_collection creates it, and the functions that scan a collection
+recording end as a stored generated column, end_sample (#698): new functions morlet_add_recording_end,
+morlet_recording_end_valid and morlet_recording_end_sql; morlet_create_stream_collection creates it, and the functions that scan a collection
 (morlet_latest_per_stream, morlet_collection_status, morlet_collection_storage, morlet_coverage) read it. Everything is
 taken verbatim from the generated schema, so tests/upgrade.sh and tests/upgrade_from_release.sh find an upgraded
 catalog equal to a fresh 0.3.21 installation. One table change: the update adds end_sample to every existing stream
@@ -30,21 +30,23 @@ assert "default_version = '0.3.21'" in control, "control file"
 
 C_FUNCTIONS = ("morlet_capture_setup_canonical",)
 # In dependency order: SQL-language functions are checked when they are created.
-NEW = ("morlet_add_recording_end", "morlet_recording_end_sql",
+NEW = ("morlet_recording_end_valid", "morlet_add_recording_end", "morlet_recording_end_sql",
        "morlet_capture_fingerprint", "morlet_capture_digest", "morlet_enable_captures", "morlet_capture_relations",
        "morlet_create_capture_series", "morlet_append_capture", "morlet_capture_sequence_sql", "morlet_list_captures",
        "morlet_capture_gaps", "morlet_capture_indicators", "morlet_compare_capture")
 REPLACED = ("morlet_enable_row_security", "morlet_create_stream_collection", "morlet_latest_per_stream",
             "morlet_collection_status", "morlet_collection_storage", "morlet_coverage")
-# After the functions: every existing stream collection (a checkpoint column and a chunk table, as the 0.3.6 update
-# found them) gets the generated end column.
+# After the functions: every existing stream collection gets the generated end column. A stream collection has a
+# checkpoint column and a <name>_chunks table in its schema whose foreign key references it (an unrelated table that
+# merely shares the names is left alone).
 ADD_END = ("""DO $$
 DECLARE t regclass;
 BEGIN
   FOR t IN SELECT p.oid::regclass FROM pg_catalog.pg_class p
     WHERE p.relkind IN ('r','p')
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=p.oid AND a.attname='checkpoint' AND NOT a.attisdropped)
-      AND EXISTS(SELECT 1 FROM pg_catalog.pg_class k WHERE k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
+      AND EXISTS(SELECT 1 FROM pg_catalog.pg_constraint f JOIN pg_catalog.pg_class k ON k.oid=f.conrelid
+        WHERE f.contype='f' AND f.confrelid=p.oid AND k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
       AND NOT p.relispartition
     ORDER BY 1
   LOOP
