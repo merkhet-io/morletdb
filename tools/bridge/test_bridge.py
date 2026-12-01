@@ -148,10 +148,12 @@ class Database(DatabaseBase):
 
     def test_the_generated_end_is_not_specification(self):
         # #698: end_sample is progress. A source registered with it (an earlier bridge after the extension update)
-        # stays usable; a plain column of the same name would be specification. Only from SQL 0.3.21.
+        # stays usable; a plain column of the same name would be specification. Before SQL 0.3.21 the collection
+        # gets the same column here: the bridge leaves out every stored generated column, whatever the SQL version.
         if not self.scalar("SELECT count(*) FROM pg_attribute WHERE attrelid = 'signals'::regclass "
                            "AND attname = 'end_sample' AND attgenerated = 's'"):
-            self.skipTest("the extension has no generated recording end (SQL before 0.3.21)")
+            self.c.execute("ALTER TABLE signals ADD COLUMN end_sample bigint "
+                           "GENERATED ALWAYS AS ((checkpoint->>'end')::bigint) STORED")
         spec = self.b.one("SELECT specification FROM morlet_bridge.sources WHERE source_id = %s", (self.sid,))
         self.assertNotIn("end_sample", spec["specification"])
         self.c.execute("UPDATE morlet_bridge.sources SET specification = specification || '{\"end_sample\": 0}'")
