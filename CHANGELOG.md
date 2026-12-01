@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Capture series choose their feature extractor (SQL 0.3.21, #697).** `morlet_create_capture_series` takes an
+  optional `extractor`: `morlet-energy-v1` (the default, as before) or `none`. A `none` series stores raw samples
+  only: no feature segments and a small checkpoint, so appends are faster and need less storage. Envelopes and
+  comparisons work the same. The extractor is part of the series: an identical call returns false and another one is
+  refused. Rates outside 128..200,000 Hz are now refused before anything is written, for every capture series
+  (stream recordings keep their own ranges per extractor).
 - **Recording end as a generated column (SQL 0.3.21, #698).** Recordings tables gain `end_sample`, the checkpoint's
   `end` as a stored generated column. `morlet_collection_status`, `morlet_collection_storage`, `morlet_coverage` and
   `morlet_latest_per_stream` read it instead of decompressing every recording's checkpoint, which carries the

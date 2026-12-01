@@ -124,7 +124,7 @@ grid only jitters, [time anchors](clock-drift.md) can record the timing, as for 
 | Function | Does |
 |---|---|
 | `morlet_enable_captures(collection)` | Creates the series, setup and capture companion tables (needs acquisitions). Row-level security follows the collection's, in both enablement orders, as for every companion table. |
-| `morlet_create_capture_series(collection, series_id, machine, kind, provenance)` | Idempotent; a conflicting retry fails. |
+| `morlet_create_capture_series(collection, series_id, machine, kind, provenance, extractor)` | Idempotent; a conflicting retry fails. `extractor` is fixed per series: `morlet-energy-v1` (default) stores feature segments for segment search; `none` stores raw samples only, for faster appends and less storage (#697). Envelopes can be built for either. |
 | `morlet_append_capture(collection, series_id, epoch, seq, trigger_utc_ns, trigger_uncertainty_ns, clock_source, trigger_sample, setup, roles, samples, complete)` | One transaction: stores the setup if new, then creates the acquisition, one recording per role (with its own rate and length), the memberships with their offsets, the samples (one append per role, all in this transaction) and the capture row. An identical retry returns false; a conflicting one fails; an interrupted call leaves nothing. |
 | `morlet_list_captures(collection, series_id, t_from, t_to, fingerprint, only_complete, limit)` | Captures in time order, with gap markers. |
 | `morlet_capture_gaps(collection, series_id, t_from, t_to)` | Missed ranges per epoch, and unknown spans. |
@@ -179,6 +179,8 @@ the Python SDK (`LocalStore.create_capture_series`, `append_capture`, `list_capt
 `compare_capture`, `capture_fingerprint`), with the server's rules for validation, IDs, offsets, retries, gaps and
 comparison. Differences:
 - duplicate member names in a setup are refused (the server's `jsonb` cannot see them);
+- the embedded edition stores no feature segments, like a server series with extractor `none`, so its series take no
+  extractor;
 - `compare_capture` has no bands yet;
 - no row-level security: a file is one owner's;
 - retention deletes recordings by policy ([embedded edition](embedded-edition.md)); a capture's acquisition and
@@ -201,7 +203,7 @@ Experimental (see [api-stability.md](api-stability.md)); the changelog lists eve
 ```sql
 morlet_enable_captures(collection regclass) RETURNS void
 morlet_create_capture_series(collection regclass, series_id text, machine text, kind text,
-  provenance jsonb DEFAULT '{}') RETURNS boolean
+  provenance jsonb DEFAULT '{}', extractor text DEFAULT 'morlet-energy-v1') RETURNS boolean
 morlet_append_capture(collection regclass, series_id text, epoch text, seq bigint, trigger_utc_ns bigint,
   trigger_uncertainty_ns bigint, clock_source text, trigger_sample bigint, setup jsonb, roles text[],
   samples bytea[], complete boolean, metadata jsonb DEFAULT '{}') RETURNS boolean
@@ -219,7 +221,7 @@ morlet_capture_fingerprint(setup jsonb) RETURNS text
 ```
 
 **Tables.** `morlet_enable_captures` needs acquisitions (`morlet_enable_acquisitions`) and encoded chunks, and creates
-`<c>_capture_series` (`series_id`, `machine`, `kind`, `provenance`, `created_by`, `created_at`),
+`<c>_capture_series` (`series_id`, `machine`, `kind`, `provenance`, `extractor`, `created_by`, `created_at`),
 `<c>_capture_setups` (`fingerprint` primary key, `setup`; a check recomputes the fingerprint from the setup) and
 `<c>_captures` (the columns of the table above plus `reference_role`), with unique `(series_id, epoch, seq)`, unique
 `(series_id, trigger_utc_ns)` where `seq` is NULL, and indexes on `(series_id, trigger_utc_ns)` and
@@ -255,8 +257,8 @@ the role. Neither is ever parsed.
 **Append.** One transaction, in this order: validate; look the key up and compare (see retries); store the setup if
 it is new; create the acquisition (machine from the series, `origin_utc` the trigger time floored to the
 microsecond); one recording per role with the setup's rate, `channel` (default: the role), `unit` (default empty) and
-`quantum` (default 1), with the default extractor, so rates outside 128 Hz..200 kHz are refused by the existing
-validation; one membership per role; the samples per role through `morlet_append_chunks_raw` (the ordinary append
+`quantum` (default 1), with the series' extractor (rates outside 128 Hz..200 kHz are refused before anything is
+written, for every capture series); one membership per role; the samples per role through `morlet_append_chunks_raw` (the ordinary append
 rules, not the synchronous group); then the capture row. Any error leaves nothing.
 - **Reference role and offsets.** `roles[1]` is the reference role, stored as `reference_role`; `trigger_sample` must
   equal its `pretrigger_samples`. Each role's `offset_ns` is minus `pretrigger_samples / rate_hz` in nanoseconds,
