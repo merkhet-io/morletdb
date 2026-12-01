@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Capture comparison caches indicators (SQL 0.3.21, #699).** `morlet_compare_capture` computes each recording's
-  indicators once per band set and stores them in a new companion table, `<c>_capture_indicators`, keyed by the
+  indicators once per band set and stores them in a new companion table, `<c>_cap_indicators`, keyed by the
   recording's end. Later comparisons read them instead of decoding every history capture again, and the values are
   identical bit for bit. A cached row is used only while the recording's end is unchanged. Collections with memory
   levels do not use the cache. A role or transaction that cannot write (read-only, no `INSERT`, row security)

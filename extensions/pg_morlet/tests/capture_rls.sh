@@ -44,11 +44,11 @@ SELECT morlet_enable_row_security('sig');
 $after
 GRANT USAGE ON SCHEMA public TO morlet_caprls_a, morlet_caprls_v;
 GRANT SELECT,INSERT,UPDATE ON sig, sig_chunks, sig_segments, sig_acq, sig_acq_channels,
-  sig_capture_series, sig_capture_setups, sig_captures, sig_capture_indicators TO morlet_caprls_a, morlet_caprls_v;
+  sig_capture_series, sig_capture_setups, sig_captures, sig_cap_indicators TO morlet_caprls_a, morlet_caprls_v;
 SQL
   expect "$order: the four capture tables follow row security" '^4$' "$(psql -d "$DB" -c "SELECT count(*) FROM pg_policy p
     JOIN pg_class c ON c.oid=p.polrelid WHERE p.polname='morlet_follows_recording' AND c.relrowsecurity
-      AND c.relname IN ('sig_capture_series','sig_capture_setups','sig_captures','sig_capture_indicators')")"
+      AND c.relname IN ('sig_capture_series','sig_capture_setups','sig_captures','sig_cap_indicators')")"
 
   # Tenant v stores a capture as a non-owner.
   expect "$order: v creates its series" '^t$' "$(as morlet_caprls_v "SELECT morlet_create_capture_series('sig','v-axis','M','triggered','{\"serial\":\"V1\"}')")"
@@ -58,17 +58,17 @@ SQL
   vacq=$(psql -d "$DB" -c "SELECT acquisition_id FROM sig_captures WHERE series_id='v-axis'")
   # Comparing fills v's indicator cache (#699), which follows v's recording.
   expect "$order: v compares its capture" '^4$' "$(as morlet_caprls_v "SELECT count(*) FROM morlet_compare_capture('sig','$vacq')")"
-  expect "$order: v's indicators are cached" '^1$' "$(as morlet_caprls_v "SELECT count(*) FROM sig_capture_indicators")"
-  vrec=$(psql -d "$DB" -c "SELECT recording_id FROM sig_capture_indicators")
+  expect "$order: v's indicators are cached" '^1$' "$(as morlet_caprls_v "SELECT count(*) FROM sig_cap_indicators")"
+  vrec=$(psql -d "$DB" -c "SELECT recording_id FROM sig_cap_indicators")
 
   # Tenant a sees none of it, directly or through the functions.
   expect "$order: hidden from a (direct SELECT)" '^0/0/0$' "$(as morlet_caprls_a "SELECT (SELECT count(*) FROM sig_capture_series)||'/'||(SELECT count(*) FROM sig_capture_setups)||'/'||(SELECT count(*) FROM sig_captures)")"
   expect "$order: hidden from a (list)" '^0$' "$(as morlet_caprls_a "SELECT count(*) FROM morlet_list_captures('sig','v-axis',0,9223372036854775807)")"
   expect "$order: hidden from a (gaps)" '^0$' "$(as morlet_caprls_a "SELECT count(*) FROM morlet_capture_gaps('sig','v-axis',0,9223372036854775807)")"
   expect "$order: hidden from a (compare)" 'does not exist or is not visible' "$(as morlet_caprls_a "SELECT * FROM morlet_compare_capture('sig','$vacq')")"
-  expect "$order: v's cached indicators are hidden from a" '^0$' "$(as morlet_caprls_a "SELECT count(*) FROM sig_capture_indicators")"
-  expect "$order: a cannot plant indicators for v's recording (INSERT)" 'violates row-level security policy for table "sig_capture_indicators"' \
-    "$(as morlet_caprls_a "INSERT INTO sig_capture_indicators(recording_id,bands,version,end_sample,indicators) VALUES ('$vrec','{}','v1',99,'{1}')")"
+  expect "$order: v's cached indicators are hidden from a" '^0$' "$(as morlet_caprls_a "SELECT count(*) FROM sig_cap_indicators")"
+  expect "$order: a cannot plant indicators for v's recording (INSERT)" 'violates row-level security policy for table "sig_cap_indicators"' \
+    "$(as morlet_caprls_a "INSERT INTO sig_cap_indicators(recording_id,bands,version,end_sample,indicators) VALUES ('$vrec','{}','v1',99,'{1}')")"
   expect "$order: a cannot append to v's series" 'does not exist or is not visible' "$(as morlet_caprls_a "$(append v-axis 2 a)")"
   expect "$order: a cannot claim v's series" 'already exists and is not visible' "$(as morlet_caprls_a "SELECT morlet_create_capture_series('sig','v-axis','M','triggered')")"
   expect "$order: a cannot write a capture row for v's acquisition (INSERT)" 'violates row-level security policy for table "sig_captures"' \

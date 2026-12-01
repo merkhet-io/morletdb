@@ -46,9 +46,9 @@ SELECT morlet_enable_row_security('signals');                 -- every companion
   recording metadata pass that key in `morlet_append_capture`'s `metadata`. Grant writers `SELECT`, `INSERT` and
   `UPDATE` as for acquisitions, plus `SELECT` and `INSERT` on the three capture tables
   ([triggered captures](triggered-captures.md#what-sql-0321-implements)). The indicator cache
-  `<c>_capture_indicators` (#699) follows its recording, like envelopes; it is derived data, trusted like envelopes
-  and segments, so grant `INSERT` on it only to roles you would let build envelopes. Without `INSERT`, comparisons
-  compute every time.
+  `<c>_cap_indicators` (#699) follows its recording, like envelopes. `SELECT` lets a role use cached
+  indicators; `INSERT` lets it add the missing ones (without it, it computes what is not cached yet). It is derived
+  data, trusted like envelopes and segments, so grant `INSERT` on it only to roles you would let build envelopes.
 - **Episodic memory (#438):** episodes, ledger rows and kept summaries follow their recording like the other
   companion tables. A memory run has no recording of its own and may span several, so a run is visible to the
   role that started it (`started_by`, set by the database; a role cannot start a run in another role's name).

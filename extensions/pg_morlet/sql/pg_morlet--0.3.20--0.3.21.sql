@@ -94,14 +94,15 @@ BEGIN
   EXECUTE format('CREATE INDEX %I ON %I.%I(series_id,trigger_utc_ns)',c||'_cap_trigger',s,c||'_captures');
   EXECUTE format('CREATE INDEX %I ON %I.%I(series_id,fingerprint,trigger_utc_ns)',c||'_cap_setup',s,c||'_captures');
   -- Indicators of capture recordings, computed once per recording, band set and indicator version, valid for the
-  -- recording's samples [0, end_sample) (#699). Derived data like envelopes: it follows its recording.
+  -- recording's samples [0, end_sample) (#699). Derived data like envelopes: it follows its recording. The suffix
+  -- keeps the name within 63 bytes for a 46-byte collection name.
   EXECUTE format('CREATE TABLE %1$I.%2$I (
     recording_id text NOT NULL REFERENCES %1$I.%3$I(recording_id) ON DELETE CASCADE,
     bands float8[] NOT NULL,
     version text NOT NULL,
     end_sample bigint NOT NULL CHECK(end_sample>0),
     indicators float8[] NOT NULL,
-    PRIMARY KEY(recording_id,bands,version,end_sample))',s,c||'_capture_indicators',c);
+    PRIMARY KEY(recording_id,bands,version,end_sample))',s,c||'_cap_indicators',c);
   IF public.morlet_row_security_enabled(collection) THEN PERFORM public.morlet_enable_row_security(collection); END IF;
 END $$;
 
@@ -357,7 +358,7 @@ CREATE FUNCTION public.morlet_capture_indicator_cache(collection regclass)
 RETURNS regclass LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE cache regclass;
 BEGIN
-  SELECT to_regclass(format('%I.%I',ns.nspname,cl.relname||'_capture_indicators')) INTO cache
+  SELECT to_regclass(format('%I.%I',ns.nspname,cl.relname||'_cap_indicators')) INTO cache
     FROM pg_class cl JOIN pg_namespace ns ON ns.oid=cl.relnamespace WHERE cl.oid=collection;
   IF cache IS NULL OR (SELECT m.episodes FROM public.morlet_memory_relations(collection) m) IS NOT NULL
       OR NOT has_table_privilege(cache,'SELECT') THEN
@@ -385,7 +386,8 @@ BEGIN
     BEGIN
       EXECUTE format('INSERT INTO %s(recording_id,bands,version,end_sample,indicators) VALUES ($1,$2,''v1'',$3,$4)
         ON CONFLICT DO NOTHING',cache) USING recording_id,key,n,v;
-    EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction THEN NULL;
+    -- refused (privilege, row security, read-only) or the recording deleted meanwhile: keep the computed values
+    EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction OR foreign_key_violation THEN NULL;
     END;
   END IF;
   RETURN v;
@@ -467,7 +469,7 @@ BEGIN
       WHERE n.nspname=s AND cl.relkind='r' AND (cl.relname IN (c||'_chunks',c||'_segments',c||'_envelopes',c||'_ctx',
         c||'_ctx_segments',c||'_ctx_values',c||'_labels',c||'_acq',c||'_acq_channels',c||'_rollups',
         c||'_episodes',c||'_ledger',c||'_kept_summaries',c||'_memory_runs',c||'_time_anchors',c||'_interpretation',c||'_calibration_sets',c||'_calibration_refs',
-        c||'_captures',c||'_capture_series',c||'_capture_setups',c||'_capture_indicators') OR (left(cl.relname,length(c)+8)=c||'_probes_' AND substr(cl.relname,length(c)+9) ~ '^[0-9]+$'))
+        c||'_captures',c||'_capture_series',c||'_capture_setups',c||'_cap_indicators') OR (left(cl.relname,length(c)+8)=c||'_probes_' AND substr(cl.relname,length(c)+9) ~ '^[0-9]+$'))
       ORDER BY cl.relname LOOP
     IF t.relname=c||'_captures' THEN
       -- Triggered captures (#688): a capture row follows its acquisition, visible through a visible channel; it is
