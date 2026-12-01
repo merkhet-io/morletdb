@@ -37,8 +37,8 @@ NEW = ("morlet_recording_end_valid", "morlet_add_recording_end", "morlet_recordi
 REPLACED = ("morlet_enable_row_security", "morlet_create_stream_collection", "morlet_latest_per_stream",
             "morlet_collection_status", "morlet_collection_storage", "morlet_coverage")
 # After the functions: every existing stream collection gets the generated end column. A stream collection has a
-# checkpoint column and a <name>_chunks table in its schema whose foreign key references it (an unrelated table that
-# merely shares the names is left alone).
+# checkpoint column and a <name>_chunks table in its schema whose single-column foreign key recording_id references
+# its recording_id (an unrelated table that merely shares the names is left alone).
 ADD_END = ("""DO $$
 DECLARE t regclass;
 BEGIN
@@ -46,7 +46,10 @@ BEGIN
     WHERE p.relkind IN ('r','p')
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=p.oid AND a.attname='checkpoint' AND NOT a.attisdropped)
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_constraint f JOIN pg_catalog.pg_class k ON k.oid=f.conrelid
-        WHERE f.contype='f' AND f.confrelid=p.oid AND k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
+        JOIN pg_catalog.pg_attribute fa ON fa.attrelid=f.conrelid AND fa.attnum=f.conkey[1]
+        JOIN pg_catalog.pg_attribute pa ON pa.attrelid=f.confrelid AND pa.attnum=f.confkey[1]
+        WHERE f.contype='f' AND f.confrelid=p.oid AND cardinality(f.conkey)=1 AND fa.attname='recording_id'
+          AND pa.attname='recording_id' AND k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
       AND NOT p.relispartition
     ORDER BY 1
   LOOP

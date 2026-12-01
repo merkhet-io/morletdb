@@ -217,7 +217,8 @@ ALWAYS AS ((checkpoint->>'end')::bigint) STORED`:
   refused by `morlet_add_recording_end`), and only by a role that may select it: a role granted only some columns
   gets the checkpoint. Clients that read `checkpoint->>'end'` keep working.
 - The update adds the column only to stream collections: a table with a `checkpoint` column whose `<name>_chunks`
-  table in the same schema references it. Other tables are not touched.
+  table in the same schema references its `recording_id` with a single-column foreign key `recording_id`. Other
+  tables are not touched.
 - A client that copies every column of a recording (`SELECT *`) sees one more column. It must not insert it.
 - Tests: `recording_end_column_follows_the_checkpoint` (with and without the column, re-adding it, appends, a
   conflicting column of the same name) and the upgrade tests (every upgraded collection has the column, equal to the
