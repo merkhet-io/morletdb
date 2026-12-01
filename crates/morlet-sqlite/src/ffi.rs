@@ -602,3 +602,215 @@ pub unsafe extern "C" fn morlet_sqlite_last_retention_json(
         out_json(&s.last_report, buf, cap, out_len)
     })
 }
+
+// --- triggered captures (#688, file format 2) --------------------------------------------------------------------
+
+/// Creates a capture series; `created` gets 1 if it was created, 0 for an identical existing one (a series with the
+/// same ID and other attributes is refused). `kind` is "triggered" or "trend"; `provenance_json` a JSON object.
+///
+/// # Safety
+/// `h` is a live handle; the strings are NUL-terminated; `created` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_create_capture_series(
+    h: *mut Store,
+    series_id: *const c_char,
+    machine: *const c_char,
+    kind: *const c_char,
+    provenance_json: *const c_char,
+    now_ns: i64,
+    created: *mut i32,
+) -> i32 {
+    run(|| {
+        let out = created
+            .as_mut()
+            .ok_or_else(|| Error::Invalid("created must not be NULL".into()))?;
+        *out = store(h)?.create_capture_series(
+            text(series_id, "series_id")?,
+            text(machine, "machine")?,
+            text(kind, "kind")?,
+            text(provenance_json, "provenance_json")?,
+            now_ns,
+        )? as i32;
+        Ok(())
+    })
+}
+
+/// Appends one capture atomically. `request_json` is an object: `series_id`, `epoch` (strings), `seq` (integer or
+/// null, but present), `trigger_utc_ns` (integer), `trigger_uncertainty_ns` (integer or null, but present), `clock_source`, `trigger_sample`,
+/// `complete` (boolean), `metadata` (object, optional) and `roles`: an array of `{"role": name, "samples": n}`,
+/// the reference role first. `samples` holds every role's samples one after the other, in that order (the counts
+/// add up to `n_samples`). The setup is passed separately as JSON text (`setup_json`), so that duplicate member
+/// names can be refused. `written` gets 1 if written, 0 for an identical retry.
+///
+/// # Safety
+/// `h` is a live handle; the strings are NUL-terminated; `samples` is NULL (with `n_samples` 0) or readable for
+/// `n_samples` doubles; `written` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_append_capture(
+    h: *mut Store,
+    request_json: *const c_char,
+    setup_json: *const c_char,
+    samples: *const f64,
+    n_samples: usize,
+    received_at_ns: i64,
+    written: *mut i32,
+) -> i32 {
+    run(|| {
+        let out = written
+            .as_mut()
+            .ok_or_else(|| Error::Invalid("written must not be NULL".into()))?;
+        let req: serde_json::Value = serde_json::from_str(text(request_json, "request_json")?)
+            .map_err(|e| Error::Invalid(format!("request_json: {e}")))?;
+        let bad = |k: &str| Error::Invalid(format!("request_json: missing or invalid {k}"));
+        let obj = req.as_object().ok_or_else(|| bad("object"))?;
+        for k in obj.keys() {
+            if !matches!(
+                k.as_str(),
+                "series_id"
+                    | "epoch"
+                    | "seq"
+                    | "trigger_utc_ns"
+                    | "trigger_uncertainty_ns"
+                    | "clock_source"
+                    | "trigger_sample"
+                    | "complete"
+                    | "metadata"
+                    | "roles"
+            ) {
+                return Err(Error::Invalid(format!("request_json: unknown key {k:?}")));
+            }
+        }
+        let s = |k: &str| obj.get(k).and_then(|v| v.as_str()).ok_or_else(|| bad(k));
+        let i = |k: &str| obj.get(k).and_then(|v| v.as_i64()).ok_or_else(|| bad(k));
+        // seq and trigger_uncertainty_ns may be null but must be given, as the server's parameters
+        let opt = |k: &str| match obj.get(k) {
+            None => Err(bad(k)),
+            Some(serde_json::Value::Null) => Ok(None),
+            Some(v) => v.as_i64().map(Some).ok_or_else(|| bad(k)),
+        };
+        let metadata = match obj.get("metadata") {
+            None => "{}".to_string(),
+            Some(v) => v.to_string(),
+        };
+        let all: &[f64] = if n_samples == 0 {
+            &[]
+        } else if samples.is_null() {
+            return Err(Error::Invalid("samples must not be NULL".into()));
+        } else {
+            std::slice::from_raw_parts(samples, n_samples)
+        };
+        let specs = obj
+            .get("roles")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| bad("roles"))?;
+        let mut at = 0usize;
+        let mut roles: Vec<(&str, &[f64])> = Vec::with_capacity(specs.len());
+        for r in specs {
+            let name = r
+                .get("role")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| bad("roles[].role"))?;
+            let n = r
+                .get("samples")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| bad("roles[].samples"))? as usize;
+            let end = at
+                .checked_add(n)
+                .filter(|&e| e <= all.len())
+                .ok_or_else(|| Error::Invalid("the role sample counts exceed n_samples".into()))?;
+            roles.push((name, &all[at..end]));
+            at = end;
+        }
+        if at != all.len() {
+            return Err(Error::Invalid(
+                "the role sample counts must add up to n_samples".into(),
+            ));
+        }
+        if roles.is_empty() {
+            return Err(bad("roles"));
+        }
+        let c = crate::CaptureAppend {
+            series_id: s("series_id")?,
+            epoch: s("epoch")?,
+            seq: opt("seq")?,
+            trigger_utc_ns: i("trigger_utc_ns")?,
+            trigger_uncertainty_ns: opt("trigger_uncertainty_ns")?,
+            clock_source: s("clock_source")?,
+            trigger_sample: i("trigger_sample")?,
+            setup_json: text(setup_json, "setup_json")?,
+            roles: &roles,
+            complete: obj
+                .get("complete")
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| bad("complete"))?,
+            metadata_json: &metadata,
+        };
+        *out = store(h)?.append_capture(&c, received_at_ns)? as i32;
+        Ok(())
+    })
+}
+
+/// A read-only capture query, as JSON into `buf` (the buffer convention of `morlet_sqlite_info_json`).
+/// `request_json` is an object with `op`:
+/// - `"list"`: `series_id`, `t_from`, `t_to`, optional `fingerprint`, `only_complete` (default false), `limit`
+///   (default 1000);
+/// - `"gaps"`: `series_id`, `t_from`, `t_to`;
+/// - `"compare"`: `acquisition_id`, optional `previous` (default 20);
+/// - `"fingerprint"`: `setup` (JSON text of a setup): `{"fingerprint": ..., "canonical": ...}`.
+///
+/// # Safety
+/// `h` is a live handle; `request_json` is NUL-terminated; `buf` is NULL or writable for `cap` bytes; `out_len` is
+/// writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_capture_query(
+    h: *mut Store,
+    request_json: *const c_char,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let req: serde_json::Value = serde_json::from_str(text(request_json, "request_json")?)
+            .map_err(|e| Error::Invalid(format!("request_json: {e}")))?;
+        let bad = |k: &str| Error::Invalid(format!("request_json: missing or invalid {k}"));
+        let s = |k: &str| req.get(k).and_then(|v| v.as_str()).ok_or_else(|| bad(k));
+        let i = |k: &str| req.get(k).and_then(|v| v.as_i64()).ok_or_else(|| bad(k));
+        let st = store(h)?;
+        let out = match s("op")? {
+            "list" => st.list_captures(
+                s("series_id")?,
+                i("t_from")?,
+                i("t_to")?,
+                match req.get("fingerprint") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(_) => Some(s("fingerprint")?),
+                },
+                match req.get("only_complete") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or_else(|| bad("only_complete"))?,
+                },
+                if req.get("limit").is_some() {
+                    i("limit")?
+                } else {
+                    1000
+                },
+            )?,
+            "gaps" => st.capture_gaps(s("series_id")?, i("t_from")?, i("t_to")?)?,
+            "compare" => st.compare_capture(
+                s("acquisition_id")?,
+                if req.get("previous").is_some() {
+                    i("previous")?
+                } else {
+                    20
+                },
+            )?,
+            "fingerprint" => {
+                let p = crate::captures::parse_setup(s("setup")?)?;
+                serde_json::json!({"fingerprint": p.fingerprint, "canonical": p.canonical})
+                    .to_string()
+            }
+            o => return Err(Error::Invalid(format!("request_json: unknown op {o:?}"))),
+        };
+        out_json(&out, buf, cap, out_len)
+    })
+}

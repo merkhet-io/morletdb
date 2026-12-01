@@ -86,5 +86,49 @@
    "23.0",
    "20.75"
   ]
+ },
+ "3bf252967f3fec1b13e1aedcadf5cbf8051a9aec9c59b18fea62696f96f60f9d": {
+  "description": "capture role vib",
+  "samples": 32,
+  "sha256_float64le": "656c4cb16fa0d236295aa999cbaa6874810eba6fbb38dcc6a39b68912db0fa12",
+  "first": [
+   "0.0",
+   "0.8414709848078965",
+   "0.9092974268256817",
+   "0.1411200080598672"
+  ]
+ },
+ "a4de094efb2df8eb5bb3133348f0acb3935ec43230dd42e21c61ff2fff039f98": {
+  "description": "capture role ia",
+  "samples": 16,
+  "sha256_float64le": "aee49bd7f8af7e23097e3e2dc553554a9edeff07bb757d5948dfdd97346a445c",
+  "first": [
+   "0.0",
+   "0.001",
+   "0.002",
+   "0.003"
+  ]
+ },
+ "cfab0f53d2673e4f054c0fd7d5fec49e8bd735b03dadb97ca2dfc59acd90ff0e": {
+  "description": "capture role ia",
+  "samples": 16,
+  "sha256_float64le": "aee49bd7f8af7e23097e3e2dc553554a9edeff07bb757d5948dfdd97346a445c",
+  "first": [
+   "0.0",
+   "0.001",
+   "0.002",
+   "0.003"
+  ]
+ },
+ "d1a46ccf5829d2f4183897b86abfab4a8d545e8164f35485b251fa9709f02735": {
+  "description": "capture role vib",
+  "samples": 32,
+  "sha256_float64le": "656c4cb16fa0d236295aa999cbaa6874810eba6fbb38dcc6a39b68912db0fa12",
+  "first": [
+   "0.0",
+   "0.8414709848078965",
+   "0.9092974268256817",
+   "0.1411200080598672"
+  ]
  }
 }

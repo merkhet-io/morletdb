@@ -1,8 +1,7 @@
 # MorletDB file formats 1 and 2
 
 **Format 1: frozen** in the release that first ships it (#351). **Format 2: draft** until the release that first
-ships it (#689, #688); it is format 1 plus the tables below, and the capture tables of #688 join it before that
-release. It is the format of the embedded edition
+ships it (#689, #688); it is format 1 plus the retention and capture tables below. It is the format of the embedded edition
 ([embedded-edition.md](embedded-edition.md)): a lossless waveform recording, with its timing and metadata, in
 one SQLite file that any SQLite tool can open. It uses the same chunk encoding as the server
 ([chunk-format.md](chunk-format.md)).
@@ -45,7 +44,7 @@ CREATE TABLE chunks(
 
 ## Format 2
 
-Format 2 is format 1 (every table and rule above, unchanged) plus three tables. `user_version` and
+Format 2 is format 1 (every table and rule above, unchanged) plus the retention tables and the capture tables. `user_version` and
 `morlet_meta.format_version` are `2`. A file upgraded from format 1 also has `morlet_meta.upgraded_by`.
 
 ```sql
@@ -90,6 +89,72 @@ CREATE TABLE retention_log(
 - **Chunks:** the same versions as format 1 (2 and 3). A new chunk version still needs a new file format.
 - **New files** use `auto_vacuum=INCREMENTAL`, so that space freed by retention can go back to the filesystem. A
   file upgraded from format 1 keeps its setting. Readers need not care.
+
+### Capture tables (#688)
+
+```sql
+CREATE TABLE acquisitions(
+  acquisition_id TEXT PRIMARY KEY CHECK(acquisition_id <> ''),
+  machine TEXT NOT NULL,
+  origin_utc_ns INTEGER NOT NULL,
+  metadata TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata))
+) WITHOUT ROWID;
+CREATE TABLE acquisition_members(
+  acquisition_id TEXT NOT NULL REFERENCES acquisitions(acquisition_id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role <> ''),
+  recording_id TEXT NOT NULL UNIQUE REFERENCES recordings(recording_id),
+  offset_ns INTEGER NOT NULL,
+  offset_uncertainty_ns INTEGER NOT NULL CHECK(offset_uncertainty_ns >= 0),
+  clock_source TEXT NOT NULL,
+  PRIMARY KEY(acquisition_id, role)
+) WITHOUT ROWID;
+CREATE TABLE capture_series(
+  series_id TEXT PRIMARY KEY CHECK(series_id <> ''),
+  machine TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('triggered','trend')),
+  provenance TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(provenance)),
+  created_at_ns INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE capture_setups(
+  fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint) = 64),
+  setup TEXT NOT NULL CHECK(json_valid(setup))
+) WITHOUT ROWID;
+CREATE TABLE captures(
+  acquisition_id TEXT PRIMARY KEY REFERENCES acquisitions(acquisition_id) ON DELETE CASCADE,
+  series_id TEXT NOT NULL REFERENCES capture_series(series_id),
+  epoch TEXT NOT NULL,
+  seq INTEGER CHECK(seq >= 0),
+  fingerprint TEXT NOT NULL REFERENCES capture_setups(fingerprint),
+  trigger_utc_ns INTEGER NOT NULL,
+  trigger_uncertainty_ns INTEGER CHECK(trigger_uncertainty_ns >= 0),
+  clock_source TEXT NOT NULL CHECK(clock_source IN ('daq','wallclock','controller')),
+  trigger_sample INTEGER NOT NULL CHECK(trigger_sample >= 0),
+  reference_role TEXT NOT NULL,
+  complete INTEGER NOT NULL CHECK(complete IN (0,1)),
+  received_at_ns INTEGER NOT NULL,
+  UNIQUE(series_id, epoch, seq)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX captures_unsequenced ON captures(series_id, trigger_utc_ns) WHERE seq IS NULL;
+CREATE INDEX captures_by_trigger ON captures(series_id, trigger_utc_ns);
+CREATE INDEX captures_by_setup ON captures(series_id, fingerprint, trigger_utc_ns);
+CREATE INDEX acquisition_members_by_recording ON acquisition_members(recording_id);
+```
+
+The meaning is the server's ([triggered-captures.md](triggered-captures.md)): one trigger event is one acquisition,
+each captured channel one recording in it (a role), offset by minus its pre-trigger duration so that the trigger is
+at time 0.
+- **`capture_setups.setup`** is the setup's RFC 8785 canonical JSON, and `fingerprint` the lowercase hex SHA-256 of
+  its UTF-8 bytes. The schema cannot check this: it is a validity rule for every writer, and a file whose setup is
+  not canonical or whose fingerprint is not the setup's digest is invalid. The embedded edition writes both itself and
+  trusts the stored fingerprint when it lists or compares captures; a reader of files from other writers should
+  recompute the digest.
+- **IDs** are the server's: the acquisition ID is the digest of the capture key, a role's recording ID the digest of
+  the acquisition ID and the role (length-prefixed parts). They are never parsed.
+- **Capture recordings** have `metadata.capture` (`series`, `fingerprint`) and `metadata.start_ns` (the trigger time
+  plus the role's offset), and chunks of at most 32,768 samples as the server writes them. `complete = 0` marks a
+  partly filled buffer: only its valid samples are stored.
+- **`origin_utc_ns`** is the trigger time floored to the microsecond (the server's `origin_utc`); the exact time is
+  `captures.trigger_utc_ns`. Times are UTC nanoseconds.
 
 A format-1 reader cannot open a format-2 file: the version check refuses it. Reading recordings and chunks is
 otherwise exactly as in format 1, and `reference/python/morletfile.py` reads both.

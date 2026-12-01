@@ -48,6 +48,19 @@ class Corpus(unittest.TestCase):
             self.assertEqual(c.execute("SELECT recording_id FROM pins").fetchall(), [("edge-values",)])
             doc = json.loads(c.execute("SELECT document FROM retention_policies").fetchone()[0])
             self.assertEqual(doc["schema"], "morlet-retention/1")
+            # the capture tables (#688): IDs and fingerprint as the server computes them
+            caps = c.execute("SELECT acquisition_id, seq, fingerprint, complete FROM captures ORDER BY seq").fetchall()
+            self.assertEqual([r[1] for r in caps], [7, 9])
+            self.assertEqual([r[3] for r in caps], [1, 1])
+            self.assertEqual(caps[0][0], "be6033768b9f01cd4edc2948c333212983ac78a98f0b9f78fc82c0954d57493d")
+            self.assertEqual({r[2] for r in caps}, {"51067c05b5781ec29358fc9becb8afe4f4df65ec90d397e5ee831ef56fb07cf6"})
+            setup = c.execute("SELECT setup FROM capture_setups WHERE fingerprint=?", (caps[0][2],)).fetchone()[0]
+            self.assertEqual(hashlib.sha256(setup.encode()).hexdigest(), caps[0][2])
+            members = c.execute("SELECT role, recording_id, offset_ns FROM acquisition_members "
+                                "WHERE acquisition_id=? ORDER BY role", (caps[0][0],)).fetchall()
+            self.assertEqual(members, [
+                ("ia", "cfab0f53d2673e4f054c0fd7d5fec49e8bd735b03dadb97ca2dfc59acd90ff0e", -500000),
+                ("vib", "3bf252967f3fec1b13e1aedcadf5cbf8051a9aec9c59b18fea62696f96f60f9d", -312500)])
 
     def test_corruption_is_detected(self):
         import sqlite3

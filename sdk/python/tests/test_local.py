@@ -1,5 +1,6 @@
 """The embedded edition (#351). Needs the morlet-sqlite library: MORLETDB_SQLITE_LIB or a platform wheel; set
 MORLET_SDK_REQUIRE_SQLITE=1 to fail instead of skipping without it."""
+import itertools
 import os
 import sqlite3
 import tempfile
@@ -25,6 +26,10 @@ GUARD = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f
 FORMAT2 = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f) for f in
                               ("open_with", "format_version", "upgrade_format", "set_retention_policy",
                                "retention_policy_json", "retention", "last_retention_json", "pin"))
+
+# triggered captures in file format 2 (#688)
+CAPTURES = not MISSING and all(hasattr(morletdb._local._lib(), "morlet_sqlite_" + f) for f in
+                               ("create_capture_series", "append_capture", "capture_query"))
 
 
 def noise(n, seed=7):
@@ -326,6 +331,70 @@ class RetentionTest(unittest.TestCase):
             for now in (True, 2**63, "today"):
                 with self.subTest(now=now), self.assertRaises(morletdb.InvalidInputError):
                     db.plan_retention(now=now)
+
+
+@unittest.skipIf(not CAPTURES, f"morlet-sqlite library without captures: {MISSING}")
+class CaptureTest(unittest.TestCase):
+    # the server's setup A and its fingerprint (extensions/pg_morlet capture tests)
+    SETUP = {"trigger": {"source": "ia", "level": "-1.5", "edge": "rising", "hysteresis": "0.05"},
+             "roles": {"vib": {"unit": "g", "rate_hz": "25600", "pretrigger_samples": 8, "buffer_samples": 32},
+                       "ia": {"rate_hz": "8000", "quantum": "0.001", "unit": "A", "channel": "I phase A",
+                              "buffer_samples": 16, "pretrigger_samples": 4}},
+             "buffer_note": "line1\nline2 \"q\" \u00b5"}
+    T = 1_767_225_600_123_456_789
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "c.morlet"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def append(self, db, seq, t, ia, **kw):
+        return db.append_capture("axis-3", epoch="boot-1", seq=seq, trigger_utc_ns=t, trigger_uncertainty_ns=1000,
+                                 clock_source="controller", trigger_sample=4, setup=self.SETUP,
+                                 samples={"ia": ia, "vib": np.sin(np.arange(32))}, **kw)
+
+    def test_capture_round_trip(self):
+        ia = np.round(np.arange(16) * 0.001, 3)
+        with morletdb.open(self.path) as db:
+            self.assertEqual(db.capture_fingerprint(self.SETUP),
+                             "51067c05b5781ec29358fc9becb8afe4f4df65ec90d397e5ee831ef56fb07cf6")
+            self.assertTrue(db.create_capture_series("axis-3", machine="M7", provenance={"vendor": "v"}))
+            self.assertFalse(db.create_capture_series("axis-3", machine="M7", provenance={"vendor": "v"}))
+            self.assertTrue(self.append(db, 7, self.T, ia))
+            self.assertFalse(self.append(db, 7, self.T, ia), "identical retry")
+            ia2 = ia.copy()
+            ia2[0] = -0.0
+            with self.assertRaises(morletdb.ConflictError):
+                self.append(db, 7, self.T, ia2)
+            self.assertTrue(self.append(db, 9, self.T + 10**9, ia))
+            caps = db.list_captures("axis-3", 0, 2 * self.T)
+            self.assertEqual([(c["seq"], c["gap_before"]) for c in caps], [(7, None), (9, "missed")])
+            self.assertEqual(caps[0]["acquisition_id"],
+                             "be6033768b9f01cd4edc2948c333212983ac78a98f0b9f78fc82c0954d57493d")
+            gaps = db.capture_gaps("axis-3", 0, 2 * self.T)
+            self.assertEqual((gaps[0]["first_missed"], gaps[0]["last_missed"]), (8, 8))
+            rid = "cfab0f53d2673e4f054c0fd7d5fec49e8bd735b03dadb97ca2dfc59acd90ff0e"
+            self.assertEqual(db.read(rid, 0, 16).samples.tobytes(), np.asarray(ia, dtype="<f8").tobytes())
+            rows = db.compare_capture(caps[1]["acquisition_id"])
+            self.assertEqual({r["status"] for r in rows}, {"insufficient_history"})
+            with self.assertRaises(morletdb.InvalidInputError):
+                db.append_capture("axis-3", epoch="e", seq=1, trigger_utc_ns=1, trigger_uncertainty_ns=None,
+                                  clock_source="daq", trigger_sample=4,
+                                  setup='{"roles":{},"roles":{}}', samples={"ia": ia})
+            # SDK errors, never raw Python ones; an unbounded role stops at the largest buffer
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.append(db, 10, self.T + 3 * 10**9, [10**400] + [0.0] * 15)
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.append(db, 10, self.T + 3 * 10**9, itertools.repeat(0.0))
+            with self.assertRaises(morletdb.InvalidInputError):
+                db.capture_fingerprint({"roles": object()})
+            deep: list = []
+            for _ in range(100_000):
+                deep = [deep]
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.append(db, 10, self.T + 3 * 10**9, [0.0] * 16, metadata={"d": deep})
 
 
 if __name__ == "__main__":

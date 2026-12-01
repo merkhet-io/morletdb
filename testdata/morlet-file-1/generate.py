@@ -7,7 +7,7 @@ reference writer (morletdb.open, the morlet-sqlite library); deterministic. Run 
     MORLETDB_SQLITE_LIB=.../libmorlet_sqlite.dylib PYTHONPATH=../../sdk/python/src python generate.py [1|2]
 
 With 2 it writes the file format 2 corpus into ../morlet-file-2 instead: the same cases in a format-2 file, plus a
-retention policy, a pin and one logged deletion, so that the format-2 tables hold rows. A committed corpus is never
+retention policy, a pin, one logged deletion and two triggered captures, so that the format-2 tables hold rows. A committed corpus is never
 regenerated to hide a failure; this script documents how it was made.
 """
 import hashlib
@@ -45,6 +45,12 @@ CASES = {
 
 
 NOW_NS = 1_800_000_000 * 10**9   # fixed, so that format 2 is deterministic
+# the server's capture setup A (extensions/pg_morlet capture tests), for the format-2 capture tables
+CAPTURE_SETUP = {"trigger": {"source": "ia", "level": "-1.5", "edge": "rising", "hysteresis": "0.05"},
+                 "roles": {"vib": {"unit": "g", "rate_hz": "25600", "pretrigger_samples": 8, "buffer_samples": 32},
+                           "ia": {"rate_hz": "8000", "quantum": "0.001", "unit": "A", "channel": "I phase A",
+                                  "buffer_samples": 16, "pretrigger_samples": 4}},
+                 "buffer_note": "line1\nline2 \"q\" \u00b5"}
 
 
 def main(fmt=1):
@@ -74,6 +80,24 @@ def main(fmt=1):
                                      "rules": [{"name": "year", "match": {}, "max_age_s": 365 * 86_400,
                                                 "min_keep": 0}]}, set_by="generate.py", now=NOW_NS)
             assert [d["recording_id"] for d in db.apply_retention(now=NOW_NS)["deletions"]] == ["expired"]
+            # two triggered captures (#688) with one missed in between, in the server's setup A
+            db.create_capture_series("axis-3", machine="M7", provenance={"vendor": "v", "firmware": "1.2"},
+                                     now=NOW_NS)
+            ia = np.round(np.arange(16) * 0.001, 3)
+            vib = np.sin(np.arange(32))
+            for seq in (7, 9):
+                t = NOW_NS - 86_400 * 10**9 + seq * 10**9
+                assert db.append_capture("axis-3", epoch="boot-1", seq=seq, trigger_utc_ns=t,
+                                         trigger_uncertainty_ns=1000, clock_source="controller", trigger_sample=4,
+                                         setup=CAPTURE_SETUP, samples={"ia": ia, "vib": vib}, now=NOW_NS)
+            with closing(sqlite3.connect(f)) as c:
+                members = c.execute("SELECT m.recording_id, m.role FROM acquisition_members m "
+                                    "ORDER BY m.recording_id").fetchall()
+            for rid, role in members:
+                x = np.asarray(ia if role == "ia" else vib, dtype="<f8")
+                expected[rid] = {"description": f"capture role {role}", "samples": int(x.size),
+                                 "sha256_float64le": hashlib.sha256(x.tobytes()).hexdigest(),
+                                 "first": [repr(float(v)) for v in x[:4]]}
     with closing(sqlite3.connect(f)) as c:
         c.execute("UPDATE chunks SET summary=NULL WHERE recording_id='no-summaries'")
         c.commit()
