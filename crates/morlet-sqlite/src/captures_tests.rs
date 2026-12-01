@@ -159,6 +159,11 @@ fn fingerprints_and_identifiers_match_the_server() {
         .to_string()
         .contains("overflows"));
     assert!(captures::pretrigger_offset(&format!("1.{}1", "0".repeat(16383)), 1).is_err());
+    // the largest offset still fits, although i64::MAX as f64 rounds up to 2^63
+    assert_eq!(
+        captures::pretrigger_offset("1000000000", i64::MAX).unwrap(),
+        (-i64::MAX, 0)
+    );
 }
 
 #[test]

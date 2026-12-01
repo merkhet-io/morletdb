@@ -345,7 +345,7 @@ class LocalStore:
         docs/triggered-captures.md). Returns False for an identical existing series; other attributes are refused."""
         try:
             prov = json.dumps(dict(provenance or {}), allow_nan=False)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, RecursionError) as e:
             raise InvalidInputError(f"provenance is not JSON: {e}") from None
         out = ctypes.c_int32(0)
         _check(_native("create_capture_series")(self._handle(), _cstr("series_id", series_id),
@@ -376,7 +376,7 @@ class LocalStore:
                               "trigger_uncertainty_ns": trigger_uncertainty_ns, "clock_source": clock_source,
                               "trigger_sample": trigger_sample, "complete": bool(complete), "metadata": meta,
                               "roles": roles}, allow_nan=False)
-        except (TypeError, ValueError, OverflowError) as e:
+        except (TypeError, ValueError, OverflowError, RecursionError) as e:
             raise InvalidInputError(f"capture: {e}") from None
         flat = array("d")
         for a in arrays:
@@ -410,7 +410,7 @@ class LocalStore:
         """The setup fingerprint (SHA-256 of the RFC 8785 canonical JSON), as the server computes it."""
         try:
             text = setup if isinstance(setup, str) else json.dumps(setup, allow_nan=False)
-        except (TypeError, ValueError, OverflowError) as e:
+        except (TypeError, ValueError, OverflowError, RecursionError) as e:
             raise InvalidInputError(f"setup: {e}") from None
         return self._capture_query(op="fingerprint", setup=text)["fingerprint"]
 

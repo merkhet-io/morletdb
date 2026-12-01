@@ -390,6 +390,11 @@ class CaptureTest(unittest.TestCase):
                 self.append(db, 10, self.T + 3 * 10**9, itertools.repeat(0.0))
             with self.assertRaises(morletdb.InvalidInputError):
                 db.capture_fingerprint({"roles": object()})
+            deep: list = []
+            for _ in range(100_000):
+                deep = [deep]
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.append(db, 10, self.T + 3 * 10**9, [0.0] * 16, metadata={"d": deep})
 
 
 if __name__ == "__main__":

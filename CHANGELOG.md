@@ -7,7 +7,7 @@
   tables, with the server's model and rules: `create_capture_series`, `append_capture` (one transaction per
   capture; identical retries return False, conflicting ones fail, a failure leaves nothing), `list_captures`,
   `capture_gaps` and `compare_capture` (rms, peak, crest factor and kurtosis; band RMS is not yet in the embedded
-  edition). Setups are refused when a member name repeats. As on the server, rates must lie in 128..200,000 Hz, the pre-trigger offset is exact for any decimal scale, `seq` and `trigger_uncertainty_ns` may be null but not omitted, and a refused append (for example to a missing series) never lets a reserve-triggered retention policy delete anything. Fingerprints, acquisition and recording IDs and offsets
+  edition). Setups are refused when a member name repeats. As on the server, rates must lie in 128..200,000 Hz, the pre-trigger offset is exact for any decimal scale, `seq` and `trigger_uncertainty_ns` may be null but not omitted, and an append refused by validation (for example to a missing or trend series) is refused before a reserve-triggered retention policy can delete anything. Fingerprints, acquisition and recording IDs and offsets
   equal the server's bit for bit (tested with the server's vectors), and capture chunks use the server's 32,768-sample
   layout. Retention deletes a capture's acquisition and capture row with its last recording. In C:
   `morlet_sqlite_create_capture_series`, `morlet_sqlite_append_capture`, `morlet_sqlite_capture_query`. The format-2

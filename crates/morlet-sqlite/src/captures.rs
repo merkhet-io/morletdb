@@ -222,7 +222,7 @@ pub fn pretrigger_offset(rate_hz: &str, pretrigger: i64) -> Result<(i64, i64)> {
     // the rounded quotient r satisfies (2r-1)*den <= 2*num < (2r+1)*den; start from a float estimate
     let rate: f64 = rate_hz.parse().map_err(|_| overflow())?;
     let estimate = (pretrigger as f64 * 1e9 / rate).round();
-    if estimate.is_nan() || estimate >= i64::MAX as f64 {
+    if estimate.is_nan() || estimate > i64::MAX as f64 {
         return Err(overflow());
     }
     let mut r = estimate.max(0.0) as u128;
