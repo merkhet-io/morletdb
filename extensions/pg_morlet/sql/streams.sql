@@ -1247,7 +1247,7 @@ BEGIN
       WHERE n.nspname=s AND cl.relkind='r' AND (cl.relname IN (c||'_chunks',c||'_segments',c||'_envelopes',c||'_ctx',
         c||'_ctx_segments',c||'_ctx_values',c||'_labels',c||'_acq',c||'_acq_channels',c||'_rollups',
         c||'_episodes',c||'_ledger',c||'_kept_summaries',c||'_memory_runs',c||'_time_anchors',c||'_interpretation',c||'_calibration_sets',c||'_calibration_refs',
-        c||'_captures',c||'_capture_series',c||'_capture_setups') OR (left(cl.relname,length(c)+8)=c||'_probes_' AND substr(cl.relname,length(c)+9) ~ '^[0-9]+$'))
+        c||'_captures',c||'_capture_series',c||'_capture_setups',c||'_capture_indicators') OR (left(cl.relname,length(c)+8)=c||'_probes_' AND substr(cl.relname,length(c)+9) ~ '^[0-9]+$'))
       ORDER BY cl.relname LOOP
     IF t.relname=c||'_captures' THEN
       -- Triggered captures (#688): a capture row follows its acquisition, visible through a visible channel; it is
@@ -5539,6 +5539,15 @@ BEGIN
     c||'_cap_unsequenced',s,c||'_captures');
   EXECUTE format('CREATE INDEX %I ON %I.%I(series_id,trigger_utc_ns)',c||'_cap_trigger',s,c||'_captures');
   EXECUTE format('CREATE INDEX %I ON %I.%I(series_id,fingerprint,trigger_utc_ns)',c||'_cap_setup',s,c||'_captures');
+  -- Indicators of capture recordings, computed once per recording, band set and indicator version, valid for the
+  -- recording's samples [0, end_sample) (#699). Derived data like envelopes: it follows its recording.
+  EXECUTE format('CREATE TABLE %1$I.%2$I (
+    recording_id text NOT NULL REFERENCES %1$I.%3$I(recording_id) ON DELETE CASCADE,
+    bands float8[] NOT NULL,
+    version text NOT NULL,
+    end_sample bigint NOT NULL CHECK(end_sample>0),
+    indicators float8[] NOT NULL,
+    PRIMARY KEY(recording_id,bands,version,end_sample))',s,c||'_capture_indicators',c);
   IF public.morlet_row_security_enabled(collection) THEN PERFORM public.morlet_enable_row_security(collection); END IF;
 END $$;
 
@@ -5818,17 +5827,51 @@ BEGIN
     USING series_id,t_from,t_to;
 END $$;
 
+-- The collection's capture indicator cache when this role may read it and samples cannot change without their end
+-- changing (no memory levels); else NULL (#699).
+CREATE FUNCTION public.morlet_capture_indicator_cache(collection regclass)
+RETURNS regclass LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE cache regclass;
+BEGIN
+  SELECT to_regclass(format('%I.%I',ns.nspname,cl.relname||'_capture_indicators')) INTO cache
+    FROM pg_class cl JOIN pg_namespace ns ON ns.oid=cl.relnamespace WHERE cl.oid=collection;
+  IF cache IS NULL OR (SELECT m.episodes FROM public.morlet_memory_relations(collection) m) IS NOT NULL
+      OR NOT has_table_privilege(cache,'SELECT') THEN
+    RETURN NULL;
+  END IF;
+  RETURN cache;
+END $$;
+
 -- Indicators of a whole capture recording: rms, peak, crest_factor, kurtosis, then the band RMS of each band
--- (morlet_interval_indicators); NULL for a recording without samples.
+-- (morlet_interval_indicators); NULL for a recording without samples. They are cached in <c>_capture_indicators
+-- (#699) per recording, band set and version, for the recording's current end, so a comparison against a long
+-- history does not decode every history capture again. Values are stored as computed (float8, bit for bit). The
+-- cache is skipped where samples can change without the end changing (memory levels compact them), and writing to
+-- it is best effort: a role or transaction that cannot write (read-only, no privilege, row security) computes as
+-- before.
 CREATE FUNCTION public.morlet_capture_indicators(collection regclass,recording_id text,bands float8[])
-RETURNS float8[] LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
-DECLARE n bigint; i record;
+RETURNS float8[] LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE n bigint; i record; v float8[]; cache regclass; key float8[]:=coalesce(bands,'{}'::float8[]);
 BEGIN
   EXECUTE format('SELECT (checkpoint->>''end'')::bigint FROM %s WHERE recording_id=$1',collection) INTO n USING recording_id;
   IF n IS NULL OR n=0 THEN RETURN NULL; END IF;
+  cache:=public.morlet_capture_indicator_cache(collection);
+  IF cache IS NOT NULL THEN
+    EXECUTE format('SELECT indicators FROM %s WHERE recording_id=$1 AND bands=$2 AND version=''v1'' AND end_sample=$3',
+      cache) INTO v USING recording_id,key,n;
+    IF v IS NOT NULL THEN RETURN v; END IF;
+  END IF;
   SELECT * INTO i FROM public.morlet_interval_indicators(collection,recording_id,0,n,bands);
-  RETURN ARRAY[i.rms,i.peak,i.crest_factor,i.kurtosis]||coalesce(i.band_rms,
+  v:=ARRAY[i.rms,i.peak,i.crest_factor,i.kurtosis]||coalesce(i.band_rms,
     array_fill(NULL::float8,ARRAY[coalesce(array_length(bands,1),0)]));
+  IF cache IS NOT NULL AND has_table_privilege(cache,'INSERT') AND current_setting('transaction_read_only')='off' THEN
+    BEGIN
+      EXECUTE format('INSERT INTO %s(recording_id,bands,version,end_sample,indicators) VALUES ($1,$2,''v1'',$3,$4)
+        ON CONFLICT DO NOTHING',cache) USING recording_id,key,n,v;
+    EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction THEN NULL;
+    END;
+  END IF;
+  RETURN v;
 END $$;
 
 -- Compares a capture with the previous complete captures of its series with the same setup (fingerprint), at most
@@ -5843,9 +5886,9 @@ CREATE FUNCTION public.morlet_compare_capture(collection regclass,acquisition_id
   bands float8[] DEFAULT NULL)
 RETURNS TABLE(role text,indicator text,value float8,history integer,rank integer,median float8,mad float8,
   robust_deviation float8,status text)
-LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
-DECLARE rel record; cap record; ch record; names text[]; hist_ids text[]; cur float8[]; vals float8[]; h text;
-  hv float8[]; allv float8[]; j integer; med float8; dev float8;
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record; cap record; ch record; names text[]; hist_ids text[]; cur float8[]; vals float8[]; h record;
+  hv float8[]; allv float8[]; j integer; med float8; dev float8; cache regclass; cached text;
 BEGIN
   IF collection IS NULL OR acquisition_id IS NULL OR previous IS NULL THEN
     RAISE EXCEPTION 'only bands may be NULL';
@@ -5867,15 +5910,21 @@ BEGIN
         AND (k.trigger_utc_ns,coalesce(k.seq,-1),k.acquisition_id)<($4,coalesce($5,-1),$3)
       ORDER BY k.trigger_utc_ns DESC,coalesce(k.seq,-1) DESC,k.acquisition_id DESC LIMIT $6) q',rel.captures)
     INTO hist_ids USING cap.series_id,cap.fingerprint,cap.acquisition_id,cap.trigger_utc_ns,cap.seq,previous;
+  -- The history's cached indicators in one query per role (#699); only the missing ones are computed.
+  cache:=public.morlet_capture_indicator_cache(collection);
+  cached:=CASE WHEN cache IS NULL THEN 'NULL::float8[]' ELSE format('(SELECT x.indicators FROM %s x
+      WHERE x.recording_id=c.recording_id AND x.bands=$3 AND x.version=''v1'' AND x.end_sample=%s)',
+      cache,public.morlet_recording_end_sql(collection,'r.')) END;
   FOR ch IN EXECUTE format('SELECT c.role,c.recording_id FROM %s c WHERE c.acquisition_id=$1 ORDER BY c.role',
       rel.channels) USING cap.acquisition_id
   LOOP
     cur:=public.morlet_capture_indicators(collection,ch.recording_id,bands);
     allv:=NULL;  -- one row per history capture with this role
-    FOREACH h IN ARRAY coalesce(hist_ids,'{}') LOOP
-      hv:=NULL;
-      EXECUTE format('SELECT public.morlet_capture_indicators($1,c.recording_id,$2) FROM %s c
-          WHERE c.acquisition_id=$3 AND c.role=$4',rel.channels) INTO hv USING collection,bands,h,ch.role;
+    FOR h IN EXECUTE format('SELECT c.recording_id,%s AS v FROM %s c JOIN %s r ON r.recording_id=c.recording_id
+        WHERE c.acquisition_id=ANY($1) AND c.role=$2',cached,rel.channels,collection)
+      USING coalesce(hist_ids,'{}'),ch.role,coalesce(bands,'{}'::float8[])
+    LOOP
+      hv:=coalesce(h.v,public.morlet_capture_indicators(collection,h.recording_id,bands));
       IF hv IS NOT NULL THEN allv:=allv||ARRAY[hv]; END IF;
     END LOOP;
     FOR j IN 1..cardinality(names) LOOP

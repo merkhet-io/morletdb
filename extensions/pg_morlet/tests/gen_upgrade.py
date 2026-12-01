@@ -33,7 +33,8 @@ C_FUNCTIONS = ("morlet_capture_setup_canonical",)
 NEW = ("morlet_recording_end_valid", "morlet_add_recording_end", "morlet_recording_end_sql",
        "morlet_capture_fingerprint", "morlet_capture_digest", "morlet_enable_captures", "morlet_capture_relations",
        "morlet_create_capture_series", "morlet_append_capture", "morlet_capture_sequence_sql", "morlet_list_captures",
-       "morlet_capture_gaps", "morlet_capture_indicators", "morlet_compare_capture")
+       "morlet_capture_gaps", "morlet_capture_indicator_cache", "morlet_capture_indicators",
+       "morlet_compare_capture")
 REPLACED = ("morlet_enable_row_security", "morlet_create_stream_collection", "morlet_latest_per_stream",
             "morlet_collection_status", "morlet_collection_storage", "morlet_coverage")
 # After the functions: every existing stream collection gets the generated end column. A stream collection has a

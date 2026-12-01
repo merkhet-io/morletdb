@@ -45,7 +45,10 @@ SELECT morlet_enable_row_security('signals');                 -- every companion
   tenant can store a setup another tenant already stored without seeing it. Writers under a policy that reads
   recording metadata pass that key in `morlet_append_capture`'s `metadata`. Grant writers `SELECT`, `INSERT` and
   `UPDATE` as for acquisitions, plus `SELECT` and `INSERT` on the three capture tables
-  ([triggered captures](triggered-captures.md#what-sql-0321-implements)).
+  ([triggered captures](triggered-captures.md#what-sql-0321-implements)). The indicator cache
+  `<c>_capture_indicators` (#699) follows its recording, like envelopes; it is derived data, trusted like envelopes
+  and segments, so grant `INSERT` on it only to roles you would let build envelopes. Without `INSERT`, comparisons
+  compute every time.
 - **Episodic memory (#438):** episodes, ledger rows and kept summaries follow their recording like the other
   companion tables. A memory run has no recording of its own and may span several, so a run is visible to the
   role that started it (`started_by`, set by the database; a role cannot start a run in another role's name).
