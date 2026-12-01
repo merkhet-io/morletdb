@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Embedded edition: file format 2 and declarative retention (#689, experimental).**
+  - **New files are file format 2:** format 1 plus a versioned retention policy, pins and a retention log
+    ([file-format.md](docs/file-format.md)). `morletdb.open(path, file_format=1)` still creates format 1, a format-1
+    file keeps its format until `upgrade_format()`, and format-1 files stay readable.
+  - **Deletion only by policy.** Nothing deletes samples except a policy a person sets: a `morlet-retention/1` JSON
+    document with rules that select recordings (metadata containment, channel, ID prefix) and limit their age,
+    count or bytes.
+  - **Protections:** pins, `keep` matchers, the newest `min_keep`, recordings still within `min_idle_s`, and
+    recordings without a start time are never deleted.
+  - **Running it:** `plan_retention()` shows what would go; `apply_retention()` deletes whole recordings, oldest
+    first, in one transaction and logs each one with its row. With `"apply": "when_reserve_reached"`, the storage
+    guard applies the policy before refusing a write.
+  - **Space.** New files use incremental vacuum so that freed space goes back to the filesystem, and the guard counts
+    free pages inside the file (`reusable_bytes`).
+  - **Interfaces:** Rust `Store`, the C interface (additions to ABI 1: `morlet_sqlite_open_with`,
+    `..._set_retention_policy`, `..._pin`, `..._retention` and others), Python `LocalStore`.
+  - **Reference reader:** it reads formats 1 and 2, with a new corpus in `testdata/morlet-file-2`.
+  - **Changed message:** reading a version-5 or version-6 chunk now says "not allowed in file formats 1 and 2".
+
 - **Embedded edition: storage guard (#689, experimental).** `morletdb.open(path, min_free_bytes=...,
   min_free_percent=..., forbid_filesystem_of=[...])` refuses appends and new recordings that would leave less free
   space than the reserve (`StorageReserveError`; the refused transaction writes nothing, reads go on), refuses to
@@ -11,8 +30,8 @@
   transaction, so a refused first batch leaves no empty recording. The same in Rust (`Store::open_with_options`,
   `Store::storage_status`, `Store::create_recording_and_append`) and C (`morlet_sqlite_open_guarded`,
   `morlet_sqlite_storage_status_json`, `morlet_sqlite_create_recording_and_append`, additions to ABI 1). Off by
-  default; Unix only (verified on Linux and macOS). No automatic deletion: a ring buffer awaits a decision in #689
-  ([embedded edition](docs/embedded-edition.md#storage-guard)).
+  default; Unix only (verified on Linux and macOS). The guard itself deletes nothing; deleting is left to a retention
+  policy (above) ([embedded edition](docs/embedded-edition.md#storage-guard)).
 - **The release image moves to PostgreSQL 18.** From the next release, `ghcr.io/merkhet-io/morletdb:<version>` is
   PostgreSQL 18.7, and `<version>-pg17` is the same release on PostgreSQL 17.12. Both are built and trialled on amd64
   and arm64, with SBOMs and build provenance. PostgreSQL 18 images keep their data under `/var/lib/postgresql` (in

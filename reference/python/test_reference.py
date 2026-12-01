@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks the reference reader (standard library only) against the committed corpus (testdata/morlet-file-1), and,
+"""Checks the reference reader (standard library only) against the committed corpora (testdata/morlet-file-1 and
+morlet-file-2), and,
 when the morlet-sqlite library is available (MORLETDB_SQLITE_LIB or a platform wheel), against fresh files written
 by it. Run: python reference/python/test_reference.py"""
 import hashlib
@@ -12,31 +13,46 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CORPUS = HERE.parent.parent / "testdata" / "morlet-file-1"
+CORPORA = [HERE.parent.parent / "testdata" / f"morlet-file-{n}" for n in (1, 2)]
 sys.path.insert(0, str(HERE))
 import morletfile  # noqa: E402
 
 
 class Corpus(unittest.TestCase):
     def test_files_are_unchanged(self):
-        for line in (CORPUS / "SHA256SUMS").read_text().splitlines():
-            digest, name = line.split()
-            self.assertEqual(hashlib.sha256((CORPUS / name).read_bytes()).hexdigest(), digest, name)
+        for corpus in CORPORA:
+            for line in (corpus / "SHA256SUMS").read_text().splitlines():
+                digest, name = line.split()
+                self.assertEqual(hashlib.sha256((corpus / name).read_bytes()).hexdigest(), digest, f"{corpus}/{name}")
 
     def test_every_case_reads_bit_for_bit(self):
-        expected = json.loads((CORPUS / "expected.json").read_text())
-        recs = {r["recording_id"]: r for r in morletfile.recordings(CORPUS / "corpus.morlet")}
-        self.assertEqual(set(recs), set(expected))
-        for name, e in expected.items():
-            self.assertEqual(recs[name]["end_sample"], e["samples"], name)
-            x = morletfile.read(CORPUS / "corpus.morlet", name, 0, e["samples"])
-            self.assertEqual(hashlib.sha256(struct.pack(f"<{len(x)}d", *x)).hexdigest(), e["sha256_float64le"], name)
-            self.assertEqual([repr(v) for v in x[:4]], e["first"], name)
+        for corpus in CORPORA:
+            expected = json.loads((corpus / "expected.json").read_text())
+            recs = {r["recording_id"]: r for r in morletfile.recordings(corpus / "corpus.morlet")}
+            self.assertEqual(set(recs), set(expected), corpus)
+            for name, e in expected.items():
+                self.assertEqual(recs[name]["end_sample"], e["samples"], name)
+                x = morletfile.read(corpus / "corpus.morlet", name, 0, e["samples"])
+                self.assertEqual(hashlib.sha256(struct.pack(f"<{len(x)}d", *x)).hexdigest(), e["sha256_float64le"],
+                                 f"{corpus.name}/{name}")
+                self.assertEqual([repr(v) for v in x[:4]], e["first"], name)
+
+    def test_format_2_tables(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(CORPORA[1] / "corpus.morlet")) as c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 2)
+            log = c.execute("SELECT recording_id, rule, reason, samples, recording FROM retention_log").fetchall()
+            self.assertEqual([r[:4] for r in log], [("expired", "year", "age", 100)])
+            self.assertEqual(json.loads(log[0][4])["channel"], "expired")
+            self.assertEqual(c.execute("SELECT recording_id FROM pins").fetchall(), [("edge-values",)])
+            doc = json.loads(c.execute("SELECT document FROM retention_policies").fetchone()[0])
+            self.assertEqual(doc["schema"], "morlet-retention/1")
 
     def test_corruption_is_detected(self):
         import sqlite3
         from contextlib import closing
-        with closing(sqlite3.connect(CORPUS / "corpus.morlet")) as c:
+        with closing(sqlite3.connect(CORPORA[0] / "corpus.morlet")) as c:
             enc = bytearray(c.execute("SELECT encoded FROM chunks LIMIT 1").fetchone()[0])
         enc[len(enc) // 2] ^= 1
         with self.assertRaisesRegex(morletfile.FormatError, "checksum"):

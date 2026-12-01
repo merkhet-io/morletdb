@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reference reader for MorletDB files (file format 1, docs/file-format.md), written from the specification alone.
+"""Reference reader for MorletDB files (file formats 1 and 2, docs/file-format.md), written from the specification alone.
 
 Python standard library only (sqlite3, struct): no MorletDB code, no numpy. It is slow by design (a few hundred
 thousand samples per second) and exists to show that the format can be read without MorletDB and to check other
@@ -18,7 +18,7 @@ import sys
 from contextlib import closing
 
 APPLICATION_ID = 0x4D524C54          # "MRLT"
-FORMAT_VERSION = 1
+FORMAT_VERSIONS = (1, 2)       # format 2 adds tables (retention); recordings and chunks read the same
 MAX_SAMPLES = 32768
 MAX_AMPLITUDE = 1e9
 
@@ -205,9 +205,9 @@ def _open(path):
     if app != APPLICATION_ID:
         c.close()
         raise FormatError("not a MorletDB file")
-    if ver != FORMAT_VERSION:
+    if ver not in FORMAT_VERSIONS:
         c.close()
-        raise FormatError(f"file format {ver}; this reader reads format {FORMAT_VERSION}")
+        raise FormatError(f"file format {ver}; this reader reads formats {FORMAT_VERSIONS}")
     return c
 
 

@@ -62,9 +62,37 @@ int32_t morlet_sqlite_stats(morlet_sqlite_store *store, const char *recording_id
                             double *out);
 /* The recordings as JSON; *out_len gets the length. If *out_len >= cap, call again with a larger buffer. */
 int32_t morlet_sqlite_info_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
-/* {"free_bytes","total_bytes","reserve_bytes","file_bytes","wal_bytes","state"} as JSON, state "ok", "warning"
- * (less than twice the reserve free) or "refusing" (less than the reserve free); same buffer convention. */
+/* {"free_bytes","total_bytes","reserve_bytes","file_bytes","wal_bytes","reusable_bytes","state"} as JSON, state
+ * "ok", "warning" (less than twice the reserve free) or "refusing" (less than the reserve free); reusable_bytes are
+ * free pages inside the file, which new writes reuse first; same buffer convention. */
 int32_t morlet_sqlite_storage_status_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
+
+/* File format 2 and declarative retention (docs/file-format.md, docs/embedded-edition.md). */
+/* Opens or creates a file with options as a JSON object (NULL: none): "durability" ("full"/"normal"),
+ * "min_free_bytes", "min_free_percent", "forbid_filesystem_of" (array of paths), "file_format" (1 or 2 for a new
+ * file; default 2). Unknown keys are refused (-1). */
+int32_t morlet_sqlite_open_with(const char *path, const char *options_json, morlet_sqlite_store **out);
+/* The file's format (1 or 2). */
+int32_t morlet_sqlite_format_version(morlet_sqlite_store *store, int64_t *out);
+/* Upgrades a format-1 file to format 2 (*changed = 1), or leaves a format-2 file (*changed = 0). Format-1 readers
+ * cannot open the file afterwards. */
+int32_t morlet_sqlite_upgrade_format(morlet_sqlite_store *store, int32_t *changed);
+/* Stores a new version of the retention policy (a "morlet-retention/1" JSON document, checked first) and returns
+ * its version. Needs format 2. */
+int32_t morlet_sqlite_set_retention_policy(morlet_sqlite_store *store, const char *document, const char *set_by,
+                                           int64_t now_ns, int64_t *out_version);
+/* {"version":n,"document":{...}} or null; same buffer convention as info_json. */
+int32_t morlet_sqlite_retention_policy_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
+/* pin = 1 protects a recording from retention (reason required); pin = 0 removes the pin (reason may be NULL). */
+int32_t morlet_sqlite_pin(morlet_sqlite_store *store, const char *recording_id, int32_t pin, const char *reason,
+                          int64_t now_ns);
+/* Plans (apply = 0) or applies (apply = 1) the policy at now_ns and writes the report (JSON). Applying deletes whole
+ * recordings and logs them in retention_log. If the report does not fit, do not apply again: fetch it with
+ * morlet_sqlite_last_retention_json. Without a policy nothing is deleted. */
+int32_t morlet_sqlite_retention(morlet_sqlite_store *store, int32_t apply, int64_t now_ns, char *buf, size_t cap,
+                                size_t *out_len);
+/* The report of this handle's last morlet_sqlite_retention call (empty before any). */
+int32_t morlet_sqlite_last_retention_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
 
 #ifdef __cplusplus
 }

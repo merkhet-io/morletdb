@@ -4,11 +4,16 @@ case, and expected.json with each case's sample count, the SHA-256 of its sample
 its first values. SHA256SUMS covers both files. Written with the
 reference writer (morletdb.open, the morlet-sqlite library); deterministic. Run from this directory:
 
-    MORLETDB_SQLITE_LIB=.../libmorlet_sqlite.dylib PYTHONPATH=../../sdk/python/src python generate.py
+    MORLETDB_SQLITE_LIB=.../libmorlet_sqlite.dylib PYTHONPATH=../../sdk/python/src python generate.py [1|2]
+
+With 2 it writes the file format 2 corpus into ../morlet-file-2 instead: the same cases in a format-2 file, plus a
+retention policy, a pin and one logged deletion, so that the format-2 tables hold rows. A committed corpus is never
+regenerated to hide a failure; this script documents how it was made.
 """
 import hashlib
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -39,12 +44,19 @@ CASES = {
 }
 
 
-def main():
-    f = HERE / "corpus.morlet"
+NOW_NS = 1_800_000_000 * 10**9   # fixed, so that format 2 is deterministic
+
+
+def main(fmt=1):
+    if fmt not in (1, 2):           # before any file is touched
+        raise SystemExit("usage: generate.py [1|2]")
+    out = HERE if fmt == 1 else HERE.parent / "morlet-file-2"
+    out.mkdir(exist_ok=True)
+    f = out / "corpus.morlet"
     for p in (f, Path(f"{f}-wal"), Path(f"{f}-shm")):
         p.unlink(missing_ok=True)
     expected = {}
-    with morletdb.open(f) as db:
+    with morletdb.open(f, file_format=fmt) as db:
         for name, (x, q, layout, desc) in CASES.items():
             x = np.asarray(x, dtype="<f8")
             db.ingest_empty(name, sample_rate_hz=1000.0, channel=name, unit="", sample_quantum=q,
@@ -54,18 +66,28 @@ def main():
             expected[name] = {"description": desc, "samples": int(x.size),
                               "sha256_float64le": hashlib.sha256(x.tobytes()).hexdigest(),
                               "first": [repr(float(v)) for v in x[:4]]}
+        if fmt == 2:
+            db.ingest("expired", np.arange(100.0), sample_rate_hz=1000.0, channel="expired", unit="",
+                      start_time=NOW_NS - 400 * 86_400 * 10**9)
+            db.pin("edge-values", "the amplitude limits", now=NOW_NS)
+            db.set_retention_policy({"schema": "morlet-retention/1", "keep": [{"metadata": {"description": desc}}],
+                                     "rules": [{"name": "year", "match": {}, "max_age_s": 365 * 86_400,
+                                                "min_keep": 0}]}, set_by="generate.py", now=NOW_NS)
+            assert [d["recording_id"] for d in db.apply_retention(now=NOW_NS)["deletions"]] == ["expired"]
     with closing(sqlite3.connect(f)) as c:
         c.execute("UPDATE chunks SET summary=NULL WHERE recording_id='no-summaries'")
         c.commit()
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         c.execute("PRAGMA journal_mode=DELETE")    # one self-contained file in the repository
         c.execute("VACUUM")
-    (HERE / "expected.json").write_text(json.dumps(expected, indent=1) + "\n")
+    (out / "expected.json").write_text(json.dumps(expected, indent=1) + "\n")
     files = ["corpus.morlet", "expected.json"]
-    (HERE / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((HERE / n).read_bytes()).hexdigest()}  {n}\n"
-                                             for n in files))
-    print("wrote", ", ".join(files))
+    (out / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((out / n).read_bytes()).hexdigest()}  {n}\n"
+                                            for n in files))
+    print("wrote", ", ".join(str(out / n) for n in files))
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in ("1", "2")):
+        raise SystemExit("usage: generate.py [1|2]")
+    main(int(sys.argv[1]) if len(sys.argv) == 2 else 1)
