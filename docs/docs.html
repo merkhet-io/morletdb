@@ -156,7 +156,7 @@ groups the captures of one device position; the setup's fingerprint (SHA-256 of 
 are comparable sample for sample. Missed and incomplete captures are reported, never filled. See the
 <a href="https://github.com/merkhet-io/morletdb/blob/main/docs/triggered-captures.md">design and rules</a>.</p>
 <ul><li><code>morlet_enable_captures</code>: adds the series, setup and capture tables to a collection with acquisitions.</li>
-<li><code>morlet_create_capture_series</code>: one device position over time; an identical retry returns false. Its optional <code>extractor</code> is <code>morlet-energy-v1</code> (feature segments, the default) or <code>none</code> (raw samples only: faster appends, less storage).</li>
+<li><code>morlet_create_capture_series</code>: one device position over time; an identical retry returns false. Its optional <code>extractor</code> is <code>morlet-energy-v1</code> (feature segments, the default) or <code>none</code> (raw samples only: faster appends, less storage), fixed for the series: a retry with another extractor fails.</li>
 <li><code>morlet_append_capture</code>: stores one capture in one transaction; an identical retry returns false, a different one fails.</li>
 <li><code>morlet_list_captures</code>: captures in trigger order, with missed and unknown gaps before each.</li>
 <li><code>morlet_capture_gaps</code>: missed sequence ranges, and spans where the count is unknown.</li>

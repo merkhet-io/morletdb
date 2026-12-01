@@ -221,7 +221,7 @@ morlet_capture_fingerprint(setup jsonb) RETURNS text
 ```
 
 **Tables.** `morlet_enable_captures` needs acquisitions (`morlet_enable_acquisitions`) and encoded chunks, and creates
-`<c>_capture_series` (`series_id`, `machine`, `kind`, `provenance`, `created_by`, `created_at`),
+`<c>_capture_series` (`series_id`, `machine`, `kind`, `provenance`, `extractor`, `created_by`, `created_at`),
 `<c>_capture_setups` (`fingerprint` primary key, `setup`; a check recomputes the fingerprint from the setup) and
 `<c>_captures` (the columns of the table above plus `reference_role`), with unique `(series_id, epoch, seq)`, unique
 `(series_id, trigger_utc_ns)` where `seq` is NULL, and indexes on `(series_id, trigger_utc_ns)` and
@@ -257,8 +257,8 @@ the role. Neither is ever parsed.
 **Append.** One transaction, in this order: validate; look the key up and compare (see retries); store the setup if
 it is new; create the acquisition (machine from the series, `origin_utc` the trigger time floored to the
 microsecond); one recording per role with the setup's rate, `channel` (default: the role), `unit` (default empty) and
-`quantum` (default 1), with the default extractor, so rates outside 128 Hz..200 kHz are refused by the existing
-validation; one membership per role; the samples per role through `morlet_append_chunks_raw` (the ordinary append
+`quantum` (default 1), with the series' extractor (rates outside 128 Hz..200 kHz are refused before anything is
+written, for every capture series); one membership per role; the samples per role through `morlet_append_chunks_raw` (the ordinary append
 rules, not the synchronous group); then the capture row. Any error leaves nothing.
 - **Reference role and offsets.** `roles[1]` is the reference role, stored as `reference_role`; `trigger_sample` must
   equal its `pretrigger_samples`. Each role's `offset_ns` is minus `pretrigger_samples / rate_hz` in nanoseconds,
