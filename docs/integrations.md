@@ -31,7 +31,7 @@ Verification levels:
 - **Verified:** CI with pgvector 0.8.0; recall and latency in the [technical report](../research/paper/STUDIES.md).
 
 ### Docker images
-- **What:** PostgreSQL 17 with `pg_morlet`, ready to run.
+- **What:** PostgreSQL 18 with `pg_morlet`, ready to run (from 0.4.0-beta.10; PostgreSQL 17 before and on the `<version>-pg17` tag).
 - **Run:** [releases](releases.md); `ghcr.io/merkhet-io/morletdb:<version>`.
 - **Scope:** linux/amd64; linux/arm64 from 0.3.3-alpha.1. PostgreSQL and `pg_morlet` only (no pgvector).
 - **Verified:** Release, a clean-checkout walkthrough and restart trial on each architecture, before and after

@@ -5,14 +5,15 @@
 **The tenth beta: triggered captures, embedded file format 2 and a PostgreSQL 18 image.** SQL version 0.3.21, with an
 update script from 0.3.20: run `ALTER EXTENSION pg_morlet UPDATE` after installing. The update adds functions,
 replaces some, and **rewrites every stream collection's recordings table once** to add the `end_sample` column
-(chunk tables are untouched); allow time for it on large installations. Python SDK 0.1.0b8 (embedded captures,
+(chunk tables are untouched), under an exclusive lock that blocks reads and writes of that table until it finishes:
+plan the update for a quiet moment on large installations. Python SDK 0.1.0b8 (embedded captures,
 retention and storage guard). **The release image is now PostgreSQL 18**, with a `-pg17` tag for existing volumes:
 an existing volume does not start on the new main tag (entry below). **Embedded file format 2 is frozen** with this
 release ([file formats](docs/file-format.md)); format 1 stays readable and writable. The chunk format and the codec
 are unchanged. Triggered captures and the embedded edition are experimental.
 
 Known limit: on a Raspberry Pi 3B+ with an SD card, embedded appends without a retention policy slow down once the
-file approaches the device's memory (#705); with retention they stay steady.
+file approaches the device's memory (#705).
 
 - **Capture comparison caches indicators (SQL 0.3.21, #699).** `morlet_compare_capture` computes each recording's
   indicators once per band set and stores them in a new companion table, `<c>_cap_indicators`, keyed by the

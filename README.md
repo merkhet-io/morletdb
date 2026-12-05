@@ -235,6 +235,8 @@ docker run -d --name morletdb -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=chang
 docker exec morletdb psql -U morlet -d morlet -c "CREATE EXTENSION pg_morlet"
 ```
 
+For a new volume. A volume from 0.4.0-beta.9 or earlier holds PostgreSQL 17 data and does not start on this tag: run it on `0.4.0-beta.10-pg17` with the old mount `/var/lib/postgresql/data`, or move it to 18 with a dump and restore ([operations](docs/operations.md#upgrades)).
+
 **Try the walkthrough** (builds a PostgreSQL 18 preview from this checkout for your machine, amd64 or arm64; imports
 synthetic data, finds a known interval and reconstructs its matches):
 

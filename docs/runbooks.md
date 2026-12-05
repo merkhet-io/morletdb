@@ -125,7 +125,7 @@ For automatic failover use a cluster manager (for example Patroni); the steps it
 **Check**
 
 ```sh
-df -h /var/lib/postgresql            # the filesystem that holds the data directory (in the container or on the host)
+df -h /var/lib/postgresql            # /var/lib/postgresql/data for -pg17 and earlier images; the filesystem that holds the data directory (in the container or on the host)
 ```
 
 ```sql

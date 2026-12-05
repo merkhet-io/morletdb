@@ -69,7 +69,8 @@ a leading v; GHCR image tags do not.
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
 - **0.4.0-beta.10:** SQL version 0.3.21 (run `ALTER EXTENSION pg_morlet UPDATE`; the update adds functions, replaces
-  some, and rewrites every stream collection's recordings table once to add `end_sample`); Python SDK 0.1.0b8. The
+  some, and rewrites every stream collection's recordings table once to add `end_sample`, under an exclusive lock: plan it
+  for a quiet moment on large collections); Python SDK 0.1.0b8. The
   chunk format and the codec are unchanged.
   - **The release image is PostgreSQL 18.7**, with `<version>-pg17` (17.12) for existing volumes. Data is mounted at
     `/var/lib/postgresql`; a volume from an earlier release keeps its mount on the `-pg17` tag, or moves to 18 with a
