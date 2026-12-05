@@ -14,9 +14,9 @@ catalog equal to a fresh 0.3.21 installation. One table change: the update adds 
 collection (ADD COLUMN of a stored generated column rewrites each recordings table once). Capture tables only exist
 after morlet_enable_captures. The scripts of earlier steps are frozen.
 
-When 0.3.21 is released, sql/pg_morlet--0.3.20--0.3.21.sql is frozen as well. The next SQL version keeps this file as
-gen_upgrade_0.3.21.py (marked HISTORICAL), writes a new gen_upgrade.py for 0.3.21 -> next, and adds a 0.3.21 BLOCKER
-(a function new in that step) to tests/upgrade_from_release.sh."""
+0.3.21 is released (0.4.0-beta.10), so sql/pg_morlet--0.3.20--0.3.21.sql is frozen as well. The next SQL version keeps
+this file as gen_upgrade_0.3.21.py (marked HISTORICAL), writes a new gen_upgrade.py for 0.3.21 -> next, and adds a
+0.3.21 BLOCKER (a function new in that step) to tests/upgrade_from_release.sh."""
 import re
 import sys
 from pathlib import Path

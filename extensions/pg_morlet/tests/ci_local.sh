@@ -19,7 +19,7 @@
 #                    later, loading from a separate directory through extension_control_path (on_demand.sh), and the
 #                    API stability gate (api_stability.sh).
 #  upgrade           PostgreSQL 17 only: upgrades populated databases from v0.1.0-alpha.3,
-#                    v0.2.0-alpha.1, v0.3.0-alpha.1, v0.3.1-alpha.1, v0.3.3-alpha.1, v0.3.5-alpha.1, v0.3.6-alpha.1, v0.3.7-alpha.1, v0.3.8-alpha.1, v0.3.9-alpha.1, v0.3.11-alpha.1, v0.3.12-alpha.1, v0.3.13-alpha.1, v0.3.14-alpha.1, v0.4.0-beta.1, v0.4.0-beta.2, v0.4.0-beta.3, v0.4.0-beta.4, v0.4.0-beta.5, v0.4.0-beta.6, v0.4.0-beta.7, v0.4.0-beta.8 and v0.4.0-beta.9 (tags must be fetched); those releases were
+#                    v0.2.0-alpha.1, v0.3.0-alpha.1, v0.3.1-alpha.1, v0.3.3-alpha.1, v0.3.5-alpha.1, v0.3.6-alpha.1, v0.3.7-alpha.1, v0.3.8-alpha.1, v0.3.9-alpha.1, v0.3.11-alpha.1, v0.3.12-alpha.1, v0.3.13-alpha.1, v0.3.14-alpha.1, v0.4.0-beta.1, v0.4.0-beta.2, v0.4.0-beta.3, v0.4.0-beta.4, v0.4.0-beta.5, v0.4.0-beta.6, v0.4.0-beta.7, v0.4.0-beta.8, v0.4.0-beta.9 and v0.4.0-beta.10 (tags must be fetched); those releases were
 #                    built for PostgreSQL 17 only.
 #
 # #[pg_test]s run in pgrx's own throwaway cluster (target/pgrx-test-data-NN). The race and upgrade
@@ -109,6 +109,7 @@ case "$MODE" in
     "$TESTS/upgrade_from_release.sh" v0.4.0-beta.6 0.3.17
     "$TESTS/upgrade_from_release.sh" v0.4.0-beta.7 0.3.18
     "$TESTS/upgrade_from_release.sh" v0.4.0-beta.8 0.3.19
-    "$TESTS/upgrade_from_release.sh" v0.4.0-beta.9 0.3.20 ;;
+    "$TESTS/upgrade_from_release.sh" v0.4.0-beta.9 0.3.20
+    "$TESTS/upgrade_from_release.sh" v0.4.0-beta.10 0.3.21 ;;
 esac
 echo "== pg$MAJOR $MODE: PASS"
