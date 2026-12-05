@@ -225,13 +225,13 @@ recordings behind them, and publish their metrics back.
 Full setup and query examples: [installation and query guide](docs/installation-and-queries.md).
 Source builds use Rust 1.99.0 and pgrx 0.19.3.
 
-**Run the release image** (prebuilt: PostgreSQL 17 with pg_morlet, Linux amd64 and arm64, with SBOM and
+**Run the release image** (prebuilt: PostgreSQL 18 with pg_morlet, `<version>-pg17` for PostgreSQL 17, Linux amd64 and arm64, with SBOM and
 build provenance; no pgvector, so no probe search; choose your own password):
 
 ```sh
 docker run -d --name morletdb -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=change-me \
-  -e POSTGRES_DB=morlet -p 127.0.0.1:54329:5432 -v morletdb-data:/var/lib/postgresql/data \
-  ghcr.io/merkhet-io/morletdb:0.4.0-beta.9
+  -e POSTGRES_DB=morlet -p 127.0.0.1:54329:5432 -v morletdb-data:/var/lib/postgresql \
+  ghcr.io/merkhet-io/morletdb:0.4.0-beta.10
 docker exec morletdb psql -U morlet -d morlet -c "CREATE EXTENSION pg_morlet"
 ```
 

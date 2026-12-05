@@ -173,7 +173,7 @@ reload, or a server option. With the release image, append it to the command in
 
 ```sh
 docker run -d --name morletdb -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=change-me \
-  -e POSTGRES_DB=morlet -p 127.0.0.1:54329:5432 -v morletdb-data:/var/lib/postgresql/data \
+  -e POSTGRES_DB=morlet -p 127.0.0.1:54329:5432 -v morletdb-data:/var/lib/postgresql \
   ghcr.io/merkhet-io/morletdb:<version> -c morlet.chunk_format=grizzbit21
 ```
 

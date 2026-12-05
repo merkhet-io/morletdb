@@ -5,7 +5,7 @@
 name: morletdb-agent-demo
 services:
   db:
-    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.9}
+    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.10}
     environment:
       POSTGRES_USER: morlet
       POSTGRES_PASSWORD: morlet-demo-only
@@ -13,7 +13,7 @@ services:
     ports:
       - "127.0.0.1:54331:5432"
     volumes:
-      - db:/var/lib/postgresql/data
+      - db:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U morlet -d morlet"]
       interval: 2s

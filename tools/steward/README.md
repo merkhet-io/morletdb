@@ -81,7 +81,7 @@ python tools/steward/steward.py init  --dsn "postgresql://owner@host/db"   # aga
 python tools/steward/steward.py grant --dsn "postgresql://owner@host/db"      # again after new collections
 psql -c "ALTER ROLE morlet_steward LOGIN PASSWORD '...'"
 # the service
-python tools/steward/steward.py run   --dsn "postgresql://morlet_steward@host/db" --data-path /var/lib/postgresql/data
+python tools/steward/steward.py run   --dsn "postgresql://morlet_steward@host/db" --data-path /var/lib/postgresql
 # for people and health checks
 python tools/steward/steward.py status --dsn ...     # NORMAL / ATTENTION / ACTION REQUIRED, with one action per item
 python tools/steward/steward.py check  --dsn ...     # exit 0, 1 or 2

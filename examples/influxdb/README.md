@@ -24,7 +24,7 @@ from. Synthetic data, local demo credentials, one `docker compose up`.
 
 ```sh
 cd examples/influxdb
-docker compose up -d --build        # MorletDB 0.4.0-beta.9, InfluxDB 2.7.12, Telegraf 1.36.4, Grafana 11.2.2
+docker compose up -d --build        # MorletDB 0.4.0-beta.10, InfluxDB 2.7.12, Telegraf 1.36.4, Grafana 11.2.2
 ```
 
 Open Grafana on http://127.0.0.1:3000 (admin / `influx-demo-only`), **Dashboards → MorletDB → Pumps**. For the links,

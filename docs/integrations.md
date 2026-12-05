@@ -18,7 +18,7 @@ Verification levels:
 - **What:** `pg_morlet` adds recording storage (exact, compressed), interval reads, segment features and
   bounded-lag similarity search to PostgreSQL 17, 18 and 19.
 - **Run:** [installation and queries](installation-and-queries.md).
-- **Scope:** PostgreSQL 17 (release images, upgrades, benchmarks), 18 and 19 (fresh source installations; 19 at
+- **Scope:** PostgreSQL 17 (upgrades, benchmarks, the `-pg17` image), 18 (the release image from 0.4.0-beta.10) and 19 (fresh source installations; 19 at
   its release candidate).
 - **Verified:** CI, extension tests on PostgreSQL 17, 18 and 19, with and without pgvector; upgrade tests from
   earlier releases.

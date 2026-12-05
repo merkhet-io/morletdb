@@ -18,7 +18,7 @@ from ._types import (MatchContribution, MatchExplanation, CoverageRange, Inciden
 
 from ._evidence import EvidenceBundle, EvidenceCheck, load_evidence, verify_evidence
 
-__version__ = "0.1.0b7"
+__version__ = "0.1.0b8"
 __all__ = ["Client", "LocalStore", "open", "Recording", "Interval", "IntervalRef", "IntervalStats", "Latest", "Notification", "NotifiedRange", "OverviewBucket", "Match", "Evidence", "EvidencePart", "SearchResult", "TimeRange", "TransferCheck",
            "MorletError", "InvalidInputError", "NotFoundError", "ConflictError", "UnsupportedError",
            "DatabaseError", "InvestigationLimitError", "StorageReserveError", "StorageIOError", "InvestigationResult", "InvestigationContext", "CoverageRange",

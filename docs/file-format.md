@@ -1,7 +1,7 @@
 # MorletDB file formats 1 and 2
 
-**Format 1: frozen** in the release that first ships it (#351). **Format 2: draft** until the release that first
-ships it (#689, #688); it is format 1 plus the retention and capture tables below. It is the format of the embedded edition
+**Format 1: frozen** in the release that first ships it (0.3.10-alpha.1, #351). **Format 2: frozen** in 0.4.0-beta.10,
+the release that first ships it (#689, #688); it is format 1 plus the retention and capture tables below. It is the format of the embedded edition
 ([embedded-edition.md](embedded-edition.md)): a lossless waveform recording, with its timing and metadata, in
 one SQLite file that any SQLite tool can open. It uses the same chunk encoding as the server
 ([chunk-format.md](chunk-format.md)).
