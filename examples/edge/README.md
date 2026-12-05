@@ -66,7 +66,7 @@ CI runs this example, including the outage (`.github/workflows/influxdb-compat.y
 | `telegraf` | Telegraf 1.36.4 with [telegraf.conf](telegraf.conf): `inputs.opcua` for the slow tags, `inputs.execd` for the bridge |
 | `collector` | MorletDB's reference OPC UA collector: waveform blocks into `public.machine`, contiguous appends that can be retried |
 | `follow` | [follow.py](follow.py): installs the bridge and registers each new recording, with the asset taken from its prefix |
-| `morletdb`, `influxdb`, `grafana` | MorletDB 0.4.0-beta.9, InfluxDB 2.7.12, Grafana 11.2.2 |
+| `morletdb`, `influxdb`, `grafana` | MorletDB 0.4.0-beta.10, InfluxDB 2.7.12, Grafana 11.2.2 |
 
 ## Taking it to a real machine
 

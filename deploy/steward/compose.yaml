@@ -17,7 +17,9 @@ services:
     ports:
       - "127.0.0.1:54329:5432"
     volumes:
-      - morlet-data:/var/lib/postgresql/data
+      # /var/lib/postgresql for PostgreSQL 18 images (from 0.4.0-beta.10); set MORLET_DATA_PATH=/var/lib/postgresql/data
+      # for a -pg17 image or an earlier release, or PostgreSQL 17 silently starts an empty cluster in another volume.
+      - morlet-data:${MORLET_DATA_PATH:-/var/lib/postgresql}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U morlet -d morlet"]
       interval: 5s

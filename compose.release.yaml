@@ -9,10 +9,11 @@ services:
     ports:
       - "127.0.0.1:54329:5432"
     volumes:
-      # PostgreSQL 17 images (releases up to 0.4.0-beta.9, and the -pg17 tag after) keep data in
-      # /var/lib/postgresql/data; PostgreSQL 18 and later under /var/lib/postgresql (set MORLET_DATA_PATH). The
-      # default moves to /var/lib/postgresql in the first release whose main tag is PostgreSQL 18.
-      - morlet-data:${MORLET_DATA_PATH:-/var/lib/postgresql/data}
+      # Release images from 0.4.0-beta.10 are PostgreSQL 18 and keep data under /var/lib/postgresql. PostgreSQL 17
+      # images (releases up to 0.4.0-beta.9, and the -pg17 tag after) keep it in /var/lib/postgresql/data: set
+      # MORLET_DATA_PATH=/var/lib/postgresql/data for them. Without it, PostgreSQL 17 silently starts an empty cluster
+      # in an anonymous volume, and the existing data stays unused in morlet-data (docs/releases.md).
+      - morlet-data:${MORLET_DATA_PATH:-/var/lib/postgresql}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U morlet -d morlet"]
       interval: 2s

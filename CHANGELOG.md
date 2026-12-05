@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.10
+
+**The tenth beta: triggered captures, embedded file format 2 and a PostgreSQL 18 image.** SQL version 0.3.21, with an
+update script from 0.3.20: run `ALTER EXTENSION pg_morlet UPDATE` after installing. The update adds functions,
+replaces some, and **rewrites every stream collection's recordings table once** to add the `end_sample` column
+(chunk tables are untouched), under an exclusive lock that blocks reads and writes of that table until it finishes:
+plan the update for a quiet moment on large installations. Python SDK 0.1.0b8 (embedded captures,
+retention and storage guard). **The release image is now PostgreSQL 18**, with a `-pg17` tag for existing volumes:
+an existing volume does not start on the new main tag (entry below). **Embedded file format 2 is frozen** with this
+release ([file formats](docs/file-format.md)); format 1 stays readable and writable. The chunk format and the codec
+are unchanged. Triggered captures and the embedded edition are experimental.
+
+Known limit: on a Raspberry Pi 3B+ with an SD card, embedded appends without a retention policy slow down once the
+file approaches the device's memory (#705).
 
 - **Capture comparison caches indicators (SQL 0.3.21, #699).** `morlet_compare_capture` computes each recording's
   indicators once per band set and stores them in a new companion table, `<c>_cap_indicators`, keyed by the
@@ -31,9 +44,8 @@
   equal the server's bit for bit (tested with the server's vectors), and capture chunks use the server's 32,768-sample
   layout. Retention deletes a capture's acquisition and capture row with its last recording. In C:
   `morlet_sqlite_create_capture_series`, `morlet_sqlite_append_capture`, `morlet_sqlite_capture_query`. The format-2
-  corpus (`testdata/morlet-file-2`) gains two captures; format 2 is still a draft, so this is not a format change
-  after release. Files created as format 2 by development builds before this change get the capture tables when
-  opened.
+  corpus (`testdata/morlet-file-2`) gains two captures; format 2 is frozen with this release, captures included.
+  Files created as format 2 by development builds before this change get the capture tables when opened.
 - **Triggered captures, server SQL (SQL 0.3.21, #688, experimental).** `morlet_enable_captures` adds capture series,
   setups (by fingerprint) and capture rows to a collection with acquisitions. `morlet_append_capture` stores one
   trigger event in one transaction: an acquisition with one recording per role (each with its own rate and length,
@@ -81,7 +93,7 @@
   `morlet_sqlite_storage_status_json`, `morlet_sqlite_create_recording_and_append`, additions to ABI 1). Off by
   default; Unix only (verified on Linux and macOS). The guard itself deletes nothing; deleting is left to a retention
   policy (above) ([embedded edition](docs/embedded-edition.md#storage-guard)).
-- **The release image moves to PostgreSQL 18.** From the next release, `ghcr.io/merkhet-io/morletdb:<version>` is
+- **The release image moves to PostgreSQL 18.** From this release, `ghcr.io/merkhet-io/morletdb:<version>` is
   PostgreSQL 18.7, and `<version>-pg17` is the same release on PostgreSQL 17.12. Both are built and trialled on amd64
   and arm64, with SBOMs and build provenance. PostgreSQL 18 images keep their data under `/var/lib/postgresql` (in
   `18/docker`), so a volume is mounted at `/var/lib/postgresql`, not `/var/lib/postgresql/data`; the postgres 18

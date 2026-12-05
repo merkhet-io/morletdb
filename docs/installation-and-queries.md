@@ -6,8 +6,8 @@ MorletDB is a PostgreSQL extension in beta. The SQL extension is named `pg_morle
 
 | Component | Current scope |
 | --- | --- |
-| PostgreSQL 17 | Reference version; functional CI with and without pgvector; upgrades and release images target 17 |
-| PostgreSQL 18 | Supported for fresh source installations; functional CI with and without pgvector; Debian packages (amd64, arm64) from 0.3.5-alpha.1; no release image or measured performance |
+| PostgreSQL 17 | Reference version; functional CI with and without pgvector; upgrades target 17; release images up to 0.4.0-beta.9, then the `-pg17` tag |
+| PostgreSQL 18 | Supported for fresh source installations; functional CI with and without pgvector; Debian packages (amd64, arm64) from 0.3.5-alpha.1; the release image from 0.4.0-beta.10; no measured performance |
 | PostgreSQL 19 | Supported from 19.0 for fresh source installations; functional CI with and without pgvector; TOAST compression pinned to pglz, so storage matches 17 and 18 ([compatibility](compatibility.md#toast-compression-postgresql-19)); Debian packages and an extension-only image from 0.4.0-beta.2; no release image or measured performance |
 | Rust / pgrx | Repository-pinned Rust 1.99.0; pgrx and cargo-pgrx 0.19.3 |
 | Container | Linux amd64; Linux arm64 from 0.3.3-alpha.1 (built and trialled natively in the release workflow) |
@@ -17,17 +17,20 @@ This describes the current source and CI configuration, not a promise that every
 
 ## Fastest start: the release image
 
-Each release publishes a prebuilt image, `ghcr.io/merkhet-io/morletdb:<version>`: PostgreSQL 17 (17.6 up to 0.4.0-beta.1, 17.12 from 0.4.0-beta.2; Debian
-bookworm) with pg_morlet installed, for Linux amd64 and arm64, with an SBOM per architecture and build
+Each release publishes a prebuilt image, `ghcr.io/merkhet-io/morletdb:<version>`: PostgreSQL 18.7 from 0.4.0-beta.10 (PostgreSQL 17 before: 17.6 up to
+0.4.0-beta.1, 17.12 from 0.4.0-beta.2; Debian bookworm), and `<version>-pg17` with PostgreSQL 17.12 for existing
+PostgreSQL 17 volumes (mounted at `/var/lib/postgresql/data`; [moving to 18](operations.md#upgrades)), with pg_morlet installed, for Linux amd64 and arm64, with an SBOM per architecture and build
 provenance ([releases](releases.md)). Nothing is compiled. Choose your own password; the port is bound to
 localhost and the data is kept in the named volume `morletdb-data`.
 
 ```sh
 docker run -d --name morletdb -e POSTGRES_USER=morlet -e POSTGRES_PASSWORD=change-me \
-  -e POSTGRES_DB=morlet -p 127.0.0.1:54329:5432 -v morletdb-data:/var/lib/postgresql/data \
-  ghcr.io/merkhet-io/morletdb:0.4.0-beta.9
+  -e POSTGRES_DB=morlet -p 127.0.0.1:54329:5432 -v morletdb-data:/var/lib/postgresql \
+  ghcr.io/merkhet-io/morletdb:0.4.0-beta.10
 docker exec morletdb psql -U morlet -d morlet -c "CREATE EXTENSION pg_morlet"
 ```
+
+For a new volume. A volume from 0.4.0-beta.9 or earlier holds PostgreSQL 17 data and does not start on this tag: run it on `0.4.0-beta.10-pg17` with the old mount `/var/lib/postgresql/data`, or move it to 18 with a dump and restore ([operations](operations.md#upgrades)).
 
 The image does not include pgvector, so [probe search](#optional-indexed-probe-search) needs a source
 installation or an image you build on top of it; exact and screened search work as they are. A newer image

@@ -5,7 +5,7 @@
 name: morletdb-agent-demo
 services:
   db:
-    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.9}
+    image: ${MORLET_IMAGE:-ghcr.io/merkhet-io/morletdb:0.4.0-beta.10}
     environment:
       POSTGRES_USER: morlet
       POSTGRES_PASSWORD: morlet-demo-only
@@ -13,7 +13,10 @@ services:
     ports:
       - "127.0.0.1:54331:5432"
     volumes:
-      - db:/var/lib/postgresql/data
+      # PostgreSQL 18 layout (release images from 0.4.0-beta.10). A db volume from an earlier release holds
+      # PostgreSQL 17 data, which this image does not use: run `docker compose down -v` first (demo data is
+      # re-created), or keep that release's image.
+      - db:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U morlet -d morlet"]
       interval: 2s

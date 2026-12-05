@@ -1,6 +1,6 @@
 # Releases
 
-The current package identifier is in VERSION (`0.4.0-beta.9`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
+The current package identifier is in VERSION (`0.4.0-beta.10`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
 a leading v; GHCR image tags do not.
 - **Up to 0.1.0-alpha.3:** releases report SQL extension version 0.1.0, with no
   upgrade scripts between them.
@@ -68,6 +68,20 @@ a leading v; GHCR image tags do not.
     the steward no longer stops verifying on slow boxes (#532) and finds envelope grids by index (#531); the SeedLink
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
+- **0.4.0-beta.10:** SQL version 0.3.21 (run `ALTER EXTENSION pg_morlet UPDATE`; the update adds functions, replaces
+  some, and rewrites every stream collection's recordings table once to add `end_sample`, under an exclusive lock: plan it
+  for a quiet moment on large collections); Python SDK 0.1.0b8. The
+  chunk format and the codec are unchanged.
+  - **The release image is PostgreSQL 18.7**, with `<version>-pg17` (17.12) for existing volumes. Data is mounted at
+    `/var/lib/postgresql`; a volume from an earlier release keeps its mount on the `-pg17` tag, or moves to 18 with a
+    dump and restore ([operations](operations.md#upgrades)).
+  - **New (experimental):** triggered captures on the server and in the embedded edition (#688, #697, #699); embedded
+    file format 2, **frozen** with this release, with declarative retention and a storage guard (#689); Studio behind
+    a reverse proxy (#690).
+  - **Faster collection scans:** status, storage, coverage and latest-per-stream read the recording end from a
+    generated column (#698).
+  - **Known limit:** embedded appends without retention slow down on a Raspberry Pi 3B+ once the file nears its
+    memory (#705).
 - **0.4.0-beta.9:** SQL version 0.3.20 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces three
   functions); Python SDK 0.1.0b7. The chunk format, the steward and the codec are unchanged.
   - **Fixes:** spectrogram power after bin reduction (#672) and interval checks (#674); time conversion between
@@ -184,7 +198,7 @@ a leading v; GHCR image tags do not.
   - **The chunk codec is the `grizzbit` crate** (Grizzbit 1 = chunk format versions 2 and 3); no byte changed.
   - The chunk format is unchanged; existing collections keep their layout.
 
-Releases up to 0.4.0-beta.9 target PostgreSQL 17 on Linux. Later release images are PostgreSQL 18
+Releases up to 0.4.0-beta.9 target PostgreSQL 17 on Linux. From 0.4.0-beta.10, release images are PostgreSQL 18
 (`<version>`, data mounted at `/var/lib/postgresql`) with a PostgreSQL 17 twin (`<version>-pg17`, data mounted at
 `/var/lib/postgresql/data`, for existing PostgreSQL 17 volumes); both are trialled like the main image. From
 0.3.3-alpha.1, the image is published for
