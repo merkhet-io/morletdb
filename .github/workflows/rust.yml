@@ -339,6 +339,7 @@ jobs:
           git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.7:refs/tags/v0.4.0-beta.7
           git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.8:refs/tags/v0.4.0-beta.8
           git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.9:refs/tags/v0.4.0-beta.9
+          git fetch --no-tags --depth=1 origin +refs/tags/v0.4.0-beta.10:refs/tags/v0.4.0-beta.10
       - name: PostgreSQL 17.12
         id: pg
         uses: ./.github/actions/pgrx-postgres

@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.9@sha256:92e649969eb2b044abe4a5496b068f066c714f8920c35c3f364de72bdf74302f
+      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.10@sha256:293b11f3372b7f0c6add35a0601c5a951e7819266093aeb6fbf8254555efcdc4
       INFLUX1_IMAGE: influxdb:1.8.10@sha256:299ebda2c7e308dbef42e26ac9b8fd1d9b3bcb8a0aee80c6509aa0219c1d0290
       INFLUX2_IMAGE: influxdb:2.7.12@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2
       INFLUX3_IMAGE: influxdb:3.12.3-core@sha256:9eb55d1873ea629e497179cc465d1d345a78f4bce5c5bc318d3d3ac0b8647022
@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.9@sha256:92e649969eb2b044abe4a5496b068f066c714f8920c35c3f364de72bdf74302f
+      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.10@sha256:293b11f3372b7f0c6add35a0601c5a951e7819266093aeb6fbf8254555efcdc4
       TIMESCALE_IMAGE: timescale/timescaledb-ha:pg17@sha256:3143e29f69e0e68c25071dca76307fa66b5a98c0cc5f33d1f5c1f9b0b4e085d4
     steps:
       - uses: actions/checkout@v4
@@ -125,7 +125,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.9@sha256:92e649969eb2b044abe4a5496b068f066c714f8920c35c3f364de72bdf74302f
+      MORLET_IMAGE: ghcr.io/merkhet-io/morletdb:0.4.0-beta.10@sha256:293b11f3372b7f0c6add35a0601c5a951e7819266093aeb6fbf8254555efcdc4
       INFLUXDB_IMAGE: influxdb:2.7.12@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2
       GRAFANA_IMAGE: grafana/grafana-oss:11.2.2@sha256:d5133220d770aba5cb655147b619fa8770b90f41d8489a821d33b1cd34d16f89
     steps:
