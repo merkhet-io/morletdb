@@ -19,8 +19,10 @@ DSN = os.environ.get("B10_DSN", "host=b10-morletdb user=morlet dbname=morlet")
 A, B = "public.a", "public.b"
 
 
-def client():
-    return morletdb.Client.connect(DSN)
+def client(autocommit=False):
+    """The SDK client. It commits only as a context manager, so writers commit explicitly (one transaction per
+    recording, inside the timed region) and readers use autocommit, so no transaction stays open while timing."""
+    return morletdb.Client.connect(DSN, autocommit=autocommit)
 
 
 def conn():
@@ -40,6 +42,8 @@ def setup():
     cl = client()
     cl.create_collection(A, searchable=False)
     cl.create_collection(B, searchable=True)
+    cl.connection.commit()
+    cl.connection.close()
     c.save("msrv_setup.json", info)
     print(json.dumps(info))
 
@@ -54,6 +58,7 @@ def load_a():
             cl.ingest(A, c.rid_a(a, ch), x, sample_rate_hz=m["rates"][ch], channel=ch, unit=m["units"][ch],
                       start_time=a["start_ns"], sample_quantum=m["quantum"][ch], search_window=None,
                       metadata={"acquisition": a["acquisition"], "condition": a["condition"], "bearing": a["bearing"]})
+            cl.connection.commit()
     c.save("msrv_load_a.json", {"load_s": time.perf_counter() - t, "recordings": 7 * len(m["acquisitions"])})
 
 
@@ -72,10 +77,14 @@ def load_b(tier):
                   sample_quantum=mb["quantum"], search_window=None,
                   metadata={"condition": f["condition"], "bearing": f["bearing"], "file": f["i"],
                             **{k2: v for k2, v in f["tiers"].items()}})
+        cl.connection.commit()
     res["load_s"] = time.perf_counter() - t
     del data
     t = time.perf_counter()
-    built = sum(cl.build_search_index(B, c.rid_b(f), window=c.WINDOW, stride=c.STRIDE) for f in todo)
+    built = 0
+    for f in todo:
+        built += cl.build_search_index(B, c.rid_b(f), window=c.WINDOW, stride=c.STRIDE)
+        cl.connection.commit()
     res["envelope_build_s"], res["windows_built"] = time.perf_counter() - t, built
     if tier == "t0":
         with conn() as k:
@@ -115,7 +124,7 @@ def check_set_a(rd):
 def reads_a():
     m = c.manifest()["set_a"]
     acqs = {a["k"]: a for a in m["acquisitions"]}
-    cl = client()
+    cl = client(autocommit=True)
     rd = lambda a, ch, s, e: cl.read(A, c.rid_a(a, ch), s, e).samples
     res = {"gate1_mismatches": check_set_a(rd), "host_start": c.host_load()}
     for name, spec in c.read_plan(m["acquisitions"]).items():
@@ -235,7 +244,7 @@ def storage(name):
 
 
 def gate_b():
-    bad = check_set_b(client())
+    bad = check_set_b(client(autocommit=True))
     c.save("msrv_gate1_b.json", {"mismatches": bad})
     print("Set B gate 1 mismatches:", len(bad))
 

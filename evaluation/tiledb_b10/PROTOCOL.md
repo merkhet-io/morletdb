@@ -266,3 +266,10 @@ performance, and which defects the comparison exposes in either. The draft's rec
 ## Deviations
 
 None yet.
+
+**D1 (2026-12-06, harness only, before any result).** The first start of step 1 failed on `load-a` with
+`relation "public.a" does not exist`. The SDK client commits only when it is used as a context manager, and
+`msrv.py` never committed, so `setup` was rolled back when the connection closed. Fix: `setup` commits; the loads
+commit after each recording, inside the timed region (one transaction per recording); envelope builds commit after
+each recording; read-only clients use autocommit, so no transaction stays open while reads are timed. No result
+existed when this was found, and step 1 starts from empty volumes, so the run was restarted from step 1.
