@@ -36,7 +36,7 @@ def fl(names):
 def write_env(uri, env, filt):
     n, w = env.shape
     dom = tiledb.Domain(tiledb.Dim(name="w", domain=(0, n - 1), tile=min(1024, n), dtype=np.uint64),
-                        tiledb.Dim(name="b", domain=(0, w - 1), tile=w, dtype=np.uint32))
+                        tiledb.Dim(name="b", domain=(0, w - 1), tile=w, dtype=np.uint64))
     tiledb.Array.create(uri, tiledb.ArraySchema(domain=dom, sparse=False, cell_order="row-major",
                                                 tile_order="row-major",
                                                 attrs=[tiledb.Attr(name="e", dtype=np.uint8, filters=fl(filt))]))

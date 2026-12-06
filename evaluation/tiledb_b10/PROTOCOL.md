@@ -271,3 +271,14 @@ performance, and which defects the comparison exposes in either. The draft's rec
 commit after each recording, inside the timed region (one transaction per recording); envelope builds commit after
 each recording; read-only clients use autocommit, so no transaction stays open while reads are timed. No result
 existed when this was found, and step 1 starts from empty volumes, so the run was restarted from step 1.
+
+**D2 (2026-12-06, harness only).** Step 2 stopped in `retr.py export t0` before writing the envelope array:
+TileDB refuses dense arrays whose dimensions have different types, and the harness declared the window dimension
+uint64 and the byte dimension uint32. Fix: both uint64 (the stored bytes are unchanged). The M-srv results of steps
+1 and 2 were complete and are kept; `export t0` was then run once by hand with the same container settings
+(gates 2 and 3 passed), `exact t0` and `ann t0` were run once as harness checks (their outputs are replaced at steps
+6 and 7), and the run resumed from step 3.
+
+Note on load: the macOS host load average stayed below 2 at every stage start, but the Docker VM's own load average
+reads about 9 even when idle (unrelated containers on this machine; measured container CPU about 0.6 of 12 cores,
+almost all from one ClickHouse container). Both load figures are reported with every timed stage.
