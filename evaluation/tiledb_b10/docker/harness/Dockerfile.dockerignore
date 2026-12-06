@@ -1,0 +1,12 @@
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+crates/**/target
+!extensions/pg_morlet
+extensions/pg_morlet/target
+!evaluation/tiledb_b10/scorer/Cargo.toml
+!evaluation/tiledb_b10/scorer/Cargo.lock
+!evaluation/tiledb_b10/scorer/src
+!evaluation/tiledb_b10/docker/harness/vendor

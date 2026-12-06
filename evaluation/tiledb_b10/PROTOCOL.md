@@ -1,8 +1,7 @@
-# B10: TileDB beside MorletDB on storage, interval reads and envelope retrieval — protocol (DRAFT)
+# B10: TileDB beside MorletDB on storage, interval reads and envelope retrieval — protocol
 
-Status: **draft, not frozen.** Nothing in this study has been installed, loaded or timed. The owner reviews the
-choices marked *open* below. The protocol is frozen, with those choices fixed, in the commit that removes this
-paragraph, before any B10 data is loaded. Deviations after the freeze are appended, never edited in.
+Status: **frozen 2026-12-06**, before any B10 data was loaded or timed. The owner's choices are recorded under
+"Choices fixed at freeze". Deviations are appended, never edited in.
 
 B10 continues three earlier studies and reuses their conventions:
 - **B2** ([storage_b2](../storage_b2/PROTOCOL.md)) compared codecs only. It counted TileDB's attribute data files
@@ -25,7 +24,13 @@ B10 continues three earlier studies and reuses their conventions:
    retrieval on each system? With each system's own approximate index, how fast is retrieval at matched recall@10
    against the same exhaustive baseline?
 
-The outcome is a map of trade-offs on this workload, not a winner.
+4. **Defects.** Where the comparison exposes a defect in either system, what is it? A defect is a wrong result,
+   a crash or hang, a failed gate traced to a system rather than the harness, resource use far outside the
+   system's documentation, or documentation that disagrees with behaviour. Each is recorded in `DEFECTS.md` with
+   a minimal reproduction and the system and version. MorletDB defects become MorletDB issues. TileDB defects
+   are filed upstream only after the owner reviews them.
+
+The outcome is a map of trade-offs on this workload and a defect log, not a winner.
 
 ## What is held equal, and what is not
 
@@ -66,13 +71,20 @@ Not held equal, and reported as such:
 ## Systems (versions pinned at freeze)
 
 - **MorletDB server:** 0.4.0-beta.10, PostgreSQL 18.7. Probe search needs pgvector, which the release image does
-  not include, so the extension comes from the release's PostgreSQL 18 Debian package, installed in `postgres:18.7`
-  with the PGDG `postgresql-18-pgvector` package. The pgvector version is pinned at freeze. Image defaults
-  otherwise.
+  not include, so the extension comes from the release's PostgreSQL 18 Debian package
+  (`postgresql-18-pg-morlet_0.4.0.beta.10-1_arm64.deb`, checked against the release's `SHA256SUMS`), installed in
+  `postgres:18.7` with PGDG `postgresql-18-pgvector` 0.8.7-2.pgdg13+1. Image defaults otherwise.
 - **MorletDB embedded:** the 0.4.0-beta.10 SDK wheel (`morletdb.open`, file format 2, durability `FULL`).
-- **TileDB:** TileDB-Py and its embedded core. B2's 0.36.1 (core 2.30.0) is the default, unless a newer release is
-  at least two weeks old at freeze (*open*).
-- **TileDB-Vector-Search:** the `tiledb-vector-search` release compatible with the pinned TileDB, pinned at freeze.
+- **TileDB:** TileDB-Py 0.36.1 and its embedded core, the newest release at freeze (2026-02-25) and B2's version.
+- **TileDB-Vector-Search:** 0.16.0 (2025-12-11), the newest release, which requires TileDB-Py ≥ 0.36.0. PyPI has
+  no Linux aarch64 wheel for it, so it is built from the release's source distribution
+  (`pip wheel --no-build-isolation -C cmake.define.BUILD_TESTS=OFF`, with `scikit-build-core < 0.10` and
+  `cmake < 4`, the newest versions its build configuration accepts). Its build downloads TileDB's x86_64 core on
+  every Linux machine (DEFECTS.md, D1), so it is built against TileDB's own `tiledb-linux-arm64-2.30.0-9b5305d`
+  release (checksum verified), the core version the build pins and TileDB-Py 0.36.1 bundles. It offers no native
+  filtered search. The build log is kept with the results.
+- **Harness:** Python 3.13 (`python:3.13-bookworm`), numpy 2.3.5, psycopg 3.2.10, and the scorer shim built with
+  the repository's pinned Rust toolchain and the workspace's release profile.
 
 ## Data (fixed now)
 
@@ -80,6 +92,14 @@ Paderborn bearing dataset (Lessmeier et al. 2016; CC BY-NC 4.0), the Zenodo copy
 in `data/paderborn/zenodo-15845309/SHA256SUMS.archives`. The extracted files were removed on 2026-11-23, so the
 verified archives are extracted again before the manifest is written. Nothing is selected on this data. B10
 measures storage and speed only.
+
+Tiers are loaded in order for retrieval: T0 is loaded and measured, then the files that complete T1 are appended
+and T1 is measured, then T2. On the MorletDB server, probe search is enabled once T0's envelopes are built (one
+bulk HNSW build, the documented way to enable it on existing data); after that the release maintains the probe
+table and its HNSW index inside `morlet_build_envelopes`. The TileDB envelope array is rewritten per tier, and
+TileDB-Vector-Search indexes are built anew per tier. Storage (A) and match fetch (R6) are measured on Set B at
+T2 only: TileDB's raw-sample arrays are written once per declared member for Set A and once for Set B at T2.
+M-emb holds Set A and Set B (T2). TDB-i stores Set B's `vibration_1` at T2.
 
 - **Set A (storage and reads, as B3):** B3's 124 acquisitions (every 20th of the 2,480 `.mat` files sorted by
   path) with B3's seven channels, rates and start times. B3's manifest procedure applies: per channel, the sample
@@ -118,28 +138,38 @@ measures storage and speed only.
   - **Tile extent t:** {4,096; 32,768; 262,144} cells.
   - **Filters:** B2's TDB-f set: `Zstd(19)`; `ByteShuffle, Zstd(19)`; `BitShuffle, Zstd(19)`; `XOR, Zstd(19)` if
     available. `ByteShuffle, Zstd(3)` is added for write speed.
-  - One write per array, then consolidation and vacuum, as in B2.
+  - One write per array, then consolidation and vacuum, as in B2. L1 arrays are written in blocks of 64 rows
+    (a 2,480-row array does not fit one write in memory), then consolidated and vacuumed into one fragment.
 - **TDB-i (descriptive):** TileDB with the exact digitizer counts of `vibration_1` (value × 32768 / 100, an
-  integer) in an int64 attribute, with B2's TDB-i set. This is B2's integer ceiling. It gets information the
+  integer) in an int64 attribute, with B2's TDB-i set, layout L2 with tile extent 4,096 (B2's). This is B2's
+  integer ceiling. It gets information the
   float arms do not, and it decides nothing.
 
 ### Retrieval (Set B, every tier and filter level)
 
 - **M-exact (reference):** `morlet_search_envelope_interval(collection, rid, start, start + 4096, filter, 10,
-  0.075, true, true, 1000000)`. It defines the ground truth for recall.
-- **M-screen:** the screened exact path, as routed by the release. Its result must equal M-exact.
+  0.075, true, true, 1000000)` with `SET morlet.exact_screen = off`, which scores every eligible window. It
+  defines the ground truth for recall.
+- **M-screen:** the same call with the release default (`morlet.exact_screen` on: screened exact search). Its
+  result must equal M-exact.
 - **M-probe:** `morlet_search_envelope_probes` with the release's defaults (routed: exhaustive when at most
   `exact_threshold` windows are eligible). The HNSW index is built with the release's documented settings.
-  `per_probe` ∈ {declared set, *open*: the documented default and 4×}.
-- **T-exact:** envelopes in a TileDB dense array (dimensions (window, value), float16 stored as uint16, the B2
-  filter that is smallest on them). Eligible windows are scanned in the harness with the shim's scorer, then
-  exclusion and suppression as M-exact. Its top 10 must equal M-exact's (correctness gate).
+  `per_probe` ∈ {50 (the documented default), 200}.
+- **T-exact:** envelopes in a TileDB dense array, one row per window holding its stored form byte for byte
+  (version byte and binary16 values: dimensions (window, byte), uint8), with the B2 TDB-i filter that is
+  smallest on them at T0, kept for T1 and T2. Rows are in (recording ID, start) order. Eligible windows are scanned in the harness with the shim's scorer, then
+  exclusion and suppression as M-exact. Its top 10 must equal M-exact's (correctness gate). The shim scores with
+  {1, 3, 8} threads, a declared set; 3 is PostgreSQL's default parallelism for one query (a leader and
+  `max_parallel_workers_per_gather = 2`).
 - **T-ann:** TileDB-Vector-Search on the zero-lag z-scored envelopes (float32, about 410 dimensions), stage-1
   top K′, then exact re-ranking of the K′ with the shim's scorer, exclusion and suppression. Declared set:
   - indexes `IVF_FLAT` (`nprobe` ∈ {8, 32, 128}) and `VAMANA` (search list size ∈ {50, 200});
   - K′ ∈ {100, 300, 1,000};
   - filters: post-filtering stage 1 by eligibility, with K′ enlarged until 10 eligible candidates survive or K′
-    reaches 10,000. If the library offers native filtered search, it is added as a further member.
+    reaches 10,000. If the library offers native filtered search, it is added as a further member. No index per
+    filter level.
+  - distance: L2 on the decoded envelopes, which are z-scored to equal norm, so L2 order equals inner-product
+    (zero-lag correlation) order.
 
   The index parameters are fixed now and not tuned after the first run.
 
@@ -184,7 +214,8 @@ end into a float64 array per channel, checked against the manifest). B3's seed 2
 - **R6 (new):** match fetch, using Set B. For each of the 100 queries, read the 10 intervals of M-exact's
   top 10 (4,096 samples each) in one call or one batch per arm.
 
-  Server arms report client time and, where available, server time.
+  M-srv reads through the SDK's `Client.read` (the release's default transfer path). R6 on M-srv is one
+  statement of ten `morlet_read_interval_raw` calls. Server arms report client time; server time is not measured.
 
 **D. Retrieval** (Set B, each tier and filter level, warm: every query once untimed, then once timed):
 - recall@10 of each arm against M-exact, as sets of (recording, start);
@@ -221,16 +252,17 @@ reported in RESULTS.md and carried into the paper's related-work notes, with the
   deviation.
 - MorletDB's chunk sizes and codec settings other than release defaults.
 
-## Open choices for the owner (fixed at freeze)
+## Choices fixed at freeze
 
-1. **TileDB version:** B2's 0.36.1, for continuity, or the newest release at least two weeks old.
-2. **Integer arm:** keep TDB-i as descriptive, or drop it.
-3. **M-probe's `per_probe` set:** the documented default only, or the default and 4×.
-4. **Scale:** Set B at T2 needs about 5 GB of float64 input, plus each system's storage and indexes, within the
-   80 GB budget. Confirm, or cap Set B at T1.
-5. **TileDB-Vector-Search filtering:** post-filtering with refill as written, or one index per filter level as
-   well. The latter favours TileDB and costs build time.
+The owner asked on 2026-12-06 for the direct comparison as drafted: how far apart the two systems are in
+performance, and which defects the comparison exposes in either. The draft's recommendations were taken:
+
+1. **TileDB version:** 0.36.1, which is both B2's version and the newest release at freeze.
+2. **Integer arm:** TDB-i is kept, descriptive.
+3. **M-probe's `per_probe`:** the documented default (50) and 4× (200).
+4. **Scale:** Set B at T2, all 2,480 files.
+5. **TileDB-Vector-Search filtering:** post-filtering with refill only.
 
 ## Deviations
 
-None yet (draft).
+None yet.
