@@ -265,8 +265,6 @@ performance, and which defects the comparison exposes in either. The draft's rec
 
 ## Deviations
 
-None yet.
-
 **D1 (2026-12-06, harness only, before any result).** The first start of step 1 failed on `load-a` with
 `relation "public.a" does not exist`. The SDK client commits only when it is used as a context manager, and
 `msrv.py` never committed, so `setup` was rolled back when the connection closed. Fix: `setup` commits; the loads
