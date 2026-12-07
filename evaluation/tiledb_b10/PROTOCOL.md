@@ -282,3 +282,8 @@ uint64 and the byte dimension uint32. Fix: both uint64 (the stored bytes are unc
 Note on load: the macOS host load average stayed below 2 at every stage start, but the Docker VM's own load average
 reads about 9 even when idle (unrelated containers on this machine; measured container CPU about 0.6 of 12 cores,
 almost all from one ClickHouse container). Both load figures are reported with every timed stage.
+
+**D3 (2026-12-07, harness only).** Step 8 stopped at the start of `memb.py load`: the embedded SDK exposes
+`format_version` as a property and the harness called it. Fix: read the property. Nothing had been loaded; steps
+1-7 are complete and kept. Before resuming, the embedded calls and every declared TDB-f and TDB-i filter list were
+checked on small synthetic data. The run resumed from step 8.

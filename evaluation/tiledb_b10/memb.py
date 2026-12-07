@@ -29,7 +29,7 @@ def load():
     ma, mb = m["set_a"], m["set_b"]
     res = {"host_start": c.host_load()}
     st = morletdb.open(PATHS["a"], "full")
-    res["format"] = st.format_version()
+    res["format"] = st.format_version
     data = {a["k"]: c.load_a(a["k"]) for a in ma["acquisitions"]}
     t = time.perf_counter()
     for a in ma["acquisitions"]:
