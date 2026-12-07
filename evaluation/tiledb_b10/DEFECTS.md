@@ -54,10 +54,28 @@ defects are filed upstream only after the owner reviews them.
   T1's windows on a copy with probe search disabled.
 - **Status:** found 2026-12-07. Candidate only.
 
-### C2. TileDB-Vector-Search: recall does not change with VAMANA's L or IVF's nprobe beyond 32
+### C2. TileDB-Vector-Search: recall does not change with VAMANA's L or IVF's nprobe beyond 32 (closed: not a defect)
 
 - **Observed:** at every tier, VAMANA recall@10 is identical for L 50 and 200, and equals IVF_FLAT with nprobe 128.
-- **Likely explanation:** stage-1 candidates are ranked by L2 over decoded envelopes, not by MorletDB's lag-tolerant
-  distance, so recall is capped by the L2 top K′ rather than by the index. To check: brute-force L2 top K′ plus
-  exact re-ranking (untimed). If that ceiling matches, this is a property of the method, not a defect.
-- **Status:** found 2026-12-07. Candidate only.
+- **Checked (untimed, T2/F0):** brute-force L2 top K′ over the same decoded envelopes, with the same re-ranking,
+  gives recall@10 0.386, 0.462 and 0.542 for K′ 100, 300 and 1,000, exactly the values of VAMANA and IVF_FLAT
+  nprobe 128. The query vector equals the decoded stored vector of the same window to float16 precision. So the
+  indexes return the exact L2 neighbours; recall is capped by the protocol's zero-lag L2 stage 1, not by TileDB.
+- **Status:** closed 2026-12-07. Not a defect. RESULTS.md states that T-ann measures this stage-1 design.
+
+## M3. MorletDB Python SDK: every embedded read lists and parses all recordings (confirmed)
+
+- **System:** morletdb SDK 0.1.0b8 (`LocalStore`), file format 2; still present on main
+  (`sdk/python/src/morletdb/_local.py`, `read` calls `self.recording(...)`).
+- **What happens:** `LocalStore.read` calls `recording(recording_id)` to bound the interval, and `recording` calls
+  `recordings()`, which fetches the info JSON for every recording through `morlet_sqlite_info_json`, parses it and
+  builds a `Recording` for each, then searches the list. A read therefore costs time proportional to the number of
+  recordings in the file, whatever its length.
+- **Measured:** in Set B's file (2,480 recordings), a read takes about 29 ms for 64, 4,096 or 32,768 samples alike;
+  cProfile puts 0.73 s of 0.74 s for 20 reads in `recordings()`. In B10 this made M-emb's R1 p50 13.5 ms (Set A,
+  868 recordings) against 0.45 ms for M-srv and 1.4 ms for the best TDB-f member, and R6 p50 277 ms.
+- **Reproduction:** create a `.morlet` file with a few thousand short recordings via `LocalStore.ingest`, then time
+  `read(rid, 0, 64)`; it grows linearly with the recording count.
+- **Fix direction:** look up one recording natively (or cache recordings by ID, invalidated on ingest) instead of
+  listing all of them on every read; `stats` and other per-recording calls should be checked for the same pattern.
+- **Status:** found and confirmed 2026-12-07. Becomes a MorletDB issue after the owner's review of B10.
