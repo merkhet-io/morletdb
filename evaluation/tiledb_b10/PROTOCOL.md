@@ -294,3 +294,13 @@ gate 1, so memory held across members in one process grew over the run, and the 
 a fresh one. Fix: every TDB-f member runs in its own process (`tdb.py f SET i i+1`), and steps 9 and 10 were rerun
 from the start, so all members are measured the same way. The superseded outputs are kept locally and are not
 reported as results. The growth itself is recorded as a candidate to investigate, not as a finding.
+
+**D5 (2026-12-07, arm not run).** Step 11 (TDB-i) stopped at its own pre-check: Set B's `vibration_1` is not an
+exact multiple of 100/32768 in any of the 2,480 files. The values lie on an integer grid whose step is about
+7 parts per billion smaller than 100/32768, and within a file the ratio of value to count takes three distinct
+float64 values, none of which rebuilds the file bit for bit. So exact integer counts with one scale do not exist
+for this data. Storing rounded counts would be lossy, and calling that the integer ceiling would mislead.
+TDB-i, which was descriptive and decided nothing, is not run. Consequence for the other arms: Set B was ingested
+into M-srv and M-emb with `sample_quantum` = 100/32768 as declared at freeze. The quantum is a compression hint
+only (docs/file-format.md), gate 1 passed for every file, and MorletDB's Set B storage is reported as measured
+with that non-matching hint.
