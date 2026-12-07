@@ -1,0 +1,13 @@
+5582a2a7069229346517ce4a925e5bdd7155bdd8022d819302cd7df1ed997d0c  postgresql-17-pg-morlet_0.4.0.beta.10-1_amd64.deb
+30b164e3cabc605eb1525685f4848ee9b35f4f4a3b45634f495b3def975e82c8  postgresql-17-pg-morlet_0.4.0.beta.10-1_arm64.deb
+633960ef94cde6dced5694a49c4f60580de93b99e06787959e2ec3fd53173e27  postgresql-18-pg-morlet_0.4.0.beta.10-1_amd64.deb
+2f060ba6afc04d0975851e6cf087e95c0701886e5f4f898af1c83af7d5eed1af  postgresql-18-pg-morlet_0.4.0.beta.10-1_arm64.deb
+40cb7ed09ebaa34135cdbc3c615fbd6e7c10aeab76e9618f825bf86afed4573d  postgresql-19-pg-morlet_0.4.0.beta.10-1_amd64.deb
+925b37c8d16388420c991fedbf55e63b55ee0e05012a5730991003f27c918168  postgresql-19-pg-morlet_0.4.0.beta.10-1_arm64.deb
+b216a232532cb4a1888381fccc85fe6316f0981b48dc5a324d80e9d35e6121c2  morletdb-0.1.0b8-py3-none-any.whl
+91f454009caf9a2c22fb4b5edb1e017a44db56b3eb81af15713cdce434fbe4f1  morletdb-0.1.0b8-py3-none-macosx_11_0_arm64.whl
+48adbe237f31b14f6bffe5f1e327bc3eccd0cd6ec30b86806ad05bdb37dc2d06  morletdb-0.1.0b8-py3-none-manylinux_2_34_aarch64.whl
+f8ef093721140ffc67396527d7d9ea1afa4b87131fe1bf897eadb22d687069ea  morletdb-0.1.0b8-py3-none-manylinux_2_34_x86_64.whl
+46975bbe481513161ca3e99fde578e1648bc5d17d75b1af871f1eea8c2977d1c  morlet-sqlite-macosx_11_0_arm64.tar.gz
+a24ac0491d2c54fb951e6a5b28a76eb8d58e17d6b7b9e12094b07f90fdeffb64  morlet-sqlite-manylinux_2_34_aarch64.tar.gz
+a59086e0f83cc63d4b824a9925feb33b0093f375cf0f8721916199812efc2804  morlet-sqlite-manylinux_2_34_x86_64.tar.gz

@@ -1,0 +1,21 @@
+[package]
+name = "b10-scorer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "B10 harness shim: morlet-core's envelope and distance for the TileDB arms (evaluation only)"
+
+# Standalone: not a member of the MorletDB workspace, built only for evaluation B10.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+morlet-core = { path = "../../../crates/morlet-core" }
+
+[profile.release]
+# The MorletDB workspace's release profile, so the scorer is compiled as pg_morlet's is.
+panic = "unwind"
+lto = "thin"
