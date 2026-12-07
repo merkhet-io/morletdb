@@ -184,28 +184,33 @@ class SetB:
         return {"gate1_mismatches": bad, "R6": c.pcts(times)}
 
 
-def run_f(which):
+def run_f(which, start=0, stop=None):
+    """Members in declared order; `start` resumes after members already saved, `stop` ends early (one member per
+    process when memory has to be returned between members)."""
     ds = SetA() if which == "a" else SetB()
     out = {"set": which, "tiledb_py": tiledb.__version__, "tiledb_core": ".".join(map(str, tiledb.libtiledb.version())),
            "members": []}
-    for layout in ("L1", "L2"):
-        for tile in TILES:
-            for name, (fs, level) in TDB_F.items():
-                root = WORK / f"f_{which}"
-                shutil.rmtree(root, ignore_errors=True)
-                root.mkdir(parents=True)
-                h0 = c.host_load()
-                t = time.perf_counter()
-                ds.write(root, layout, tile, filters(fs, level))
-                load_s = time.perf_counter() - t
-                r = {"layout": layout, "tile": tile, "filters": name, "load_s": load_s, **sizes(root),
-                     "host_start": h0}
-                r.update(ds.check_and_read(root, layout))
-                r["host_end"] = c.host_load()
-                out["members"].append(r)
-                print(json.dumps({k: v for k, v in r.items() if not k.startswith("host")}), flush=True)
-                c.save(f"tdb_f_{which}.json", out)
-                shutil.rmtree(root, ignore_errors=True)
+    if start:
+        out = json.loads((c.RESULTS / f"tdb_f_{which}.json").read_text())
+        out["members"] = out["members"][:start]
+    members = [(lay, tile, name) for lay in ("L1", "L2") for tile in TILES for name in TDB_F]
+    for layout, tile, name in members[start:stop]:
+        fs, level = TDB_F[name]
+        root = WORK / f"f_{which}"
+        shutil.rmtree(root, ignore_errors=True)
+        root.mkdir(parents=True)
+        h0 = c.host_load()
+        t = time.perf_counter()
+        ds.write(root, layout, tile, filters(fs, level))
+        load_s = time.perf_counter() - t
+        r = {"layout": layout, "tile": tile, "filters": name, "load_s": load_s, **sizes(root),
+             "host_start": h0}
+        r.update(ds.check_and_read(root, layout))
+        r["host_end"] = c.host_load()
+        out["members"].append(r)
+        print(json.dumps({k: v for k, v in r.items() if not k.startswith("host")}), flush=True)
+        c.save(f"tdb_f_{which}.json", out)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def run_i():
@@ -242,6 +247,6 @@ def run_i():
 
 if __name__ == "__main__":
     if sys.argv[1] == "f":
-        run_f(sys.argv[2])
+        run_f(sys.argv[2], *map(int, sys.argv[3:5]))
     else:
         run_i()

@@ -287,3 +287,10 @@ almost all from one ClickHouse container). Both load figures are reported with e
 `format_version` as a property and the harness called it. Fix: read the property. Nothing had been loaded; steps
 1-7 are complete and kept. Before resuming, the embedded calls and every declared TDB-f and TDB-i filter list were
 checked on small synthetic data. The run resumed from step 8.
+
+**D4 (2026-12-07, harness only).** Step 10 was killed by the container's memory limit (exit 137, OOM) part way
+through the Set B members; no traceback. One member run alone in a fresh process stayed within the limit and passed
+gate 1, so memory held across members in one process grew over the run, and the long process also ran slower than
+a fresh one. Fix: every TDB-f member runs in its own process (`tdb.py f SET i i+1`), and steps 9 and 10 were rerun
+from the start, so all members are measured the same way. The superseded outputs are kept locally and are not
+reported as results. The growth itself is recorded as a candidate to investigate, not as a finding.
