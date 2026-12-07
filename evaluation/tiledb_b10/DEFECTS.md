@@ -20,3 +20,44 @@ defects are filed upstream only after the owner reviews them.
   tiledb-vector-search==0.16.0`.
 - **Workaround used:** `TILEDB_PATH` pointing at TileDB's linux-arm64 2.30.0 release, and `BUILD_TESTS=OFF`.
 - **Status:** found 2026-12-06 before any data was loaded. Not filed; awaiting the owner's review.
+
+## Candidates under investigation (not findings yet)
+
+### C1. TileDB-Py: memory held across write, consolidate, vacuum and read cycles in one process
+
+- **System:** TileDB-Py 0.36.1, core 2.30.0, Linux aarch64 container limited to 16 GiB.
+- **Observed:** TDB-f on Set B ran its members one after another in one process. After 9 members the container
+  was killed for memory (exit 137). One member alone peaks at 9.2 GiB, so at least about 7 GiB was held across
+  members, although every array was closed and its directory deleted. The long process was also slower than a fresh
+  one for the same kind of work (R6 p50 about 46 ms against 20 ms).
+- **Not yet ruled out:** Python allocator fragmentation, TileDB's context caches (one default context for the whole
+  process), or arrays the harness kept open. Next step: a minimal script that repeats one member's cycle and prints
+  RSS after each, with and without a fresh `tiledb.Ctx` per member.
+- **Status:** found 2026-12-07 (deviation D4). Candidate only.
+
+### M1. MorletDB: probe search with a selective filter is much slower than exact search
+
+- **System:** pg_morlet SQL 0.3.21 (0.4.0-beta.10), PostgreSQL 18.7, pgvector 0.8.7, HNSW m=16, ef_construction=64.
+- **Observed:** at T2 (308,232 windows) with filter F2 (one bearing), `morlet_search_envelope_probes` takes p50
+  766 ms (per_probe 50) and 1,021 ms (per_probe 200), against 28 ms for exact search with the screen off and 12 ms
+  for the default screened search. Recall@10 is also below 1 (0.98). Without a filter, probe search is the fastest
+  arm (36 ms).
+- **Likely cause (unconfirmed):** the HNSW probe scan filters after the index scan, so a selective filter makes it
+  walk far into the graph. Choosing exact search when the filter is selective would avoid it.
+- **Status:** found 2026-12-07. Becomes a MorletDB issue after the owner's review of B10.
+
+### M2. MorletDB: envelope builds slow down by about 11 times once probe search is enabled
+
+- **Observed:** T0 built 15,431 windows in 3.5 s (about 4,400 windows/s) before probe search was enabled; T1 built
+  61,565 in 99 s (620/s) and T2 231,236 in 594 s (390/s) after it was enabled at T0.
+- **Likely cause (unconfirmed):** each new envelope also inserts probe vectors into the HNSW index. To confirm, build
+  T1's windows on a copy with probe search disabled.
+- **Status:** found 2026-12-07. Candidate only.
+
+### C2. TileDB-Vector-Search: recall does not change with VAMANA's L or IVF's nprobe beyond 32
+
+- **Observed:** at every tier, VAMANA recall@10 is identical for L 50 and 200, and equals IVF_FLAT with nprobe 128.
+- **Likely explanation:** stage-1 candidates are ranked by L2 over decoded envelopes, not by MorletDB's lag-tolerant
+  distance, so recall is capped by the L2 top K′ rather than by the index. To check: brute-force L2 top K′ plus
+  exact re-ranking (untimed). If that ceiling matches, this is a property of the method, not a defect.
+- **Status:** found 2026-12-07. Candidate only.
