@@ -193,6 +193,7 @@ case "$OLD_VERSION" in
   0.3.18) BLOCKER="public.morlet_spectrum(regclass, text, bigint, bigint, integer, double precision, integer, double precision, text, text, text)" ;;
   0.3.19) BLOCKER="" ;;  # 0.3.19 -> 0.3.20 only replaces existing functions: nothing new to block
   0.3.20) BLOCKER="public.morlet_enable_captures(regclass)" ;;
+  0.3.21) BLOCKER="public.morlet_capture_append_guard()" ;;
   0.3.10) BLOCKER="public.morlet_history_comparison(regclass, bigint, text[], jsonb, text[], integer, integer, boolean, boolean)" ;;
   0.3.3) BLOCKER="public.morlet_search_envelope_probes(regclass, text, bigint, bigint, jsonb, integer, double precision, boolean, boolean, integer, integer, integer, timestamp with time zone, timestamp with time zone, boolean, integer)" ;;
   *) BLOCKER="public.morlet_decode_interval(bytea[], bigint[], bigint, bigint)" ;;
@@ -247,8 +248,35 @@ SELECT morlet_start_recording('cal', 'k1', 1000, 'x', 'g', '{}');
 SQL
 CALIBRATION=1
 fi
+# Captures already published on 0.3.21 must receive the append guard during UPDATE.
+if ver_ge "$OLD_VERSION" 0.3.21; then psql -d morlet_upgrade_rel_old <<'SQL'
+SELECT morlet_create_stream_collection('public', 'old_captures');
+SELECT morlet_enable_acquisitions('old_captures');
+SELECT morlet_enable_captures('old_captures');
+SELECT morlet_create_capture_series('old_captures', 'axis', 'M1', 'triggered');
+SELECT morlet_append_capture('old_captures', 'axis', 'boot', 1, 1767225600000000000, NULL, 'controller', 2,
+  '{"roles":{"i":{"rate_hz":"1000","buffer_samples":4,"pretrigger_samples":2}}}', ARRAY['i'],
+  ARRAY[morlet_float8_le_bytes(ARRAY[1,2,3,4]::float8[])], true);
+SQL
+fi
 psql -d morlet_upgrade_rel_old -c "ALTER EXTENSION pg_morlet UPDATE"
 test "$(psql -d morlet_upgrade_rel_old -c "SELECT extversion FROM pg_extension WHERE extname='pg_morlet'")" = "$NEW_VERSION"
+if ver_ge "$OLD_VERSION" 0.3.21; then psql -d morlet_upgrade_rel_old <<'SQL'
+DO $$ DECLARE r text; rejected boolean := false;
+BEGIN
+  SELECT recording_id INTO STRICT r FROM old_captures;
+  BEGIN
+    PERFORM morlet_append_chunk('old_captures', r, 4, ARRAY[99]::float8[]);
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'capture recording % cannot be extended' THEN RAISE; END IF;
+    rejected := true;
+  END;
+  IF NOT rejected OR (SELECT end_sample FROM old_captures WHERE recording_id=r) <> 4 THEN
+    RAISE EXCEPTION 'upgrade did not freeze the existing capture';
+  END IF;
+END $$;
+SQL
+fi
 if [ -n "${ANCHORS:-}" ]; then
   args=$(psql -d morlet_upgrade_rel_old -c "SELECT count(*)||' '||max(tgnargs) FROM pg_trigger
     WHERE tgrelid='anch_time_anchors'::regclass AND NOT tgisinternal")

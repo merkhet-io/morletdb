@@ -8210,6 +8210,34 @@ END $$"#).unwrap();
     }
 
     #[pg_test]
+    fn capture_members_reject_all_append_paths() {
+        capture_setup();
+        for (seq, complete, n) in [(1, true, 8), (2, false, 4)] {
+            Spi::run(&format!("SELECT morlet_append_capture('cap','axis-3','boot',{seq},{seq}*1000000000,0,'daq',2,pg_temp.b(),ARRAY['x'],ARRAY[pg_temp.sq(1,{n})],{complete})")).unwrap();
+            let rid = cap_text(&format!("SELECT c.recording_id FROM cap_acq_channels c JOIN cap_captures k USING(acquisition_id) WHERE k.seq={seq}"));
+            for call in [
+                format!("morlet_append_chunk('cap','{rid}',{n},ARRAY[99.]::float8[])"),
+                format!("morlet_append_chunk_raw('cap','{rid}',{n},pg_temp.le(ARRAY[99.]::float8[]))"),
+                format!("morlet_append_chunks_raw('cap','{rid}',{n},pg_temp.le(ARRAY[99.,100.]::float8[]),1)"),
+                format!("morlet_append_encoded_chunk('cap','{rid}',{n},morlet_encode_chunk(ARRAY[99.]::float8[],1))"),
+                format!("morlet_append_chunks('cap','{rid}',ARRAY[ROW({n},ARRAY[99.]::float8[])]::morlet_input_chunk[])"),
+            ] {
+                cap_assert_err(&format!("SELECT {call}"), "cannot be extended");
+                assert_eq!(cap_text(&format!("SELECT end_sample::text FROM cap WHERE recording_id='{rid}'")), n.to_string());
+                assert_eq!(cap_text(&format!("SELECT sum(sample_count)::text FROM cap_chunks WHERE recording_id='{rid}'")), n.to_string());
+            }
+            assert_eq!(
+                cap_text(&format!(
+                    "SELECT morlet_append_chunk_raw('cap','{rid}',0,pg_temp.sq(1,{n}))::text"
+                )),
+                n.to_string()
+            );
+            assert_eq!(cap_text(&format!("SELECT morlet_append_capture('cap','axis-3','boot',{seq},{seq}*1000000000,0,'daq',2,pg_temp.b(),ARRAY['x'],ARRAY[pg_temp.sq(1,{n})],{complete})::text")), "false");
+        }
+        Spi::run("SELECT morlet_start_recording('cap','ordinary',1000,'x','g','{}',extractor=>'none'); SELECT morlet_append_chunk('cap','ordinary',0,ARRAY[1.]::float8[]); SELECT morlet_append_chunk('cap','ordinary',1,ARRAY[2.]::float8[])").unwrap();
+    }
+
+    #[pg_test]
     fn capture_append_is_all_or_nothing() {
         capture_setup();
         Spi::run(r#"
@@ -8532,30 +8560,30 @@ END $$"#).unwrap();
         assert_ne!(cap_text("SELECT pg_temp.cmp(12)"), first);
         Spi::run("DELETE FROM cap_cap_indicators").unwrap();
         assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), first);
-        // more samples (a later end) make the cached row stale: it is not used, and the new end gets its own row
+        // Published buffers cannot grow (#710). A stale cache row must still be ignored: seed one with
+        // the wrong end and a visibly incorrect indicator, without changing authoritative capture samples.
         let rid = cap_text("SELECT c.recording_id FROM cap_acq_channels c JOIN cap_captures k USING (acquisition_id) WHERE k.seq=12");
         let before = rows();
         Spi::run(&format!(
-            "SELECT morlet_append_chunk('cap','{rid}',8,ARRAY[100.0,100.0]::float8[])"
+            "UPDATE cap_cap_indicators SET end_sample=7, indicators[1]=100 WHERE recording_id='{rid}'"
         ))
         .unwrap();
-        let grown = cap_text("SELECT pg_temp.cmp(12)");
-        assert_ne!(grown, first);
+        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), first);
         assert_eq!(rows(), (before.parse::<i64>().unwrap() + 1).to_string());
         Spi::run("DELETE FROM cap_cap_indicators").unwrap();
         assert_eq!(
             cap_text("SELECT pg_temp.cmp(12)"),
-            grown,
+            first,
             "the same as computed without a cache"
         );
         // with memory levels (samples can be compacted), the cache is neither read nor written
         Spi::run("DELETE FROM cap_cap_indicators; CREATE TABLE cap_episodes(x int)").unwrap();
-        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), grown);
+        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), first);
         assert_eq!(rows(), "0");
         Spi::run("DROP TABLE cap_episodes").unwrap();
         // a read-only transaction computes without writing
         Spi::run("SET LOCAL transaction_read_only = on").unwrap();
-        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), grown);
+        assert_eq!(cap_text("SELECT pg_temp.cmp(12)"), first);
         assert_eq!(rows(), "0");
     }
 

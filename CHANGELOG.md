@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- SQL 0.3.22 and embedded capture append guards (#710): complete and incomplete capture buffers cannot be
+  extended through ordinary append APIs. Identical retries remain allowed. The SQL update installs guards on
+  existing capture collections without rewriting samples; released migration scripts are unchanged.
+
 ## 0.4.0-beta.10
 
 **The tenth beta: triggered captures, embedded file format 2 and a PostgreSQL 18 image.** SQL version 0.3.21, with an

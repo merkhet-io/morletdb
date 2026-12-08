@@ -838,6 +838,7 @@ impl Store {
         // only an append at the recording's end writes: an identical retry (which replays stored samples) and a
         // refused append must never make room by deleting other recordings
         if self.recording(recording_id)?.map(|r| r.end_sample) == Some(start_sample) {
+            check_capture_write(&self.conn, recording_id)?;
             self.make_room(chunks_bound(recording_id, lengths))?;
         }
         let guard = self.guard()?;
@@ -1209,6 +1210,25 @@ fn write_chunks(
     Ok(offset)
 }
 
+/// Capture creation writes its members before the capture row exists. Thereafter members are immutable,
+/// including incomplete buffers; only an identical replay (handled before this check) is allowed.
+fn check_capture_write(conn: &Connection, recording_id: &str) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version < 2 {
+        return Ok(());
+    }
+    let captured: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM acquisition_members m JOIN captures c USING(acquisition_id)
+         WHERE m.recording_id=?1)",
+        [recording_id],
+        |r| r.get(0),
+    )?;
+    if captured {
+        return invalid("capture recordings cannot be extended; append a new capture instead");
+    }
+    Ok(())
+}
+
 /// Appends inside `tx` (see `Store::append_chunks`; the layout is checked there). An identical retry is settled
 /// first; then the storage guard checks the reserve for an estimate of the chunks before anything is written,
 /// and the chunks are encoded and written one at a time (memory stays one chunk).
@@ -1245,6 +1265,7 @@ fn append_in(
             "append must start at the recording's end ({end}), not {start_sample}"
         ));
     }
+    check_capture_write(tx, recording_id)?;
     if let Some(g) = guard {
         check_space(tx, g, chunks_bound(recording_id, lengths))?;
     }

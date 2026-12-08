@@ -238,3 +238,11 @@ faster; reads, search, `latest` and verify are otherwise within ±3%, and so are
 desktop (on the Pi, write times varied too much between rounds to compare); commit notifications keep their rate
 with many idle listeners (19 lost 1–3%), where 17 loses up to half. In a desktop-only check, `pg_upgrade` from 17
 works once the new cluster is created without data checksums (or the old one gets them). See the [measurements](../evaluation/pg19_features/README.md#measured-on-morletdbs-own-tasks-2026-11-20).
+
+## Capture append guard (SQL 0.3.22)
+
+The update from 0.3.21 installs an append guard on chunk tables of collections with captures already enabled.
+Newly enabled capture collections receive the same guard. Samples and checkpoints are not rewritten; trigger
+installation takes a table lock, so schedule the update away from active ingestion. Published captures, including
+incomplete captures, reject further appends; identical retries and ordinary non-capture streams keep working.
+The update does not repair captures extended before installation; inspect their lengths against their setups.
