@@ -489,3 +489,92 @@ fn a_reused_id_deleted_twice_at_the_same_time_is_logged_twice() {
         ]
     );
 }
+
+#[test]
+fn unrepresentable_selector_or_metadata_refuses_before_deleting() {
+    let p = dir("exact-json").join("x.morlet");
+    let mut s = Store::open(p).unwrap();
+    rec(&mut s, "a-ordinary", Some(10_000), 1, "");
+    rec(
+        &mut s,
+        "z-large",
+        Some(10_000),
+        1,
+        ",\"run\":18446744073709551617",
+    );
+    let policy = r#"{"schema":"morlet-retention/1","rules":[{"name":"all","match":{},"max_count":0,"min_keep":0,"min_idle_s":0}]}"#;
+    s.set_retention_policy(policy, "test", NOW).unwrap();
+    for doc in [
+        r#"{"schema":"morlet-retention/1","keep":[{"metadata":{"run":18446744073709551617}}],"rules":[]}"#,
+        r#"{"schema":"morlet-retention/1","rules":[{"name":"one","match":{"metadata":{"run":18446744073709551616}},"max_count":0}]}"#,
+        r#"{"schema":"morlet-retention/1","keep":[{"metadata":{"run":0.10000000000000001}}],"rules":[]}"#,
+    ] {
+        assert!(s
+            .set_retention_policy(doc, "test", NOW)
+            .unwrap_err()
+            .to_string()
+            .contains("represented exactly"));
+    }
+    assert!(s
+        .plan_retention(NOW)
+        .unwrap_err()
+        .to_string()
+        .contains("represented exactly"));
+    assert!(s
+        .apply_retention(NOW)
+        .unwrap_err()
+        .to_string()
+        .contains("represented exactly"));
+    assert_eq!(ids(&s), ["a-ordinary", "z-large"]);
+    assert_eq!(
+        s.connection()
+            .query_row("SELECT count(*) FROM retention_log", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn numeric_selectors_and_deletion_audit_preserve_decimal_identity() {
+    let p = dir("decimal-json").join("x.morlet");
+    let mut s = Store::open(p).unwrap();
+    rec(
+        &mut s,
+        "integer",
+        Some(10_000),
+        1,
+        ",\"run\":1000000000000000128",
+    );
+    rec(
+        &mut s,
+        "decimal",
+        Some(10_000),
+        1,
+        ",\"run\":1000000000000000100.0",
+    );
+    rec(
+        &mut s,
+        "max-u64",
+        Some(10_000),
+        1,
+        ",\"run\":18446744073709551615",
+    );
+    s.set_retention_policy(r#"{"schema":"morlet-retention/1","keep":[{"metadata":{"run":1.0000000000000001e18}}],"rules":[{"name":"all","match":{},"max_count":0,"min_keep":0,"min_idle_s":0}]}"#, "test", NOW).unwrap();
+    let plan = s.plan_retention(NOW).unwrap();
+    let applied = s.apply_retention(NOW).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&plan).unwrap()["deletions"],
+        serde_json::from_str::<Value>(&applied).unwrap()["deletions"]
+    );
+    assert_eq!(ids(&s), ["decimal"]);
+    let audit: String = s
+        .connection()
+        .query_row(
+            "SELECT recording FROM retention_log WHERE recording_id='max-u64'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(audit.contains("18446744073709551615"));
+}

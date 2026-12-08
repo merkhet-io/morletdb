@@ -114,6 +114,7 @@ fn matcher(v: &Value, what: &str) -> Result<Matcher> {
 /// Parses and checks a policy document. Unknown keys are refused, so a misspelt limit cannot silently select
 /// recordings without limiting them.
 pub fn parse(document: &str, version: i64) -> Result<Policy> {
+    check_numbers(document)?;
     let v: Value = serde_json::from_str(document)
         .map_err(|e| Error::Invalid(format!("retention policy: not JSON: {e}")))?;
     let o = v
@@ -225,22 +226,69 @@ fn contains(have: &Value, want: &Value) -> bool {
     }
 }
 
-/// Numeric equality as jsonb's: exact for integers of any size (no rounding through f64), and 1 equals 1.0.
+/// Compare decimal JSON values, not the binary approximation of their float64 representation.
 fn same_number(a: &serde_json::Number, b: &serde_json::Number) -> bool {
-    fn int(n: &serde_json::Number) -> Option<i128> {
-        n.as_i64()
-            .map(i128::from)
-            .or_else(|| n.as_u64().map(i128::from))
+    decimal(&a.to_string()) == decimal(&b.to_string())
+}
+
+/// Canonical decimal coefficient and power of ten. No float conversion or expansion of exponents.
+fn decimal(text: &str) -> Option<(bool, String, i64)> {
+    let negative = text.starts_with('-');
+    let text = text.strip_prefix('-').unwrap_or(text);
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let exponent: i64 = exponent.parse().ok()?;
+    let fraction = mantissa.split_once('.').map_or(0, |(_, f)| f.len());
+    let digits = mantissa.replace('.', "");
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some((false, "0".into(), 0));
     }
-    fn float_as_int(x: f64) -> Option<i128> {
-        (x.is_finite() && x.fract() == 0.0 && x.abs() < 1.7e38).then_some(x as i128)
+    let significant = digits.trim_end_matches('0');
+    let power = exponent
+        .checked_sub(i64::try_from(fraction).ok()?)?
+        .checked_add(i64::try_from(digits.len() - significant.len()).ok()?)?;
+    Some((negative, significant.into(), power))
+}
+
+/// Fail closed before parsing a policy or stored metadata into Value: serde_json otherwise rounds numbers
+/// outside its integer range or float64's round-trip decimal spelling. raw_value does not change number
+/// handling elsewhere in the workspace (unlike the globally unified arbitrary_precision feature).
+fn check_numbers(document: &str) -> Result<()> {
+    use serde_json::value::RawValue;
+    fn walk(raw: &RawValue, depth: usize) -> Result<()> {
+        if depth > 128 {
+            return invalid("retention JSON exceeds the nesting limit");
+        }
+        let text = raw.get();
+        let bad_json = |e| Error::Invalid(format!("retention JSON: {e}"));
+        match text.as_bytes().first() {
+            Some(b'{') => {
+                let members: std::collections::BTreeMap<String, Box<RawValue>> =
+                    serde_json::from_str(text).map_err(bad_json)?;
+                for v in members.values() {
+                    walk(v, depth + 1)?;
+                }
+            }
+            Some(b'[') => {
+                let elements: Vec<Box<RawValue>> = serde_json::from_str(text).map_err(bad_json)?;
+                for v in elements {
+                    walk(&v, depth + 1)?;
+                }
+            }
+            Some(b'-' | b'0'..=b'9') => {
+                let n: serde_json::Number = serde_json::from_str(text).map_err(bad_json)?;
+                let original = decimal(text);
+                if original.is_none() || original != decimal(&n.to_string()) {
+                    return invalid("retention JSON contains a number that cannot be represented exactly; no recordings were deleted");
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
-    match (int(a), int(b)) {
-        (Some(x), Some(y)) => x == y,
-        (Some(x), None) => b.as_f64().and_then(float_as_int) == Some(x),
-        (None, Some(y)) => a.as_f64().and_then(float_as_int) == Some(y),
-        (None, None) => a.as_f64() == b.as_f64(),
-    }
+    let raw: Box<RawValue> = serde_json::from_str(document)
+        .map_err(|e| Error::Invalid(format!("retention JSON: {e}")))?;
+    walk(&raw, 0)
 }
 
 #[derive(Clone, Debug)]
@@ -293,7 +341,9 @@ fn load(conn: &Connection) -> Result<Vec<Rec>> {
     let mut out = Vec::new();
     for row in rows {
         let (id, rate, channel, unit, quantum, metadata, end, bytes, pinned) = row?;
-        let meta: Value = serde_json::from_str(&metadata).unwrap_or(Value::Null);
+        check_numbers(&metadata)?;
+        let meta: Value = serde_json::from_str(&metadata)
+            .map_err(|e| Error::Invalid(format!("retention metadata: {e}")))?;
         let start_ns = meta.get("start_ns").and_then(Value::as_i64);
         // the time just after the last sample; exact enough for ages in seconds
         let end_ns = start_ns.map(|s| s.saturating_add((end as f64 * 1e9 / rate).round() as i64));
