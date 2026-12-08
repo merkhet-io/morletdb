@@ -250,7 +250,10 @@ CALIBRATION=1
 fi
 # Captures already published on 0.3.21 must receive the append guard during UPDATE.
 if ver_ge "$OLD_VERSION" 0.3.21; then psql -d morlet_upgrade_rel_old <<'SQL'
-SELECT morlet_create_stream_collection('public', 'old_captures');
+-- Keep the capture fixture separate from the historical public-schema compression assertions.
+CREATE SCHEMA capture_upgrade_existing;
+SET search_path=capture_upgrade_existing,public;
+SELECT morlet_create_stream_collection('capture_upgrade_existing', 'old_captures');
 SELECT morlet_enable_acquisitions('old_captures');
 SELECT morlet_enable_captures('old_captures');
 SELECT morlet_create_capture_series('old_captures', 'axis', 'M1', 'triggered');
@@ -265,6 +268,7 @@ fi
 psql -d morlet_upgrade_rel_old -c "ALTER EXTENSION pg_morlet UPDATE"
 test "$(psql -d morlet_upgrade_rel_old -c "SELECT extversion FROM pg_extension WHERE extname='pg_morlet'")" = "$NEW_VERSION"
 if ver_ge "$OLD_VERSION" 0.3.21; then psql -d morlet_upgrade_rel_old <<'SQL'
+SET search_path=capture_upgrade_existing,public;
 DO $$ DECLARE r text; rejected boolean := false;
 BEGIN
   IF EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
@@ -283,6 +287,9 @@ BEGIN
     RAISE EXCEPTION 'upgrade did not freeze the existing capture';
   END IF;
 END $$;
+-- Remove only these disposable fixtures after their assertions, before generic historical catalog checks.
+DROP SCHEMA capture_upgrade_existing CASCADE;
+DROP SCHEMA capture_upgrade_decoys CASCADE;
 SQL
 fi
 if [ -n "${ANCHORS:-}" ]; then
