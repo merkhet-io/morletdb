@@ -259,11 +259,19 @@ SELECT morlet_append_capture('old_captures', 'axis', 'boot', 1, 1767225600000000
   ARRAY[morlet_float8_le_bytes(ARRAY[1,2,3,4]::float8[])], true);
 SQL
 fi
+if ver_ge "$OLD_VERSION" 0.3.21; then
+  psql -d morlet_upgrade_rel_old -f "$(dirname "$0")/capture_upgrade_decoys.sql"
+fi
 psql -d morlet_upgrade_rel_old -c "ALTER EXTENSION pg_morlet UPDATE"
 test "$(psql -d morlet_upgrade_rel_old -c "SELECT extversion FROM pg_extension WHERE extname='pg_morlet'")" = "$NEW_VERSION"
 if ver_ge "$OLD_VERSION" 0.3.21; then psql -d morlet_upgrade_rel_old <<'SQL'
 DO $$ DECLARE r text; rejected boolean := false;
 BEGIN
+  IF EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+      JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='capture_upgrade_decoys'
+      AND t.tgname='morlet_capture_append_guard') THEN
+    RAISE EXCEPTION 'upgrade installed a capture guard on an unrelated table';
+  END IF;
   SELECT recording_id INTO STRICT r FROM old_captures;
   BEGIN
     PERFORM morlet_append_chunk('old_captures', r, 4, ARRAY[99]::float8[]);

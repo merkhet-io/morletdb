@@ -22,10 +22,16 @@ DECLARE t regclass;
 BEGIN
   FOR t IN SELECT p.oid::regclass FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace
     WHERE p.relkind IN ('r','p') AND NOT p.relispartition
-      AND to_regclass(format('%I.%I',n.nspname,p.relname||'_captures')) IS NOT NULL
+      AND EXISTS(SELECT 1 FROM pg_attribute x WHERE x.attrelid=p.oid
+        AND x.attname='checkpoint' AND x.atttypid='jsonb'::regtype AND NOT x.attisdropped)
+      AND NOT EXISTS(SELECT 1 FROM unnest(ARRAY['_captures','_capture_series','_capture_setups',
+        '_cap_indicators','_acq','_acq_channels','_segments']) suffix
+        WHERE to_regclass(format('%I.%I',n.nspname,p.relname||suffix)) IS NULL)
       AND EXISTS(SELECT 1 FROM pg_constraint f JOIN pg_class k ON k.oid=f.conrelid
         JOIN pg_attribute a ON a.attrelid=p.oid AND a.attnum=f.confkey[1]
-        WHERE f.contype='f' AND f.confrelid=p.oid AND cardinality(f.confkey)=1
+        JOIN pg_attribute fa ON fa.attrelid=f.conrelid AND fa.attnum=f.conkey[1]
+        WHERE f.contype='f' AND f.confrelid=p.oid AND cardinality(f.confkey)=1 AND cardinality(f.conkey)=1
+          AND fa.attname='recording_id' AND NOT fa.attisdropped AND NOT a.attisdropped
           AND a.attname='recording_id' AND k.relnamespace=p.relnamespace AND k.relname=p.relname||'_chunks')
     ORDER BY 1
   LOOP

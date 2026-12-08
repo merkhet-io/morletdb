@@ -8235,6 +8235,16 @@ END $$"#).unwrap();
             assert_eq!(cap_text(&format!("SELECT morlet_append_capture('cap','axis-3','boot',{seq},{seq}*1000000000,0,'daq',2,pg_temp.b(),ARRAY['x'],ARRAY[pg_temp.sq(1,{n})],{complete})::text")), "false");
         }
         Spi::run("SELECT morlet_start_recording('cap','ordinary',1000,'x','g','{}',extractor=>'none'); SELECT morlet_append_chunk('cap','ordinary',0,ARRAY[1.]::float8[]); SELECT morlet_append_chunk('cap','ordinary',1,ARRAY[2.]::float8[])").unwrap();
+        assert_eq!(
+            cap_text("SELECT end_sample::text FROM cap WHERE recording_id='ordinary'"),
+            "2"
+        );
+        assert_eq!(
+            cap_text(
+                "SELECT sum(sample_count)::text FROM cap_chunks WHERE recording_id='ordinary'"
+            ),
+            "2"
+        );
     }
 
     #[pg_test]
