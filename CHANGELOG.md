@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Embedded retention refuses JSON numbers that would round before policy matching (#709), and compares accepted
+  numbers by decimal value. A refused plan or apply deletes nothing. Existing files need no migration.
+
 ## 0.4.0-beta.10
 
 **The tenth beta: triggered captures, embedded file format 2 and a PostgreSQL 18 image.** SQL version 0.3.21, with an
