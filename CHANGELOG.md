@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- SQL 0.3.22 and embedded capture append guards (#710): complete and incomplete capture buffers cannot be
+  extended through ordinary append APIs. Identical retries remain allowed. The SQL update installs guards on
+  existing capture collections without rewriting samples; released migration scripts are unchanged. Trigger
+  installation takes a table lock and blocks ingestion, so schedule the update away from active ingestion.
+
 - Embedded retention refuses JSON numbers that would round before policy matching (#709), and compares accepted
   numbers by decimal value. Unsupported numbers or malformed JSON in any stored recording's metadata block
   the entire retention plan or apply until corrected, even if that recording would not be selected. A refused run

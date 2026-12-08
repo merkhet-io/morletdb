@@ -82,6 +82,8 @@ SQL
   expect "$order: recordings follow the collection's policy" 'violates row-level security policy for table "sig"' "$(as morlet_caprls_a "$(append a-axis 1 v)")"
   # The same setup as v's: stored once, reused without being visible to a beforehand.
   expect "$order: a appends with v's setup" '^t$' "$(as morlet_caprls_a "$(append a-axis 1 a)")"
+  expect "$order: capture members cannot grow" 'cannot be extended' "$(as morlet_caprls_a "SELECT morlet_append_chunk('sig',(SELECT recording_id FROM sig LIMIT 1),4,ARRAY[99.]::float8[])")"
+  expect "$order: refused extension leaves the capture unchanged" '^4$' "$(as morlet_caprls_a "SELECT end_sample FROM sig")"
   expect "$order: a's identical retry" '^f$' "$(as morlet_caprls_a "$(append a-axis 1 a)")"
   expect "$order: a sees only its own" '^a-axis/1/1$' "$(as morlet_caprls_a "SELECT (SELECT string_agg(series_id,',') FROM sig_capture_series)||'/'||(SELECT count(*) FROM sig_capture_setups)||'/'||(SELECT count(*) FROM sig_captures)")"
   expect "$order: a lists its capture" '^1$' "$(as morlet_caprls_a "SELECT count(*) FROM morlet_list_captures('sig','a-axis',0,9223372036854775807)")"

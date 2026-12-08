@@ -278,6 +278,12 @@ rules, not the synchronous group); then the capture row. Any error leaves nothin
 - **Series kinds.** `morlet_append_capture` takes `triggered` series only; a `trend` series can be created, but
   stretches of trend data are not implemented yet.
 
+**Published buffers (SQL 0.3.22).** Once a capture is stored, ordinary append APIs cannot extend its member
+recordings. This also applies to incomplete captures: their shorter buffers are the captured evidence, not an open
+stream. Identical retries remain no-ops. To record another buffer, append a new capture with its own identity.
+The embedded edition enforces the same rule. This is an API integrity guard, not an authorization boundary against
+owners who alter managed tables or disable triggers.
+
 **Gaps.** `morlet_list_captures` and `morlet_capture_gaps` compare each capture with its predecessor in the series
 (by trigger time, whatever its setup or completeness, also before `t_from`). Within an epoch, a jump in `seq` is
 `missed` with its range and count; an epoch change, a capture without `seq`, or a `seq` that does not increase is

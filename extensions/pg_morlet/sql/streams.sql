@@ -5500,6 +5500,35 @@ RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_cata
   FROM unnest(parts) WITH ORDINALITY u(p,o)
 $$;
 
+-- Capture members are immutable once their capture row is published (#710). Identical retries insert no
+-- chunks; creation inserts its chunks before the capture row. Like the synchronous guard, this uses invoker
+-- privileges and does not grant access to companion tables.
+CREATE FUNCTION public.morlet_capture_append_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE bad text;
+BEGIN
+  EXECUTE format('SELECT n.recording_id FROM morlet_capture_new n JOIN %s m USING(recording_id)
+    JOIN %s c USING(acquisition_id) LIMIT 1',TG_ARGV[0],TG_ARGV[1]) INTO bad;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'capture recording % cannot be extended',bad
+      USING HINT='Append a new capture; completed and incomplete capture buffers are immutable.';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE FUNCTION public.morlet_guard_capture_appends(collection regclass)
+RETURNS void LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record; chunks regclass;
+BEGIN
+  SELECT * INTO rel FROM public.morlet_capture_relations(collection);
+  SELECT r.chunks INTO chunks FROM public.morlet_stream_relations(collection) r;
+  IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=chunks AND tgname='morlet_capture_append_guard') THEN
+    EXECUTE format('CREATE TRIGGER morlet_capture_append_guard AFTER INSERT ON %s
+      REFERENCING NEW TABLE AS morlet_capture_new FOR EACH STATEMENT
+      EXECUTE FUNCTION public.morlet_capture_append_guard(%L,%L)',chunks,rel.channels::text,rel.captures::text);
+  END IF;
+END $$;
+
 CREATE FUNCTION public.morlet_enable_captures(collection regclass)
 RETURNS void LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE s text; c text;
@@ -5549,6 +5578,7 @@ BEGIN
     end_sample bigint NOT NULL CHECK(end_sample>0),
     indicators float8[] NOT NULL,
     PRIMARY KEY(recording_id,bands,version,end_sample))',s,c||'_cap_indicators',c);
+  PERFORM public.morlet_guard_capture_appends(collection);
   IF public.morlet_row_security_enabled(collection) THEN PERFORM public.morlet_enable_row_security(collection); END IF;
 END $$;
 

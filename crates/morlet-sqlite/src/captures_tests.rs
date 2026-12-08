@@ -551,3 +551,35 @@ fn formats_and_upgrade() {
         .create_capture_series("a", "m", "triggered", "{}", 1)
         .unwrap());
 }
+
+#[test]
+fn published_capture_members_cannot_grow() {
+    for complete in [true, false] {
+        let mut s = open(if complete {
+            "frozen-full"
+        } else {
+            "frozen-short"
+        });
+        let x = vec![1.; if complete { 8 } else { 4 }];
+        let roles = [("x", x.as_slice())];
+        let mut c = cap(Some(1), 1_000_000_000, SETUP_B, &roles);
+        c.complete = complete;
+        assert!(s.append_capture(&c, 1).unwrap());
+        let rid = s.recordings().unwrap()[0].recording_id.clone();
+        let before = counts(&s);
+        assert!(s
+            .append(&rid, x.len() as i64, &[99.], 4096)
+            .unwrap_err()
+            .to_string()
+            .contains("cannot be extended"));
+        assert!(s
+            .append_chunks(&rid, x.len() as i64, &[99., 100.], &[1, 1])
+            .unwrap_err()
+            .to_string()
+            .contains("cannot be extended"));
+        assert_eq!(s.append(&rid, 0, &x, 4096).unwrap(), x.len() as i64);
+        assert!(!s.append_capture(&c, 2).unwrap());
+        assert_eq!(counts(&s), before);
+        assert_eq!(s.read(&rid, 0, x.len() as i64).unwrap(), x);
+    }
+}

@@ -267,3 +267,5 @@ morlet_add_recording_end	experimental	0.3.21	documented; recording end column (#
 morlet_recording_end_sql	internal	0.3.21	recording end column helper (#698)
 morlet_recording_end_valid	internal	0.3.21	recording end column helper (#698)
 morlet_capture_indicator_cache	internal	0.3.21	triggered capture helper (#699)
+morlet_capture_append_guard	internal	0.3.22	refuse new chunks of published capture members (#710)
+morlet_guard_capture_appends	internal	0.3.22	install capture append guard (#710)
