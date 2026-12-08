@@ -156,8 +156,10 @@ db.apply_retention()                              # deletes, and logs each delet
 - **Order:** oldest first by start time, ties by recording ID, so plans are deterministic.
 - **Exact numeric selectors.** Retention refuses a policy or stored metadata whose JSON numbers would be rounded
   by its parser (for example, adjacent integers beyond uint64). Planning and applying fail before deleting anything;
-  ordinary reads and ingestion are unaffected. Store identifiers of that size as strings. Accepted decimal numbers
-  compare by decimal value, so `1`, `1.0` and `1e0` match without conflating nearby integers.
+  malformed metadata JSON also blocks the entire run. Ordinary reads are unaffected. Ingestion can be refused
+  when automatic retention runs at the reserve limit and encounters such metadata. Store identifiers of that size
+  as strings. Accepted decimal numbers compare by decimal value, so `1`, `1.0` and `1e0` match without conflating
+  nearby integers.
 - **Strict documents.** Unknown keys are refused, so a misspelt limit cannot select recordings without limiting
   them. Every `set_retention_policy` stores a new version; the old ones stay in the file. `"rules": []` turns
   deleting off.

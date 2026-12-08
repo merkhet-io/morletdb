@@ -3,7 +3,10 @@
 ## Unreleased
 
 - Embedded retention refuses JSON numbers that would round before policy matching (#709), and compares accepted
-  numbers by decimal value. A refused plan or apply deletes nothing. Existing files need no migration.
+  numbers by decimal value. Unsupported numbers or malformed JSON in any stored recording's metadata block
+  the entire retention plan or apply until corrected, even if that recording would not be selected. A refused run
+  deletes nothing; automatic retention can consequently refuse ingestion when the reserve is reached. Existing
+  files need no migration.
 
 ## 0.4.0-beta.10
 
