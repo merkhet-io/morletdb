@@ -12,7 +12,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 morlet-core = { path = "../morlet-core" }
 rusqlite = { version = "0.37", features = ["bundled"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 # triggered captures (#688): duplicate-refusing setup parsing and SHA-256 fingerprints, as the server computes them
 serde = "1"
 sha2 = "0.11"
