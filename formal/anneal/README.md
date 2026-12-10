@@ -41,11 +41,14 @@ for unit in zigzag unzigzag precision_for; do
     --receipt-out "/tmp/morlet-anneal-results/$unit.json" \
     --lean-memory-mb 4096
 done
+python3 formal/anneal/check_receipts.py /tmp/morlet-anneal-results
 ```
 
 Artifact destinations must not already exist. Keep setup and verification under
 the same user/cache. Setup verifies the toolchain archive digest pinned by the
-published CLI. CI uploads receipts, captured MIR, and diagnostics. Inspect both
+published CLI. CI uploads required receipts, captured MIR, and mutation diagnostics as `anneal-receipts`.
+Exploratory runs have a separate non-gating job and the artifact
+`anneal-exploratory-capture-not-proof-coverage`. Inspect both
 the exit status and receipt: selected-unit verification is not whole-crate
 verification, and tainted runs must not count as a clean pass.
 
@@ -53,7 +56,11 @@ verification, and tainted runs must not count as a clean pass.
 capture attempts for floating-point maps, prediction, varint decoding, LPC
 precision selection, and checked-overflow transforms. It deliberately does not
 fail on an unsupported target. Its summary is **not a proof-coverage gate**;
-the required verification step runs separately and fails on any error.
+the required verification job runs independently and fails on any error.
+The receipt gate checks canonical request paths/configuration and matches the Rust
+and authored Lean digests against the current checkout. Retained request artifacts
+are required, so receipts from redirected inputs or older source/proof revisions
+cannot pass this gate.
 
 `check_negative.py` makes temporary copies with division-by-zero faults in the two
 integer transforms and requires proof rejection. Compiler errors, unsupported
