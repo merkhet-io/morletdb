@@ -1,0 +1,34 @@
+name: Lean proofs
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'formal/lean/**'
+      - 'crates/grizzbit/**'
+      - 'crates/morlet-core/src/envelope*'
+      - '.github/workflows/lean.yml'
+  pull_request:
+    paths:
+      - 'formal/lean/**'
+      - 'crates/grizzbit/**'
+      - 'crates/morlet-core/src/envelope*'
+      - '.github/workflows/lean.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean
+          auto-config: false
+          build: true
+          build-args: '--wfail'
+          use-github-cache: false
+      - name: Audit transitive axiom dependencies
+        working-directory: formal/lean
+        run: lake env lean -DwarningAsError=true Audit.lean

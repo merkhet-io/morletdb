@@ -1,0 +1,73 @@
+# Lean foundations for MorletDB
+
+This is a first, checked mathematical model, not an end-to-end verification of the Rust database.
+The source correspondence below was reviewed against `7f5c2b7` (SQL 0.3.22). No runtime code, bytes,
+representation version or database schema changes here.
+
+## Run
+
+With [elan](https://github.com/leanprover/elan) installed:
+
+```sh
+cd formal/lean
+lake build --wfail
+lake env lean -DwarningAsError=true Audit.lean
+```
+
+Lean is pinned to **4.32.0**. There are no Mathlib or other package dependencies: only Lean/Std.
+The [CI workflow](../../.github/workflows/lean.yml) builds the project and runs the audit.
+`Morlet.lean` imports every proof module, including the concrete examples.
+
+## What is proved
+
+There are 21 named theorems, plus four concrete specification examples. All are completed proofs;
+there are no placeholder proofs. Names below are qualified by `Morlet.Codec` or `Morlet.Envelope`.
+
+| Rust / contract | Lean model and principal results | Scope |
+|---|---|---|
+| `grizzbit/src/lib.rs`: `ordered_bits`, `float_from_ordered` | `orderedBits_left_inverse`, `orderedBits_right_inverse`, `signed_zeros_distinct` | All 2^64 bit patterns, including signed zeros and NaN payloads. IEEE numeric-order monotonicity is not yet proved in Lean. |
+| `zigzag`, `unzigzag` | `zigzag_left_inverse`, `zigzag_right_inverse` | Both inverse directions, all 64-bit words. Arithmetic right shift and modular negation are explicit. |
+| `residuals`, `decode_ints` | `residual_inverse`, `residual_stream_roundtrip` | Arbitrary stream length and history, for any deterministic predictor shared by encoder and decoder. Newest-first history; all operations wrap modulo 2^64. No assumption that intermediate arithmetic does not overflow. |
+| `best_grid` correction and decode correction | `correction_restores_bits` | Any sample and reconstructed grid word, provided encoder and decoder use the same grid word. No assumption about grid rounding quality. |
+| Off-grid ordered words plus residuals | `float_word_stream_roundtrip` | Composition of the bit map and residual stream inverse. **Not** the serialized chunk round trip: Rice/varint packing, headers and checksums are outside this model. |
+| `morlet-core/src/envelope.rs`: `distance`, `max_lagged_sum` | `dot`, `bestThrough`, `distance`; symmetry, `lag_sum_le_best`, `bestThrough_upper`, `distance_antitone` | Exact **rational** envelope entries, overlap dot products, maximum over both lag signs, full-length denominator. Symmetry requires equal lengths; distance monotonicity requires a positive denominator. Rust also requires lag < length; these statements hold even for the model's zero-padded extension beyond that limit. |
+| `envelope_screen.rs`: `Screener::admit`, `prune`, `finish` | `rejected_has_better_witnesses`, `top_kept`, `threshold_tie_kept` | Given valid finite rational lower/upper bounds and m **distinct** upper-bound witnesses below the threshold, keeping lower ≤ threshold retains every tie-inclusive top-m item. The Rust heap's witness invariant and its computed floating-point bounds are not proved here. |
+
+`Examples.lean` pins self-match, a one-step shift with the full-length denominator, a constant envelope's
+distance of 1, and an unnormalized counterexample to an unconditional [0,2] distance claim. The envelope
+model starts **after** extraction/normalization; it does not prove the FFT/Hilbert or float16 pipeline.
+Rationals avoid rounding and cover exact values represented by finite binary floats, but the model's
+intermediate operations are exact, whereas Rust rounds. These theorems cannot be read as bitwise
+symmetry/monotonicity guarantees for arbitrary floating-point executions.
+
+## Trust and audit
+
+The proofs use Lean's kernel, its standard logical axioms (`propext`, `Quot.sound`, and potentially
+`Classical.choice`), and five uses of `bv_decide`. **The bitvector proofs also trust Lean's compiler and
+runtime:** in this pinned version the LRAT certificate checker is evaluated natively and contributes
+per-theorem `_native.bv_decide` axioms. The external SAT solver supplies a checked certificate; its answer
+alone is not accepted. This is not a claim of kernel-only reduction or an axiom-free development.
+See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/latest/ValidatingProofs/).
+
+`Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
+dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the five
+explicit native-check namespaces. Generated auxiliary theorems are included, so the audit's declaration
+count exceeds the 21 named theorems. Review changes to this allowlist like changes to a proof assumption.
+
+## Remaining proof obligations, in order
+
+1. Formalize the bit writer/reader, Rice escapes, varints, lengths and parse failures. Compose with the
+   residual-stream result to prove a serialized chunk round trip, including all persisted versions.
+2. Establish Rust-to-model correspondence. The current definitions are manually transcribed; no Rust
+   extraction or refinement checker is used. Existing Kani proofs of Rust primitives complement these
+   Lean models; neither tool currently proves the complete codec.
+3. Formalize fixed/LPC predictor history and coefficient decoding, grid reconstruction agreement, and
+   version dispatch. The generic predictor theorem does not prove these implementations agree.
+4. Extend envelope algebra to real normalized signals, prove correlation bounds, and formalize
+   extraction, z-scoring (including zero variance), float16 conversion and lag explanation tie-breaking.
+5. Prove the screen's IEEE-754 error bound, including `SLACK`, `KAPPA`, overflow/underflow and infinite
+   fallback bounds. Then prove heap/merge witness invariants and instantiate `top_kept` for Rust's screen.
+   Approximate HNSW candidate selection cannot acquire exhaustive-search guarantees from this theorem.
+
+The existing [verification inventory](../../docs/verification.md) and
+[search contract](../../docs/search-contract.md) remain the authoritative statements about shipped behavior.

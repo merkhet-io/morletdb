@@ -1,0 +1,6 @@
+name = "morletProofs"
+version = "0.1.0"
+defaultTargets = ["Morlet"]
+
+[[lean_lib]]
+name = "Morlet"
