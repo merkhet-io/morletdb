@@ -14,6 +14,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: anneal-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   codec-safety:
     runs-on: ubuntu-24.04
@@ -38,12 +41,15 @@ jobs:
       - name: Verify unchanged Rust sources
         run: |
           mkdir -p "$RUNNER_TEMP/anneal-results"
-          for unit in zigzag unzigzag; do
+          for unit in zigzag unzigzag precision_for; do
             cargo anneal verify --request "formal/anneal/$unit.json" \
               --artifacts "$RUNNER_TEMP/anneal-results/$unit" \
               --receipt-out "$RUNNER_TEMP/anneal-results/$unit.json" \
               --lean-memory-mb 4096
           done
+          python3 formal/anneal/check_receipts.py "$RUNNER_TEMP/anneal-results"
+      - name: Reject deliberate codec faults
+        run: python3 formal/anneal/check_negative.py "$RUNNER_TEMP/anneal-negative"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -51,3 +57,4 @@ jobs:
           path: |
             ${{ runner.temp }}/anneal-results
             ${{ runner.temp }}/anneal-probes
+            ${{ runner.temp }}/anneal-negative

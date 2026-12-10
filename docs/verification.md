@@ -35,6 +35,20 @@ use Lean's native certificate checker, so their trust includes the compiler/runt
 These are manually transcribed models, not proofs of the Rust byte parser or floating-point error bounds;
 the shipped codec's complete serialized round trip remains tested and fuzzed, not proven.
 
+## Anneal proofs of Rust MIR
+
+[The Anneal project](../formal/anneal/README.md) captures the unchanged Rust sources
+and proves fault freedom for all well-typed inputs to `zigzag`, `unzigzag`, and
+`g21::precision_for`. Native Linux runs with pinned Anneal 0.2.0-alpha.17 produce
+untainted selected-unit receipts; CI retains those receipts and captured MIR.
+The scope uses overflow checks off and panic unwind. Anneal's pinned compiler is
+different from the shipping compiler, and its trusted computing base is still alpha.
+
+These are safety proofs, not returned-value or termination proofs. They do not yet
+connect Rust outputs to the Lean mathematical models. Floating-point maps and the
+varint reader hit documented capture limits; prediction and checked-overflow
+transforms need Profile v2 proofs. Existing Kani claims above remain separate.
+
 ## Properties
 
 | Function(s) | Property | How checked | Status |
