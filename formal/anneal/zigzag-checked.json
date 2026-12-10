@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../crates/grizzbit/src",
+    "crate_root": "lib.rs",
+    "crate_name": "grizzbit",
+    "edition": "2021",
+    "target": "x86_64-unknown-linux-gnu",
+    "source_files": [
+      "lib.rs",
+      "g21.rs",
+      "f32k.rs",
+      "spike_f32.rs"
+    ],
+    "overflow_checks": true
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "zigzag"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      {
+        "module": "Spec",
+        "path": "Spec.lean",
+        "role": "specification"
+      },
+      {
+        "module": "Proof",
+        "path": "Proof.lean",
+        "role": "proof"
+      }
+    ]
+  }
+}

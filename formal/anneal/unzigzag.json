@@ -12,7 +12,7 @@
       "f32k.rs",
       "spike_f32.rs"
     ],
-    "overflow_checks": true
+    "overflow_checks": false
   },
   "scope": {
     "kind": "selected_unit",

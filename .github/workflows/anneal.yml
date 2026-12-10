@@ -21,10 +21,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/anneal
+            ~/.cargo/bin/cargo-anneal
+          key: anneal-linux-x64-alpha17-v1
       - name: Install pinned Anneal
         run: |
-          cargo install --locked cargo-anneal@0.2.0-alpha.17
+          if ! command -v cargo-anneal; then
+            cargo install --locked cargo-anneal@0.2.0-alpha.17
+          fi
           cargo anneal setup --clear-old
+      - name: Probe wider codec capture support
+        run: python3 formal/anneal/probe.py "$RUNNER_TEMP/anneal-probes"
       - name: Verify unchanged Rust sources
         run: |
           mkdir -p "$RUNNER_TEMP/anneal-results"
@@ -38,4 +48,6 @@ jobs:
         if: always()
         with:
           name: anneal-receipts
-          path: ${{ runner.temp }}/anneal-results
+          path: |
+            ${{ runner.temp }}/anneal-results
+            ${{ runner.temp }}/anneal-probes
