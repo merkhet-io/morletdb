@@ -1,0 +1,41 @@
+name: Anneal Rust proofs
+on:
+  pull_request:
+    paths:
+      - 'formal/anneal/**'
+      - 'crates/grizzbit/**'
+      - '.github/workflows/anneal.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/anneal/**'
+      - 'crates/grizzbit/**'
+      - '.github/workflows/anneal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  codec-safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Install pinned Anneal
+        run: |
+          cargo install --locked cargo-anneal@0.2.0-alpha.17
+          cargo anneal setup --clear-old
+      - name: Verify unchanged Rust sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/anneal-results"
+          for unit in zigzag unzigzag; do
+            cargo anneal verify --request "formal/anneal/$unit.json" \
+              --artifacts "$RUNNER_TEMP/anneal-results/$unit" \
+              --receipt-out "$RUNNER_TEMP/anneal-results/$unit.json" \
+              --lean-memory-mb 4096
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anneal-receipts
+          path: ${{ runner.temp }}/anneal-results
