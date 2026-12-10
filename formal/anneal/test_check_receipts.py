@@ -80,9 +80,11 @@ class ReceiptGateTests(unittest.TestCase):
                 path = self.here / name
                 original = path.read_bytes()
                 path.write_bytes(original + b"\n-- changed\n")
-                with self.assertRaisesRegex(ValueError, "Lean inputs"):
-                    self.check()
-                path.write_bytes(original)
+                try:
+                    with self.assertRaisesRegex(ValueError, "Lean inputs"):
+                        self.check()
+                finally:
+                    path.write_bytes(original)
 
     def test_missing_source_digest(self):
         self.receipt["sources"].pop()
@@ -94,13 +96,30 @@ class ReceiptGateTests(unittest.TestCase):
                              ("taint_reasons", ["unsandboxed"]),
                              ("spec_warnings", ["warning"]),
                              ("scope", {"kind": "crate"}),
-                             ("request_sha256", "0" * 64)]:
+                             ("request_sha256", "0" * 64),
+                             ("elaboration_sandbox", "unknown"),
+                             ("schema_version", 2),
+                             ("selected", [{"path": "different_root"}])]:
             with self.subTest(field=field):
                 original = self.receipt[field]
                 self.receipt[field] = value
-                with self.assertRaises(ValueError):
-                    self.check()
-                self.receipt[field] = original
+                try:
+                    with self.assertRaises(ValueError):
+                        self.check()
+                finally:
+                    self.receipt[field] = original
+
+    def test_audit_rejections(self):
+        for field, value in [("axioms", ["propext", "sorryAx"]),
+                             ("exactType", False)]:
+            with self.subTest(field=field):
+                original = self.receipt["audit"][field]
+                self.receipt["audit"][field] = value
+                try:
+                    with self.assertRaises(ValueError):
+                        self.check()
+                finally:
+                    self.receipt["audit"][field] = original
 
 
 if __name__ == "__main__":
