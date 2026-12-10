@@ -26,6 +26,29 @@ A sentence that matches this page: *"Raw chunks decode bit for bit to the append
 that guarantees this is machine-checked for all inputs, and the encoder and decoder are fuzz- and
 property-tested."* Not: "proven lossless".
 
+## Lean mathematical models
+
+[The Lean project](../formal/lean/README.md) adds completed proofs for the 64-bit maps, residual-stream
+reconstruction for arbitrary lengths, and exact rational envelope scoring and conditional top-m pruning.
+It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
+use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
+These are manually transcribed models, not proofs of the Rust byte parser or floating-point error bounds;
+the shipped codec's complete serialized round trip remains tested and fuzzed, not proven.
+
+## Anneal proofs of Rust MIR
+
+[The Anneal project](../formal/anneal/README.md) captures the unchanged Rust sources
+and proves fault freedom for all well-typed inputs to `zigzag`, `unzigzag`, and
+`g21::precision_for`. Native Linux runs with pinned Anneal 0.2.0-alpha.17 produce
+untainted selected-unit receipts; CI retains those receipts and captured MIR.
+The scope uses overflow checks off and panic unwind. Anneal's pinned compiler is
+different from the shipping compiler, and its trusted computing base is still alpha.
+
+These are safety proofs, not returned-value or termination proofs. They do not yet
+connect Rust outputs to the Lean mathematical models. Floating-point maps and the
+varint reader hit documented capture limits; prediction and checked-overflow
+transforms need Profile v2 proofs. Existing Kani claims above remain separate.
+
 ## Properties
 
 | Function(s) | Property | How checked | Status |
