@@ -8,21 +8,49 @@ run_cmd do
   let env ← getEnv
   let allowed := [`propext, `Quot.sound, `Classical.choice]
   let nativeChecks := [
-    `Morlet.Codec.orderedBits_left_inverse._native.bv_decide,
-    `Morlet.Codec.orderedBits_right_inverse._native.bv_decide,
-    `Morlet.Codec.zigzag_left_inverse._native.bv_decide,
-    `Morlet.Codec.zigzag_right_inverse._native.bv_decide,
-    `Morlet.Codec.residual_inverse._native.bv_decide]
+    `Morlet.Codec.orderedBits_left_inverse._native.bv_decide.ax_1_5,
+    `Morlet.Codec.orderedBits_right_inverse._native.bv_decide.ax_1_5,
+    `Morlet.Codec.zigzag_left_inverse._native.bv_decide.ax_1_5,
+    `Morlet.Codec.zigzag_right_inverse._native.bv_decide.ax_1_5,
+    `Morlet.Codec.residual_inverse._native.bv_decide.ax_1_5]
+  let expected := [
+    `Morlet.Codec.orderedBits_left_inverse,
+    `Morlet.Codec.orderedBits_right_inverse,
+    `Morlet.Codec.zigzag_left_inverse,
+    `Morlet.Codec.zigzag_right_inverse,
+    `Morlet.Codec.residual_inverse,
+    `Morlet.Codec.correction_restores_bits,
+    `Morlet.Codec.signed_zeros_distinct,
+    `Morlet.Codec.residual_stream_roundtrip,
+    `Morlet.Codec.float_word_stream_roundtrip,
+    `Morlet.Envelope.dot_comm,
+    `Morlet.Envelope.bestThrough_symmetric,
+    `Morlet.Envelope.distance_symmetric,
+    `Morlet.Envelope.bestThrough_step,
+    `Morlet.Envelope.bestThrough_monotone,
+    `Morlet.Envelope.lag_sum_le_best,
+    `Morlet.Envelope.bestThrough_upper,
+    `Morlet.Envelope.score_antitone,
+    `Morlet.Envelope.distance_antitone,
+    `Morlet.Envelope.rejected_has_better_witnesses,
+    `Morlet.Envelope.top_kept,
+    `Morlet.Envelope.threshold_tie_kept]
+  for name in expected do
+    match env.find? name with
+    | some (.thmInfo _) => pure ()
+    | _ => throwError "Missing expected theorem {name}"
+  for name in nativeChecks do
+    match env.find? name with
+    | some (.axiomInfo _) => pure ()
+    | _ => throwError "Missing expected native-check axiom {name}"
   let mut count : Nat := 0
   for (name, info) in env.constants.toList do
     if (`Morlet).isPrefixOf name then
       if let .thmInfo _ := info then
         let axioms ← collectAxioms name
         for ax in axioms do
-          unless allowed.contains ax || nativeChecks.any (·.isPrefixOf ax) do
+          unless allowed.contains ax || nativeChecks.contains ax do
             throwError "Unapproved axiom {ax} in {name}"
         logInfo m!"{name}: {axioms}"
         count := count + 1
-  if count < 20 then
-    throwError "Expected at least 20 theorem declarations; audited {count}"
   logInfo m!"Audited {count} theorem declarations: no sorryAx or unapproved axioms."

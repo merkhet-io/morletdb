@@ -4,7 +4,7 @@ import Morlet.Envelope
 namespace Morlet.Examples
 open Envelope
 
--- These concrete cases pin the intended denominator and the zero-variance convention.
+-- These concrete cases pin the intended denominator and the zero dot-product case.
 example : distance [-1, 1] [-1, 1] 0 = 0 := by
   simp [distance, bestThrough, dot] <;> grind
 example : distance [0, 1] [1, 0] 1 = (1 / 2 : Rat) := by

@@ -25,16 +25,16 @@ there are no placeholder proofs. Names below are qualified by `Morlet.Codec` or 
 
 | Rust / contract | Lean model and principal results | Scope |
 |---|---|---|
-| `grizzbit/src/lib.rs`: `ordered_bits`, `float_from_ordered` | `orderedBits_left_inverse`, `orderedBits_right_inverse`, `signed_zeros_distinct` | All 2^64 bit patterns, including signed zeros and NaN payloads. IEEE numeric-order monotonicity is not yet proved in Lean. |
+| `crates/grizzbit/src/lib.rs`: `ordered_bits`, `float_from_ordered` | `orderedBits_left_inverse`, `orderedBits_right_inverse`, `signed_zeros_distinct` | All 2^64 bit patterns, including signed zeros and NaN payloads. IEEE numeric-order monotonicity is not yet proved in Lean. |
 | `zigzag`, `unzigzag` | `zigzag_left_inverse`, `zigzag_right_inverse` | Both inverse directions, all 64-bit words. Arithmetic right shift and modular negation are explicit. |
-| `residuals`, `decode_ints` | `residual_inverse`, `residual_stream_roundtrip` | Arbitrary stream length and history, for any deterministic predictor shared by encoder and decoder. Newest-first history; all operations wrap modulo 2^64. No assumption that intermediate arithmetic does not overflow. |
+| `residuals`, `decode_ints` | `residual_inverse`, `residual_stream_roundtrip` | Arbitrary stream length and history, for any deterministic predictor shared by encoder and decoder. Newest-first history; all operations wrap modulo 2^64. No assumption that intermediate arithmetic does not overflow. Header parsing, bitstream reads and `CodecError` cases in `decode_ints` are not modeled. |
 | `best_grid` correction and decode correction | `correction_restores_bits` | Any sample and reconstructed grid word, provided encoder and decoder use the same grid word. No assumption about grid rounding quality. |
 | Off-grid ordered words plus residuals | `float_word_stream_roundtrip` | Composition of the bit map and residual stream inverse. **Not** the serialized chunk round trip: Rice/varint packing, headers and checksums are outside this model. |
-| `morlet-core/src/envelope.rs`: `distance`, `max_lagged_sum` | `dot`, `bestThrough`, `distance`; symmetry, `lag_sum_le_best`, `bestThrough_upper`, `distance_antitone` | Exact **rational** envelope entries, overlap dot products, maximum over both lag signs, full-length denominator. Symmetry requires equal lengths; distance monotonicity requires a positive denominator. Rust also requires lag < length; these statements hold even for the model's zero-padded extension beyond that limit. |
-| `envelope_screen.rs`: `Screener::admit`, `prune`, `finish` | `rejected_has_better_witnesses`, `top_kept`, `threshold_tie_kept` | Given valid finite rational lower/upper bounds and m **distinct** upper-bound witnesses below the threshold, keeping lower ≤ threshold retains every tie-inclusive top-m item. The Rust heap's witness invariant and its computed floating-point bounds are not proved here. |
+| `crates/morlet-core/src/envelope.rs`: `distance`, `max_lagged_sum` | `dot`, `bestThrough`, `distance`; symmetry, `lag_sum_le_best`, `bestThrough_upper`, `distance_antitone` | Exact **rational** envelope entries, overlap dot products, maximum over both lag signs, full-length denominator. Symmetry requires equal lengths; distance monotonicity requires a positive denominator. Rust also requires lag < length; these statements hold even for the model's zero-padded extension beyond that limit. |
+| `crates/morlet-core/src/envelope_screen.rs`: `Screener::admit`, `prune`, `finish` | `rejected_has_better_witnesses`, `top_kept`, `threshold_tie_kept` | Given valid finite rational lower/upper bounds and m **distinct** upper-bound witnesses at or below the threshold, keeping lower ≤ threshold retains every tie-inclusive top-m item. The Rust heap's witness invariant and its computed floating-point bounds are not proved here. |
 
-`Examples.lean` pins self-match, a one-step shift with the full-length denominator, a constant envelope's
-distance of 1, and an unnormalized counterexample to an unconditional [0,2] distance claim. The envelope
+`Examples.lean` pins self-match, a one-step shift with the full-length denominator, a zero envelope
+with distance 1, and an unnormalized counterexample to an unconditional [0,2] distance claim. The envelope
 model starts **after** extraction/normalization; it does not prove the FFT/Hilbert or float16 pipeline.
 Rationals avoid rounding and cover exact values represented by finite binary floats, but the model's
 intermediate operations are exact, whereas Rust rounds. These theorems cannot be read as bitwise
@@ -51,16 +51,17 @@ See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/
 
 `Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
 dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the five
-explicit native-check namespaces. Generated auxiliary theorems are included, so the audit's declaration
-count exceeds the 21 named theorems. Review changes to this allowlist like changes to a proof assumption.
+exact generated native-check axiom names. It requires all 21 named theorems and all five native-check
+axioms to exist; generated auxiliary theorems are also audited. Review changes to this allowlist like changes to a proof assumption.
 
 ## Remaining proof obligations, in order
 
 1. Formalize the bit writer/reader, Rice escapes, varints, lengths and parse failures. Compose with the
    residual-stream result to prove a serialized chunk round trip, including all persisted versions.
 2. Establish Rust-to-model correspondence. The current definitions are manually transcribed; no Rust
-   extraction or refinement checker is used. Existing Kani proofs of Rust primitives complement these
-   Lean models; neither tool currently proves the complete codec.
+   refinement to these models is yet proved. The separate [Anneal project](../anneal/README.md)
+   captures Rust for safety proofs. Existing Kani proofs complement these Lean models; no tool
+   currently proves the complete codec.
 3. Formalize fixed/LPC predictor history and coefficient decoding, grid reconstruction agreement, and
    version dispatch. The generic predictor theorem does not prove these implementations agree.
 4. Extend envelope algebra to real normalized signals, prove correlation bounds, and formalize

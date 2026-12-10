@@ -111,11 +111,16 @@ theorem rejected_has_better_witnesses {ι : Type} (b : Bounds ι) {m : Nat}
 def InTop (score : ι → Rat) (m : Nat) (candidate : ι) : Prop :=
   ∀ w : Fin m → ι, (∀ a b, w a = w b → a = b) → ¬ (∀ j, score (w j) < score candidate)
 
+/-- The modeled screener retains equality at the pruning threshold. -/
+def Kept (b : Bounds ι) (candidate : ι) (threshold : Rat) : Prop :=
+  b.lower candidate ≤ threshold
+
 /-- With m distinct valid upper-bound witnesses, retaining lower ≤ threshold keeps every top-m item. -/
 theorem top_kept {ι : Type} (b : Bounds ι) {m : Nat} (w : Fin m → ι)
     (distinct : ∀ a c, w a = w c → a = c) (threshold : Rat)
     (hw : ∀ j, b.upper (w j) ≤ threshold) (candidate : ι)
-    (top : InTop b.exactScore m candidate) : b.lower candidate ≤ threshold := by
+    (top : InTop b.exactScore m candidate) : Kept b candidate threshold := by
+  change b.lower candidate ≤ threshold
   by_cases h : b.lower candidate ≤ threshold
   · exact h
   · have rejected : threshold < b.lower candidate := by grind
@@ -123,6 +128,8 @@ theorem top_kept {ι : Type} (b : Bounds ι) {m : Nat} (w : Fin m → ι)
 
 /-- Equality is deliberately retained; pruning with ≥ instead of > could discard tied answers. -/
 theorem threshold_tie_kept {ι : Type} (b : Bounds ι) (candidate : ι) (threshold : Rat)
-    (h : b.lower candidate = threshold) : b.lower candidate ≤ threshold := by grind
+    (h : b.lower candidate = threshold) : Kept b candidate threshold := by
+  unfold Kept
+  grind
 
 end Morlet.Envelope

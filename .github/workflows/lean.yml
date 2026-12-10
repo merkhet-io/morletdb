@@ -16,6 +16,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: lean-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   proofs:
     runs-on: ubuntu-24.04
