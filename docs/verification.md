@@ -100,12 +100,35 @@ of its paths).
 
 **B6 build fuzzing (gate 4):** `decode_v5` and `roundtrip` (which runs the keep-the-smaller encoder and the version-5 coder alone), at least 2 CPU-hours each with the nightly workflow's limits and `-O -a`. Figures are in the build record, [evaluation/storage_b6/PROTOCOL.md](../evaluation/storage_b6/PROTOCOL.md), section 9.
 
+## Version 6 (float32 paths)
+
+The implementation in [`f32k.rs`](../crates/grizzbit/src/f32k.rs) adds two Kani
+harnesses to the sixteen above:
+
+| Function(s) | Property | How checked | Status |
+|---|---|---|---|
+| `ord32` / `from_ord32` | Inverse for every f32 bit pattern; every i64 in the map's range maps back unchanged, and integers outside it are refused | Kani `ord32_is_a_bijection` | **proven** |
+| `check_runs` | Accepted sign runs are positive and sum exactly to the declared sample count; no input panics | Kani `sign_runs_are_checked` | **proven** (up to 4 arbitrary i64 lengths, count up to `MAX_SAMPLES`) |
+
+The nightly [`decode_v6` fuzz target](../crates/grizzbit/fuzz/fuzz_targets/decode_v6.rs)
+feeds arbitrary bodies behind grid or sign/magnitude version-6 headers, recomputes
+the checksum so inputs reach the parser, and checks that any accepted output has
+valid sample counts and values. It also exercises kind/layout inspection and is
+seeded from version-6 golden chunks. The Verification workflow runs it for 40
+minutes with debug assertions and overflow checks enabled.
+
+The shared [`roundtrip` target](../crates/grizzbit/fuzz/fuzz_targets/roundtrip.rs)
+also constructs float32-representable samples and checks bit-exact round trips
+through the version-6 encoder and the keep-the-smaller encoder selection.
+These are fuzz checks, not proofs of the complete version-6 decoder, serialized
+round trip or checked correction composition; those remain formal-verification targets.
+
 ## Tools and runs
 
 | Tool | Version | Use |
 |---|---|---|
-| Kani | 0.68.0 (CBMC 6.11.0, nightly-2026-08-21 as installed by `cargo kani setup`) | proofs, `#[cfg(kani)] mod proofs` in `crates/grizzbit/src/lib.rs` and `src/g21.rs` (run from `crates/grizzbit`) |
-| cargo-fuzz | 0.13.2, toolchain nightly-2026-10-11, libfuzzer-sys 0.4.13, arbitrary 1.5.0 | `crates/grizzbit/fuzz/` (codec: `decode_raw`, `decode_sealed`, `decode_v5`, `roundtrip`); `crates/morlet-core/fuzz/` (transfer frames: `decode_frame`) |
+| Kani | 0.68.0 (CBMC 6.11.0, nightly-2026-08-21 as installed by `cargo kani setup`) | proofs, `#[cfg(kani)] mod proofs` in `crates/grizzbit/src/lib.rs`, `src/g21.rs` and `src/f32k.rs` (run from `crates/grizzbit`) |
+| cargo-fuzz | 0.13.2, toolchain nightly-2026-10-11, libfuzzer-sys 0.4.13, arbitrary 1.5.0 | `crates/grizzbit/fuzz/` (codec: `decode_raw`, `decode_sealed`, `decode_v5`, `decode_v6`, `roundtrip`); `crates/morlet-core/fuzz/` (transfer frames: `decode_frame`) |
 | proptest | 1.x (locked in `Cargo.lock`) | `crates/morlet-core/tests/codec_props.rs` |
 
 **Proofs:** CBMC verification time per harness on an Apple M5 Max:
@@ -129,9 +152,13 @@ of its paths).
 | `lpc_prediction_matches_wide_reference` | 13.3 s |
 | `lpc_kernel_restores_reference_residuals` | 255 s |
 
-That is about 6 minutes in total, plus compilation (the version-5 times were taken while fuzzing ran at low
-priority). All sixteen run on every pull request that touches `grizzbit` or `morlet-core`
-(`.github/workflows/verification.yml`).
+The sixteen historical timings above total about 6 minutes, plus compilation
+(the version-5 times were taken while fuzzing ran at low priority). They do not
+include timings for the two version-6 harnesses. The current suite has **18 harnesses**
+(7 in `lib.rs`, 9 in `g21.rs`, 2 in `f32k.rs`), all selected in
+[the Verification workflow](../.github/workflows/verification.yml). It runs them
+on every pull request that touches `grizzbit` or `morlet-core`, nightly, and on
+manual dispatch.
 
 **Fuzzing:** the first runs (2026-11-01/02), each roughly an hour of CPU, with debug assertions and overflow
 checks on. None found a crash.
@@ -153,7 +180,7 @@ are uploaded as artifacts, and minimized ones become regression tests.
 ```sh
 cargo test -p grizzbit                                      # unit, golden, equivalence and property tests
 cd crates/grizzbit
-cargo kani --harness corrections_restore_any_sample         # one proof (all seven: see verification.yml)
+cargo kani --harness corrections_restore_any_sample         # one proof (all 18: see verification.yml)
 cargo +nightly-2026-10-11 fuzz run -O -a decode_sealed fuzz/corpus/decode_sealed -- -max_total_time=600
 MORLET_WRITE_GOLDEN=1 cargo test -p grizzbit --test codec_golden -- --ignored      # add new golden files only
 ```
