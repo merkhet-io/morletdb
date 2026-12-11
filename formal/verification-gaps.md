@@ -213,10 +213,46 @@ an unchanged-output guarantee.
 caller obligations, backed by native sanitizer/Miri tests where supported. Do not
 claim arbitrary foreign pointers, SQLite internals or platform threading are proved.
 
+## Anneal workstream: expand captured-Rust coverage
+
+Anneal has substantive work in this plan alongside Kani. Start from the
+[measured alpha.17 compatibility results](anneal/README.md#measured-coverage),
+not an assumption that every Rust target can already be verified.
+
+1. **Functional refinement of admitted integer transforms.** Connect the returned
+   values of captured `zigzag`/`unzigzag` to the Lean codec definitions. This adds a
+   property beyond their existing fault-freedom receipts. First establish whether
+   the pinned tool's specification/profile supports the needed postcondition;
+   if it does not, record the blocker rather than claiming refinement.
+2. **Profile v2 predictor and checked arithmetic.** `predict` and checked-overflow
+   transforms have already captured as Profile v2, but the current Profile v1 proof
+   cannot discharge them. Develop a separate specification/proof with explicit
+   input domains and caller obligations before adding them to required coverage.
+3. **Small additional production helpers.** Probe codec partition/coefficient
+   arithmetic first, then checkpoint offset calculations and exact-statistics
+   carry/borrow/shift helpers. Invalid domains may require caller preconditions;
+   preserve the production source and verify those preconditions at call sites.
+   Allocation, slices and loops are feasibility questions, not admitted coverage.
+4. **Parser capture blockers.** `get_varint` currently fails capture on the shared
+   string-reference error representation; floating-point maps hit unsupported
+   calls. Track these as tool compatibility work. Do not remove errors, replace
+   production bodies or weaken receipt checks to obtain a passing demonstration.
+
+For every candidate distinguish capture failure, capture-only success, verified
+safety and verified functional correctness. Require native Linux, the pinned
+compiler/configuration, untainted source-bound receipts, and a negative control
+that fails for the intended violated property. Unsupported capture and timeouts
+must not count as detected program faults.
+
+Promote a target from the existing non-gating exploratory job only after it has a
+reproducible proof and the receipt gate covers it. Keep Kani's implementation
+harnesses as an independent baseline. Anneal may complement them, but no current
+measurement establishes that it solves the codec cases where Kani timed out.
+
 ## Proof maintenance and execution order
 
-First correct the inventory: the new formal map omitted Kani, and
-`docs/verification.md` still reports sixteen CI harnesses and omits the f32k pair.
+The [formal map](README.md) and [codec inventory](../docs/verification.md) now
+document all 18 Kani harnesses, including the two in `f32k.rs`.
 All 18 source harnesses currently match the workflow's selected list, but there is
 no automatic set-equality check to keep them synchronized. Add a manifest check
 that fails on missing, renamed or newly unselected harnesses. Include proof-affecting
@@ -227,6 +263,8 @@ Recommended implementation sequence:
 
 1. Small Kani batch: partition bounds, length-prefix arithmetic, fixed-width bit
    operations, and independent tests of the proof gate. Keep all existing harnesses.
+   Alongside this, establish Anneal functional-refinement feasibility for the
+   already admitted transforms, then tackle the Profile v2 predictor obligation.
 2. Kani checkpoint geometry and exact-statistics limb/rounding lemmas; develop the
    floating-point envelope bound proof separately because it needs more numerical work.
 3. Extend Quint with SQLite capture/retention and two-database shipping adapters.

@@ -69,3 +69,8 @@ proof nor a no-panic proof alone establishes the complete database contract.
 
 See the [codebase screening and prioritized targets](verification-gaps.md) for the
 next implementation properties, protocol models, and proof-maintenance gaps.
+
+The report also defines a dedicated [Anneal workstream](verification-gaps.md#anneal-workstream-expand-captured-rust-coverage):
+functional refinement of already admitted integer transforms, Profile v2 predictor
+proofs, additional arithmetic helpers and parser capture blockers. These are
+proposed obligations, not additions to the current three-function proof coverage.
