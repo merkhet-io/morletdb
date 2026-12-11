@@ -242,7 +242,10 @@ def main():
             db.concurrent(*case)
         for result in ERRORS:
             db.failed_writer(result)
-        print(json.dumps({'failed_writer_cases': 2, 'traces': len(paths), 'coverage': coverage, 'lock_wait_cases': 5}, sort_keys=True))
+        print(json.dumps({
+            'failed_writer_cases': len(ERRORS), 'traces': len(paths),
+            'coverage': coverage, 'lock_wait_cases': 5,
+        }, sort_keys=True))
     finally:
         db.close()
 
