@@ -1,0 +1,32 @@
+name: Append recovery model
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: formal/quint/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --prefix formal/quint
+      - name: Exhaustive finite safety check, negative controls and trace generation
+        run: python3 formal/quint/check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: append-model-traces
+          path: formal/quint/traces/
+          if-no-files-found: warn

@@ -1,0 +1,4 @@
+node_modules/
+traces/
+__pycache__/
+_apalache-out/

@@ -223,6 +223,17 @@ jobs:
         run: |
           cargo pgrx install --release --pg-config "$PG_CONFIG"
           cargo pgrx start pg17
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
+        with:
+          node-version: '22'
+      - name: Replay append recovery model against PostgreSQL
+        if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
+        run: |
+          npm ci --prefix formal/quint
+          python formal/quint/check.py --traces-only
+          python -c 'import psycopg; c=psycopg.connect("host=localhost port=28817 dbname=postgres user=runner",autocommit=True); c.execute("CREATE EXTENSION IF NOT EXISTS pg_morlet"); c.close()'
+          python formal/quint/replay.py --dsn 'host=localhost port=28817 dbname=postgres user=runner'
       - name: Test the viewer against the demo (spectral analysis included)
         if: github.event_name == 'pull_request' && matrix.pg == 17 && matrix.mode == 'without-pgvector'
         env:
