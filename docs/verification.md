@@ -110,16 +110,25 @@ harnesses to the sixteen above:
 | `ord32` / `from_ord32` | Inverse for every f32 bit pattern; every i64 in the map's range maps back unchanged, and integers outside it are refused | Kani `ord32_is_a_bijection` | **proven** |
 | `check_runs` | Accepted sign runs are positive and sum exactly to the declared sample count; no input panics | Kani `sign_runs_are_checked` | **proven** (up to 4 arbitrary i64 lengths, count up to `MAX_SAMPLES`) |
 
-These do not prove the complete version-6 sign/magnitude or grid decoder, its
-serialized round trip, or its checked correction composition. Those remain
-separate verification targets.
+The nightly [`decode_v6` fuzz target](../crates/grizzbit/fuzz/fuzz_targets/decode_v6.rs)
+feeds arbitrary bodies behind grid or sign/magnitude version-6 headers, recomputes
+the checksum so inputs reach the parser, and checks that any accepted output has
+valid sample counts and values. It also exercises kind/layout inspection and is
+seeded from version-6 golden chunks. The Verification workflow runs it for 40
+minutes with debug assertions and overflow checks enabled.
+
+The shared [`roundtrip` target](../crates/grizzbit/fuzz/fuzz_targets/roundtrip.rs)
+also constructs float32-representable samples and checks bit-exact round trips
+through the version-6 encoder and the keep-the-smaller encoder selection.
+These are fuzz checks, not proofs of the complete version-6 decoder, serialized
+round trip or checked correction composition; those remain formal-verification targets.
 
 ## Tools and runs
 
 | Tool | Version | Use |
 |---|---|---|
 | Kani | 0.68.0 (CBMC 6.11.0, nightly-2026-08-21 as installed by `cargo kani setup`) | proofs, `#[cfg(kani)] mod proofs` in `crates/grizzbit/src/lib.rs`, `src/g21.rs` and `src/f32k.rs` (run from `crates/grizzbit`) |
-| cargo-fuzz | 0.13.2, toolchain nightly-2026-10-11, libfuzzer-sys 0.4.13, arbitrary 1.5.0 | `crates/grizzbit/fuzz/` (codec: `decode_raw`, `decode_sealed`, `decode_v5`, `roundtrip`); `crates/morlet-core/fuzz/` (transfer frames: `decode_frame`) |
+| cargo-fuzz | 0.13.2, toolchain nightly-2026-10-11, libfuzzer-sys 0.4.13, arbitrary 1.5.0 | `crates/grizzbit/fuzz/` (codec: `decode_raw`, `decode_sealed`, `decode_v5`, `decode_v6`, `roundtrip`); `crates/morlet-core/fuzz/` (transfer frames: `decode_frame`) |
 | proptest | 1.x (locked in `Cargo.lock`) | `crates/morlet-core/tests/codec_props.rs` |
 
 **Proofs:** CBMC verification time per harness on an Apple M5 Max:
