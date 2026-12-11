@@ -108,6 +108,8 @@ class Database:
                         try:
                             self.append(clients[actor], rid, request['offset'], request['payload'])
                         except psycopg.Error as error:
+                            # PostgreSQL releases locks on abort. Keep INERROR until
+                            # the model's rollback/crash action resets this client.
                             require(ERRORS[result] in str(error), f'{path}:{index}: wrong error: {error}')
                         else:
                             raise AssertionError(f'{path}:{index}: accepted {result}')
@@ -177,6 +179,41 @@ class Database:
             first.close()
             second.close()
 
+    def failed_writer(self, result):
+        """An aborted writer releases locks before the client sends ROLLBACK."""
+        rid = 'failed-writer-' + result
+        self.start(rid)
+        first, second = self.connect(), self.connect()
+        try:
+            if result == 'conflict':
+                self.append(second, rid, 0, 0)
+                second.commit()
+            offset = 0 if result == 'conflict' else 1
+            try:
+                self.append(first, rid, offset, 1)
+            except psycopg.Error as error:
+                require(ERRORS[result] in str(error), f'wrong failed-writer error: {error}')
+            else:
+                raise AssertionError(f'accepted {result}')
+            require(first.info.transaction_status == psycopg.pq.TransactionStatus.INERROR,
+                    'failed writer should await client cleanup')
+            # No rollback or close of first: another writer must still make progress.
+            next_offset = 1 if result == 'conflict' else 0
+            require(self.append(second, rid, next_offset, 0) == (next_offset + 1) * 2,
+                    'another writer could not advance after statement abort')
+            second.commit()
+            require(first.info.transaction_status == psycopg.pq.TransactionStatus.INERROR,
+                    'interleaved writer unexpectedly reset the failed client')
+            # As in the model, this client cannot execute again before cleanup.
+            first.rollback()
+            require(self.append(first, rid, next_offset, 0) == (next_offset + 1) * 2,
+                    'retry after explicit cleanup failed')
+            first.commit()
+            self.check(rid, {'checkpoint': next_offset + 1, 'chunks': [0] * (next_offset + 1)})
+        finally:
+            first.close()
+            second.close()
+
     def close(self):
         try:
             self.observer.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(self.schema)))
@@ -203,7 +240,9 @@ def main():
                      ('commit', 1, 1, 4), ('rollback', 0, 1, 2),
                      ('rollback', 1, 1, 'gap')]:
             db.concurrent(*case)
-        print(json.dumps({'traces': len(paths), 'coverage': coverage, 'lock_wait_cases': 5}, sort_keys=True))
+        for result in ERRORS:
+            db.failed_writer(result)
+        print(json.dumps({'failed_writer_cases': 2, 'traces': len(paths), 'coverage': coverage, 'lock_wait_cases': 5}, sort_keys=True))
     finally:
         db.close()
 

@@ -12,6 +12,7 @@ TLC bundled with **Apalache 0.62.4**; Quint downloads that release on first use.
 
 ```sh
 npm ci --prefix formal/quint
+python3 -m unittest discover -s formal/quint -p 'test_*.py'
 python3 formal/quint/check.py
 # Install this checkout's pg_morlet into a disposable database first.
 python3 formal/quint/replay.py --dsn 'host=localhost port=28817 dbname=postgres user=runner'
@@ -39,7 +40,7 @@ The model is handwritten; source correspondence is tested, not formally proved.
 | Model action/property | Implementation / contract |
 |---|---|
 | `request`, `execute` | [`morlet_append_chunk`](../../extensions/pg_morlet/sql/streams.sql): lock the recording row before checking replay and checkpoint |
-| New append | [`ChunkExtractor::push`](../../crates/morlet-core/src/chunks.rs): contiguous start; insert chunk and update checkpoint in the caller's transaction |
+| New append | [`ChunkExtractor::push`](../../crates/morlet-core/src/chunks.rs): contiguous start and window extraction; [`morlet_append_chunk`](../../extensions/pg_morlet/sql/streams.sql): insert chunk and update checkpoint in the caller's transaction |
 | Replay versus conflict | SQL compares `morlet_float8_le_bytes`, including the sign of zero |
 | `commit` | PostgreSQL publishes chunk and checkpoint together; `checkpointExact`, `prefixPreserved`, `onlyCommitWrites` |
 | `rollback`, `crash` | Roll back or close an uncommitted connection; committed state is unchanged |
@@ -70,6 +71,12 @@ first writer by commit or rollback and check the waiter's outcome:
 - commit followed by identical retry, conflicting retry, or contiguous next append;
 - rollback followed by replacement at offset zero or rejection of a gap.
 
+Two additional deterministic cases leave a conflict/gap writer in PostgreSQL's
+`INERROR` state while another writer appends and commits. This checks that abort
+released the lock before explicit client cleanup. Only the model's rollback/crash
+step resets that failed client; immediately rolling it back in the error handler
+would erase the interleaving being tested.
+
 ## Evidence
 
 Local run on 2026-12-11, native macOS arm64, current checkout's extension, PostgreSQL
@@ -85,6 +92,9 @@ Local run on 2026-12-11, native macOS arm64, current checkout's extension, Postg
   413 commits, 834 rollbacks, 924 disconnects before commit/after error,
   207 lost acknowledgements and 198 subsequent retries observed.
 - All five actual concurrent lock-wait cases passed, including signed-zero conflict.
+- Both failed-writer interleavings passed without early client rollback; the trace-count
+  regression rejects successful generator processes that emit zero or 99 traces,
+  including when stale output was present before generation.
 
 No product defect was found in this finite append workload. This does not establish
 server crash recovery, power-loss durability, WAL correctness, liveness/fairness,

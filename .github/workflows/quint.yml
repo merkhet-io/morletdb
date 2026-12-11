@@ -22,6 +22,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci --prefix formal/quint
+      - run: python3 -m unittest discover -s formal/quint -p 'test_*.py'
       - name: Exhaustive finite safety check, negative controls and trace generation
         run: python3 formal/quint/check.py
       - uses: actions/upload-artifact@v4

@@ -54,6 +54,9 @@ def main():
     run('run', model, '--backend=typescript', '--invariant=safety', '--seed=42',
         '--max-samples=100', '--max-steps=60', '--n-traces=100',
         '--out-itf=' + str(traces / 'trace.itf.json'))
+    count = len(list(traces.glob('trace*.itf.json')))
+    if count != 100:
+        raise RuntimeError(f'expected 100 generated traces; found {count}')
 
 
 if __name__ == '__main__':
