@@ -236,15 +236,18 @@ def main():
         for event in ('request', 'execute', 'commit', 'rollback', 'crash', 'loseReply',
                       'acknowledge', 'new', 'replay', 'conflict', 'gap', 'lost-ack-retry'):
             require(coverage[event] > 0, f'missing trace coverage: {event}')
-        for case in [('commit', 0, 0, 2), ('commit', 0, 1, 'conflict'),
-                     ('commit', 1, 1, 4), ('rollback', 0, 1, 2),
-                     ('rollback', 1, 1, 'gap')]:
+        lock_wait_cases = [
+            ('commit', 0, 0, 2), ('commit', 0, 1, 'conflict'),
+            ('commit', 1, 1, 4), ('rollback', 0, 1, 2),
+            ('rollback', 1, 1, 'gap'),
+        ]
+        for case in lock_wait_cases:
             db.concurrent(*case)
         for result in ERRORS:
             db.failed_writer(result)
         print(json.dumps({
             'failed_writer_cases': len(ERRORS), 'traces': len(paths),
-            'coverage': coverage, 'lock_wait_cases': 5,
+            'coverage': coverage, 'lock_wait_cases': len(lock_wait_cases),
         }, sort_keys=True))
     finally:
         db.close()
