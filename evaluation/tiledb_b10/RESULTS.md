@@ -1,8 +1,8 @@
 # B10 results: MorletDB 0.4.0-beta.10 and TileDB 0.36.1 on the same waveforms
 
 Run 2026-12-06 to 2026-12-07 under the frozen PROTOCOL.md, on one machine (Apple silicon, Docker Linux VM, every
-stage in its own container with 8 CPUs and 16 GiB). Five deviations, D1-D5, are recorded in PROTOCOL.md: four
-harness fixes and TDB-i not run. Every correctness gate that ran passed: all arms read every channel back bit for
+stage in its own container with 8 CPUs and 16 GiB). Six deviations, D1-D6, are recorded in PROTOCOL.md: four
+harness fixes, TDB-i not run, and Vamana's search list (D6, found in review). Every correctness gate that ran passed: all arms read every channel back bit for
 bit, TileDB returned MorletDB's envelope bytes unchanged, the shim's distance equalled `morlet_envelope_distance`
 bit for bit, and T-exact returned M-exact's top 10 for every query, tier, filter and thread count.
 
@@ -148,4 +148,4 @@ Notes added after review (2026-12-15), none of which changes a result:
   is never drawn; it changes no interval's validity.
 - The correctness gates are recorded, not enforced by the harness: a failed gate would not have stopped the run.
   Every gate passed (`msrv_reads_a.json`, `msrv_gate1_b.json`, `memb_reads.json`, `tdb_f_*.json`,
-  `retr_exact_*.json`), so no timing comes from data that failed a gate.
+  `retr_export_*.json` for gates 2 and 3, `retr_exact_*.json` for gate 4), so no timing comes from data that failed a gate.

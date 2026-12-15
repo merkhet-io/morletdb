@@ -66,7 +66,8 @@ def srv(st, prefix):
     # msrv.py's `toast` is pg_total_relation_size of the TOAST table: only its heap holds samples
     # (results/msrv_toast_indexes.json, measured on the settled database after the run)
     ti = json.loads((R / "msrv_toast_indexes.json").read_text())[f"{prefix}_chunks"]
-    assert ti["toast_total"] == ch["toast"], "TOAST correction does not belong to this storage snapshot"
+    if ti["toast_total"] != ch["toast"]:
+        raise SystemExit("TOAST correction does not belong to this storage snapshot")
     raw = ch["heap"] + ti["toast_heap"]
     # the TOAST table's index and its free-space/visibility maps are metadata
     meta = ch["indexes"] + (ch["toast"] - ti["toast_heap"]) + rel[prefix]["heap"] + rel[prefix]["indexes"]
