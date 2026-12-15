@@ -1,0 +1,23 @@
+{
+ "tier": "t1",
+ "host_start": [
+  9.06689453125,
+  8.82568359375,
+  8.9345703125
+ ],
+ "export_s": 0.1777278329245746,
+ "windows": 76996,
+ "width": 821,
+ "write_s": 0.5729166259989142,
+ "filter": "DoubleDelta, Zstd(19)",
+ "env_array_bytes": 57150059,
+ "gate2_tiledb_equal": true,
+ "gate2_recompute_mismatches": 0,
+ "gate3_distance_mismatches": 0,
+ "gate3_query_envelope_mismatches": 0,
+ "host_end": [
+  8.89599609375,
+  8.7978515625,
+  8.92431640625
+ ]
+}

@@ -1,0 +1,194 @@
+{
+ "a": {
+  "file_bytes": 201793536,
+  "wal_bytes": 0,
+  "objects": [
+   {
+    "name": "acquisition_members",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "acquisition_members_by_recording",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "acquisitions",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "capture_series",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "capture_setups",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "captures",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "captures_by_setup",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "captures_by_trigger",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "captures_unsequenced",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "chunks",
+    "bytes": 201244672,
+    "type": "table"
+   },
+   {
+    "name": "morlet_meta",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "pins",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "recordings",
+    "bytes": 225280,
+    "type": "table"
+   },
+   {
+    "name": "retention_log",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "retention_policies",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "sqlite_autoindex_acquisition_members_1",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "sqlite_autoindex_captures_2",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "sqlite_schema",
+    "bytes": 12288,
+    "type": null
+   }
+  ]
+ },
+ "b": {
+  "file_bytes": 917884928,
+  "wal_bytes": 0,
+  "objects": [
+   {
+    "name": "acquisition_members",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "acquisition_members_by_recording",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "acquisitions",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "capture_series",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "capture_setups",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "captures",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "captures_by_setup",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "captures_by_trigger",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "captures_unsequenced",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "chunks",
+    "bytes": 916307968,
+    "type": "table"
+   },
+   {
+    "name": "morlet_meta",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "pins",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "recordings",
+    "bytes": 380928,
+    "type": "table"
+   },
+   {
+    "name": "retention_log",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "retention_policies",
+    "bytes": 4096,
+    "type": "table"
+   },
+   {
+    "name": "sqlite_autoindex_acquisition_members_1",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "sqlite_autoindex_captures_2",
+    "bytes": 4096,
+    "type": "index"
+   },
+   {
+    "name": "sqlite_schema",
+    "bytes": 12288,
+    "type": null
+   }
+  ]
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "note": "Measured 2026-12-15 on B10's settled server database (volume b10-pg, untouched since step 5) to correct the storage accounting: msrv.py's `toast` value is pg_total_relation_size of the TOAST table, which includes the TOAST table's own index. analyze.py moves these bytes from raw to metadata.",
+ "query": "SELECT relname, pg_relation_size(reltoastrelid), pg_indexes_size(reltoastrelid), pg_total_relation_size(reltoastrelid) FROM pg_class WHERE relname IN ('a_chunks','b_chunks')",
+ "a_chunks": {"toast_heap": 154124288, "toast_indexes": 1794048, "toast_total": 155983872},
+ "b_chunks": {"toast_heap": 850731008, "toast_indexes": 10477568, "toast_total": 861470720}
+}

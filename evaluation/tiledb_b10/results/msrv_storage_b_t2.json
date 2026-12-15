@@ -1,0 +1,112 @@
+{
+ "relations": [
+  {
+   "name": "morlet_ingest_hold",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b_probes_4096",
+   "heap": 280559616,
+   "toast": 8192,
+   "indexes": 385490944
+  },
+  {
+   "name": "a",
+   "heap": 12206080,
+   "toast": 8192,
+   "indexes": 122880
+  },
+  {
+   "name": "a_chunks",
+   "heap": 4325376,
+   "toast": 155983872,
+   "indexes": 2088960
+  },
+  {
+   "name": "a_segments",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b",
+   "heap": 25772032,
+   "toast": 8192,
+   "indexes": 270336
+  },
+  {
+   "name": "b_chunks",
+   "heap": 24731648,
+   "toast": 861470720,
+   "indexes": 13303808
+  },
+  {
+   "name": "b_segments",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b_envelopes",
+   "heap": 280559616,
+   "toast": 8192,
+   "indexes": 25247744
+  }
+ ],
+ "indexes": [
+  {
+   "name": "morlet_ingest_hold_pkey",
+   "table": "morlet_ingest_hold",
+   "bytes": 8192
+  },
+  {
+   "name": "b_probes_4096_pkey",
+   "table": "b_probes_4096",
+   "bytes": 25247744
+  },
+  {
+   "name": "b_probes_4096_v_idx",
+   "table": "b_probes_4096",
+   "bytes": 360243200
+  },
+  {
+   "name": "a_pkey",
+   "table": "a",
+   "bytes": 122880
+  },
+  {
+   "name": "a_chunks_pkey",
+   "table": "a_chunks",
+   "bytes": 2088960
+  },
+  {
+   "name": "a_segments_pkey",
+   "table": "a_segments",
+   "bytes": 8192
+  },
+  {
+   "name": "b_pkey",
+   "table": "b",
+   "bytes": 270336
+  },
+  {
+   "name": "b_chunks_pkey",
+   "table": "b_chunks",
+   "bytes": 13303808
+  },
+  {
+   "name": "b_segments_pkey",
+   "table": "b_segments",
+   "bytes": 8192
+  },
+  {
+   "name": "b_envelopes_pkey",
+   "table": "b_envelopes",
+   "bytes": 25247744
+  }
+ ],
+ "wal_bytes": 1056964608,
+ "database_bytes": 2081776143
+}

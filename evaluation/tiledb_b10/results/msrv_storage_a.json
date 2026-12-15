@@ -1,0 +1,96 @@
+{
+ "relations": [
+  {
+   "name": "morlet_ingest_hold",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "a",
+   "heap": 12206080,
+   "toast": 8192,
+   "indexes": 122880
+  },
+  {
+   "name": "a_chunks",
+   "heap": 4325376,
+   "toast": 155983872,
+   "indexes": 2088960
+  },
+  {
+   "name": "a_segments",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b_chunks",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b_segments",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  },
+  {
+   "name": "b_envelopes",
+   "heap": 0,
+   "toast": 8192,
+   "indexes": 8192
+  }
+ ],
+ "indexes": [
+  {
+   "name": "morlet_ingest_hold_pkey",
+   "table": "morlet_ingest_hold",
+   "bytes": 8192
+  },
+  {
+   "name": "a_pkey",
+   "table": "a",
+   "bytes": 122880
+  },
+  {
+   "name": "a_chunks_pkey",
+   "table": "a_chunks",
+   "bytes": 2088960
+  },
+  {
+   "name": "a_segments_pkey",
+   "table": "a_segments",
+   "bytes": 8192
+  },
+  {
+   "name": "b_pkey",
+   "table": "b",
+   "bytes": 8192
+  },
+  {
+   "name": "b_chunks_pkey",
+   "table": "b_chunks",
+   "bytes": 8192
+  },
+  {
+   "name": "b_segments_pkey",
+   "table": "b_segments",
+   "bytes": 8192
+  },
+  {
+   "name": "b_envelopes_pkey",
+   "table": "b_envelopes",
+   "bytes": 8192
+  }
+ ],
+ "wal_bytes": 184549376,
+ "database_bytes": 183714319
+}

@@ -1,0 +1,10 @@
+# docker run --rm --cpus 8 --memory 16g -v <repro>:/c1:ro --tmpfs /work:size=6g b10-harness python /c1/c1_rss.py shared 8 200 1048576
+tiledb-py 0.36.1 core (2, 30, 0) mode=shared start rss=0.11 GiB
+cycle 1: 75.0 s  rss 0.22 GiB  after malloc_trim 0.22 GiB
+cycle 2: 61.5 s  rss 0.26 GiB  after malloc_trim 0.26 GiB
+cycle 3: 55.4 s  rss 0.30 GiB  after malloc_trim 0.30 GiB
+cycle 4: 54.8 s  rss 0.34 GiB  after malloc_trim 0.34 GiB
+cycle 5: 48.6 s  rss 0.39 GiB  after malloc_trim 0.39 GiB
+cycle 6: 41.1 s  rss 0.43 GiB  after malloc_trim 0.43 GiB
+cycle 7: 44.4 s  rss 0.48 GiB  after malloc_trim 0.48 GiB
+cycle 8: 42.8 s  rss 0.52 GiB  after malloc_trim 0.52 GiB

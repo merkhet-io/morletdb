@@ -1,0 +1,10 @@
+# docker run --rm --cpus 8 --memory 16g -v <repro>:/c1:ro --tmpfs /work:size=6g b10-harness python /c1/c1_rss.py freshctx 8 200 1048576
+tiledb-py 0.36.1 core (2, 30, 0) mode=freshctx start rss=0.11 GiB
+cycle 1: 36.7 s  rss 0.20 GiB  after malloc_trim 0.20 GiB
+cycle 2: 37.1 s  rss 0.21 GiB  after malloc_trim 0.21 GiB
+cycle 3: 37.5 s  rss 0.22 GiB  after malloc_trim 0.22 GiB
+cycle 4: 38.0 s  rss 0.21 GiB  after malloc_trim 0.21 GiB
+cycle 5: 37.8 s  rss 0.22 GiB  after malloc_trim 0.21 GiB
+cycle 6: 37.4 s  rss 0.22 GiB  after malloc_trim 0.22 GiB
+cycle 7: 38.3 s  rss 0.22 GiB  after malloc_trim 0.22 GiB
+cycle 8: 39.6 s  rss 0.22 GiB  after malloc_trim 0.22 GiB
