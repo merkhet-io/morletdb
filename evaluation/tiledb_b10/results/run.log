@@ -1,0 +1,1514 @@
+2026-12-06T17:45:47Z B10 run from step 1, commit b237564
+sha256:9451b4952cc4adeb4ba1f61b0de7c44b5331b04ddebc061c1cef444f715065cd
+2026-12-06T17:45:54Z 1 setup and Set A
+2026-12-06T17:45:54Z host load { 1.44 3.19 4.72 }
+{"extensions": {"plpgsql": "1.0", "pg_morlet": "0.3.21", "vector": "0.8.7"}, "server": "18.7 (Debian 18.7-1.pgdg13+5)", "collation": "en_US.utf8", "settings": {"effective_cache_size": "524288", "jit": "on", "max_parallel_workers_per_gather": "2", "shared_buffers": "16384", "synchronous_commit": "on", "work_mem": "4096"}}
+2026-12-06T17:45:55Z host load { 1.44 3.19 4.72 }
+2026-12-06T17:46:08Z host load { 1.41 3.10 4.66 }
+{"relations": [{"name": "morlet_ingest_hold", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "a", "heap": 12206080, "toast": 8192, "indexes": 122880}, {"name": "a_chunks", "heap": 4325376, "toast": 155983872, "indexes": 2088960}, {"name": "a_segments", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b_chunks", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b_segments", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b_envelopes", "heap": 0, "toast": 8192, "indexes": 8192}], "indexes": [{"name": "morlet_ingest_hold_pkey", "table": "morlet_ingest_hold", "bytes": 8192}, {"name": "a_pkey", "table": "a", "bytes": 122880}, {"name": "a_chunks_pkey", "table": "a_chunks", "bytes": 2088960}, {"name": "a_segments_pkey", "table": "a_segments", "bytes": 8192}, {"name": "b_pkey", "table": "b", "bytes": 8192}, {"name": "b_chunks_pkey", "table": "b_chunks", "bytes": 8192}, {"name": "b_segments_pkey", "table": "b_segments", "bytes": 8192}, {"name": "b_envelopes_pkey", "table": "b_envelopes", "bytes": 8192}], "wal_bytes": 184549376, "database_bytes": 183714319}
+2026-12-06T17:46:09Z host load { 1.41 3.10 4.66 }
+{"gate1_mismatches": [], "host_start": [7.9091796875, 8.5830078125, 8.79150390625], "R1": {"n": 1000, "p50_ms": 0.449, "p95_ms": 0.549, "max_ms": 0.888}, "R2": {"n": 1000, "p50_ms": 1.593, "p95_ms": 1.742, "max_ms": 2.084}, "R3": {"n": 1000, "p50_ms": 3.142, "p95_ms": 3.389, "max_ms": 5.152}, "host_end": [7.755859375, 8.5400390625, 8.7763671875]}
+2026-12-06T17:46:19Z 2 Set B t0: load, search, export
+2026-12-06T17:46:19Z host load { 1.51 3.07 4.63 }
+{"tier": "t0", "files_added": 124, "load_host_start": [7.755859375, 8.5400390625, 8.7763671875], "load_s": 3.53075900208205, "envelope_build_s": 3.496320709818974, "windows_built": 15431, "probe_enable_s": 1.3994251678232104, "windows_total": 15431, "probe_rows": 15431, "load_host_end": [8.33544921875, 8.63818359375, 8.80615234375]}
+2026-12-06T17:46:28Z host load { 1.66 3.05 4.60 }
+2026-12-06T17:46:29Z host load { 1.66 3.05 4.60 }
+M-exact {'F0': {'n': 100, 'p50_ms': 99.586, 'p95_ms': 101.183, 'max_ms': 102.961}, 'F1': {'n': 100, 'p50_ms': 25.35, 'p95_ms': 25.805, 'max_ms': 26.249}, 'F2': {'n': 100, 'p50_ms': 4.057, 'p95_ms': 4.217, 'max_ms': 4.399}}
+M-screen {'F0': {'n': 100, 'p50_ms': 27.59, 'p95_ms': 29.013, 'max_ms': 29.531}, 'F1': {'n': 100, 'p50_ms': 10.63, 'p95_ms': 11.423, 'max_ms': 12.044}, 'F2': {'n': 100, 'p50_ms': 5.715, 'p95_ms': 6.07, 'max_ms': 6.18}}
+M-probe-50 {'F0': {'n': 100, 'p50_ms': 16.075, 'p95_ms': 20.154, 'max_ms': 22.273}, 'F1': {'n': 100, 'p50_ms': 11.339, 'p95_ms': 11.813, 'max_ms': 12.226}, 'F2': {'n': 100, 'p50_ms': 5.993, 'p95_ms': 6.321, 'max_ms': 7.099}}
+M-probe-200 {'F0': {'n': 100, 'p50_ms': 36.776, 'p95_ms': 50.247, 'max_ms': 53.339}, 'F1': {'n': 100, 'p50_ms': 11.423, 'p95_ms': 12.129, 'max_ms': 12.675}, 'F2': {'n': 100, 'p50_ms': 4.167, 'p95_ms': 4.434, 'max_ms': 4.592}}
+2026-12-06T17:47:22Z host load { 1.87 2.88 4.44 }
+Traceback (most recent call last):
+  File "/b10/retr.py", line 266, in <module>
+    {"export": export, "exact": exact, "ann": ann}[sys.argv[1]](sys.argv[2])
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/b10/retr.py", line 85, in export
+    write_env(uri, env, f)
+    ~~~~~~~~~^^^^^^^^^^^^^
+  File "/b10/retr.py", line 40, in write_env
+    tiledb.Array.create(uri, tiledb.ArraySchema(domain=dom, sparse=False, cell_order="row-major",
+                             ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                                tile_order="row-major",
+                                                ^^^^^^^^^^^^^^^^^^^^^^^
+                                                attrs=[tiledb.Attr(name="e", dtype=np.uint8, filters=fl(filt))]))
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/site-packages/tiledb/array_schema.py", line 118, in __init__
+    self._domain = domain
+    ^^^^^^^^^^^^
+tiledb.libtiledb.TileDBError: ArraySchema: Cannot set domain; In dense arrays, all dimensions must have the same datatype
+2026-12-06T17:57:03Z B10 run from step 3, commit 3d8bbf7
+sha256:9451b4952cc4adeb4ba1f61b0de7c44b5331b04ddebc061c1cef444f715065cd
+2026-12-06T17:57:10Z 3 Set B t1: load, search, export
+2026-12-06T17:57:10Z host load 6.17 > 2, waiting
+2026-12-06T17:58:10Z host load 4.83 > 2, waiting
+2026-12-06T17:59:10Z host load 6.36 > 2, waiting
+2026-12-06T18:00:10Z host load 7.79 > 2, waiting
+2026-12-06T18:01:10Z host load 4.84 > 2, waiting
+2026-12-06T18:02:10Z host load 5.99 > 2, waiting
+2026-12-06T18:03:10Z host load 7.43 > 2, waiting
+2026-12-06T18:04:10Z host load 5.82 > 2, waiting
+2026-12-06T18:05:10Z host load 6.18 > 2, waiting
+2026-12-06T18:06:10Z host load 5.00 > 2, waiting
+2026-12-06T18:07:10Z host load 6.56 > 2, waiting
+2026-12-06T18:08:10Z host load 5.56 > 2, waiting
+2026-12-06T18:09:11Z host load 4.60 > 2, waiting
+2026-12-06T18:10:11Z host load 4.44 > 2, waiting
+2026-12-06T18:11:11Z host load 4.06 > 2, waiting
+2026-12-06T18:12:11Z host load 3.52 > 2, waiting
+2026-12-06T18:13:11Z host load 4.22 > 2, waiting
+2026-12-06T18:14:11Z host load 4.75 > 2, waiting
+2026-12-06T18:15:11Z host load 5.00 > 2, waiting
+2026-12-06T18:16:11Z host load 7.82 > 2, waiting
+2026-12-06T18:17:11Z host load 13.48 > 2, waiting
+2026-12-06T18:18:11Z host load 13.57 > 2, waiting
+2026-12-06T18:19:11Z host load 8.95 > 2, waiting
+2026-12-06T18:20:11Z host load 5.82 > 2, waiting
+2026-12-06T18:21:11Z host load 3.81 > 2, waiting
+2026-12-06T18:22:11Z host load 3.15 > 2, waiting
+2026-12-06T18:23:11Z host load 2.78 > 2, waiting
+2026-12-06T18:24:11Z host load 4.15 > 2, waiting
+2026-12-06T18:25:11Z host load 12.06 > 2, waiting
+2026-12-06T18:26:11Z host load 7.05 > 2, waiting
+2026-12-06T18:27:11Z host load 5.05 > 2, waiting
+2026-12-06T18:28:11Z host load 4.29 > 2, waiting
+2026-12-06T18:29:11Z host load 3.97 > 2, waiting
+2026-12-06T18:30:11Z host load 3.46 > 2, waiting
+2026-12-06T18:31:11Z host load 3.18 > 2, waiting
+2026-12-06T18:32:11Z host load 2.58 > 2, waiting
+2026-12-06T18:33:11Z host load 3.25 > 2, waiting
+2026-12-06T18:34:12Z host load 3.09 > 2, waiting
+2026-12-06T18:35:12Z host load 3.10 > 2, waiting
+2026-12-06T18:36:12Z host load 5.22 > 2, waiting
+2026-12-06T18:37:12Z host load 4.06 > 2, waiting
+2026-12-06T18:38:12Z host load 4.66 > 2, waiting
+2026-12-06T18:39:12Z host load 3.60 > 2, waiting
+2026-12-06T18:40:12Z host load 3.62 > 2, waiting
+2026-12-06T18:41:12Z host load 4.30 > 2, waiting
+2026-12-06T18:42:12Z host load 7.75 > 2, waiting
+2026-12-06T18:43:12Z host load 5.76 > 2, waiting
+2026-12-06T18:44:12Z host load 4.20 > 2, waiting
+2026-12-06T18:45:12Z host load 10.20 > 2, waiting
+2026-12-06T18:46:12Z host load 16.60 > 2, waiting
+2026-12-06T18:47:12Z host load 8.53 > 2, waiting
+2026-12-06T18:48:12Z host load 5.03 > 2, waiting
+2026-12-06T18:49:12Z host load 2.79 > 2, waiting
+2026-12-06T18:50:12Z host load 21.23 > 2, waiting
+2026-12-06T18:51:12Z host load 9.79 > 2, waiting
+2026-12-06T18:52:12Z host load 4.95 > 2, waiting
+2026-12-06T18:53:12Z host load 13.01 > 2, waiting
+2026-12-06T18:54:12Z host load 13.24 > 2, waiting
+2026-12-06T18:55:12Z host load 8.24 > 2, waiting
+2026-12-06T18:56:12Z host load 13.60 > 2, waiting
+2026-12-06T18:57:12Z host load 8.04 > 2, waiting
+2026-12-06T18:58:12Z host load 13.83 > 2, waiting
+2026-12-06T18:59:12Z host load 7.30 > 2, waiting
+2026-12-06T19:00:12Z host load 6.28 > 2, waiting
+2026-12-06T19:01:12Z host load 5.14 > 2, waiting
+2026-12-06T19:02:12Z host load 5.34 > 2, waiting
+2026-12-06T19:03:12Z host load 3.35 > 2, waiting
+2026-12-06T19:04:12Z host load 3.96 > 2, waiting
+2026-12-06T19:05:12Z host load 3.24 > 2, waiting
+2026-12-06T19:06:12Z host load 6.66 > 2, waiting
+2026-12-06T19:07:12Z host load 5.71 > 2, waiting
+2026-12-06T19:08:12Z host load 8.31 > 2, waiting
+2026-12-06T19:09:12Z host load 5.66 > 2, waiting
+2026-12-06T19:10:12Z host load 8.69 > 2, waiting
+2026-12-06T19:11:12Z host load 23.87 > 2, waiting
+2026-12-06T19:12:12Z host load 12.70 > 2, waiting
+2026-12-06T19:13:12Z host load 12.90 > 2, waiting
+2026-12-06T19:14:12Z host load 21.15 > 2, waiting
+2026-12-06T19:15:12Z host load 21.86 > 2, waiting
+2026-12-06T19:16:12Z host load 12.95 > 2, waiting
+2026-12-06T19:17:12Z host load 14.93 > 2, waiting
+2026-12-06T19:18:13Z host load 10.81 > 2, waiting
+2026-12-06T19:19:13Z host load 7.59 > 2, waiting
+2026-12-06T19:20:13Z host load 11.16 > 2, waiting
+2026-12-06T19:21:13Z host load 10.41 > 2, waiting
+2026-12-06T19:22:13Z host load 10.00 > 2, waiting
+2026-12-06T19:23:13Z host load 7.28 > 2, waiting
+2026-12-06T19:24:13Z host load 5.38 > 2, waiting
+2026-12-06T19:25:13Z host load 5.99 > 2, waiting
+2026-12-06T19:26:13Z host load 21.84 > 2, waiting
+2026-12-06T19:27:13Z host load 20.46 > 2, waiting
+2026-12-06T19:28:13Z host load 10.28 > 2, waiting
+2026-12-06T19:29:13Z host load 8.43 > 2, waiting
+2026-12-06T19:30:13Z host load 6.66 > 2, waiting
+2026-12-06T19:46:46Z host load 20.72 > 2, waiting
+2026-12-06T19:47:46Z host load 24.94 > 2, waiting
+2026-12-06T19:48:46Z host load 11.76 > 2, waiting
+2026-12-06T19:49:46Z host load 7.95 > 2, waiting
+2026-12-06T19:50:46Z host load 12.34 > 2, waiting
+2026-12-06T19:51:46Z host load 14.16 > 2, waiting
+2026-12-06T19:52:46Z host load 7.99 > 2, waiting
+2026-12-06T19:53:46Z host load 5.80 > 2, waiting
+2026-12-06T19:54:46Z host load 9.69 > 2, waiting
+2026-12-06T19:55:47Z host load 10.70 > 2, waiting
+2026-12-06T19:56:47Z host load 4.88 > 2, waiting
+2026-12-06T19:57:47Z host load 4.25 > 2, waiting
+2026-12-06T19:58:47Z host load 5.26 > 2, waiting
+2026-12-06T19:59:47Z host load 5.06 > 2, waiting
+2026-12-06T20:00:47Z host load 3.71 > 2, waiting
+2026-12-06T20:01:47Z host load 2.94 > 2, waiting
+2026-12-06T20:02:47Z host load 4.27 > 2, waiting
+2026-12-06T20:03:47Z host load 4.40 > 2, waiting
+2026-12-06T20:04:47Z host load 7.44 > 2, waiting
+2026-12-06T20:05:47Z host load 66.35 > 2, waiting
+2026-12-06T20:06:47Z host load 42.05 > 2, waiting
+2026-12-06T20:07:47Z host load 17.36 > 2, waiting
+2026-12-06T20:08:47Z host load 14.36 > 2, waiting
+2026-12-06T20:09:47Z host load 10.32 > 2, waiting
+2026-12-06T20:10:47Z host load 6.58 > 2, waiting
+2026-12-06T20:11:47Z host load 5.60 > 2, waiting
+2026-12-06T20:12:47Z host load 21.28 > 2, waiting
+2026-12-06T20:13:47Z host load 33.03 > 2, waiting
+2026-12-06T20:14:47Z host load 37.99 > 2, waiting
+2026-12-06T20:15:47Z host load 17.54 > 2, waiting
+2026-12-06T20:16:47Z host load 8.77 > 2, waiting
+2026-12-06T20:17:47Z host load 4.75 > 2, waiting
+2026-12-06T20:18:47Z host load 11.08 > 2, waiting
+2026-12-06T20:19:47Z host load 5.55 > 2, waiting
+2026-12-06T20:20:47Z host load 3.70 > 2, waiting
+2026-12-06T20:21:47Z host load 5.01 > 2, waiting
+2026-12-06T20:22:47Z host load 10.68 > 2, waiting
+2026-12-06T20:23:47Z host load 6.10 > 2, waiting
+2026-12-06T20:24:47Z host load 5.61 > 2, waiting
+2026-12-06T20:25:47Z host load 4.57 > 2, waiting
+2026-12-06T20:26:47Z host load 10.29 > 2, waiting
+2026-12-06T20:27:47Z host load 9.54 > 2, waiting
+2026-12-06T20:28:47Z host load 5.83 > 2, waiting
+2026-12-06T20:29:47Z host load 7.27 > 2, waiting
+2026-12-06T20:30:48Z host load 13.69 > 2, waiting
+2026-12-06T20:31:48Z host load 8.83 > 2, waiting
+2026-12-06T20:32:48Z host load 5.94 > 2, waiting
+2026-12-06T20:33:48Z host load 4.53 > 2, waiting
+2026-12-06T20:34:48Z host load 12.38 > 2, waiting
+2026-12-06T20:35:48Z host load 12.71 > 2, waiting
+2026-12-06T20:36:48Z host load 6.51 > 2, waiting
+2026-12-06T20:37:48Z host load 3.87 > 2, waiting
+2026-12-06T20:38:48Z host load 3.04 > 2, waiting
+2026-12-06T20:39:48Z host load 3.32 > 2, waiting
+2026-12-06T20:40:48Z host load 5.06 > 2, waiting
+2026-12-06T20:41:48Z host load 7.01 > 2, waiting
+2026-12-06T20:42:48Z host load 7.56 > 2, waiting
+2026-12-06T20:43:48Z host load 8.37 > 2, waiting
+2026-12-06T20:44:48Z host load 6.46 > 2, waiting
+2026-12-06T20:45:48Z host load 5.92 > 2, waiting
+2026-12-06T20:46:48Z host load 5.29 > 2, waiting
+2026-12-06T20:47:48Z host load 18.13 > 2, waiting
+2026-12-06T20:48:48Z host load 13.01 > 2, waiting
+2026-12-06T20:49:48Z host load 8.44 > 2, waiting
+2026-12-06T20:50:48Z host load 8.90 > 2, waiting
+2026-12-06T20:51:48Z host load 5.73 > 2, waiting
+2026-12-06T20:52:48Z host load 6.26 > 2, waiting
+2026-12-06T20:53:48Z host load 23.88 > 2, waiting
+2026-12-06T20:54:48Z host load 19.64 > 2, waiting
+2026-12-06T20:55:48Z host load 40.59 > 2, waiting
+2026-12-06T20:56:48Z host load 22.99 > 2, waiting
+2026-12-06T20:57:48Z host load 9.96 > 2, waiting
+2026-12-06T20:58:48Z host load 8.84 > 2, waiting
+2026-12-06T20:59:48Z host load 4.91 > 2, waiting
+2026-12-06T21:00:48Z host load 3.96 > 2, waiting
+2026-12-06T21:01:48Z host load 20.03 > 2, waiting
+2026-12-06T21:02:48Z host load 11.63 > 2, waiting
+2026-12-06T21:03:48Z host load 12.90 > 2, waiting
+2026-12-06T21:04:48Z host load 14.12 > 2, waiting
+2026-12-06T21:05:49Z host load 11.49 > 2, waiting
+2026-12-06T21:06:49Z host load 7.45 > 2, waiting
+2026-12-06T21:07:49Z host load 7.42 > 2, waiting
+2026-12-06T21:08:49Z host load 5.50 > 2, waiting
+2026-12-06T21:09:49Z host load 3.45 > 2, waiting
+2026-12-06T21:10:49Z host load 5.83 > 2, waiting
+2026-12-06T21:11:49Z host load 18.84 > 2, waiting
+2026-12-06T21:12:49Z host load 16.29 > 2, waiting
+2026-12-06T21:13:49Z host load 8.81 > 2, waiting
+2026-12-06T21:14:49Z host load 4.08 > 2, waiting
+2026-12-06T21:15:49Z host load 2.50 > 2, waiting
+2026-12-06T21:16:49Z host load { 1.75 5.98 8.73 }
+{"tier": "t1", "files_added": 496, "load_host_start": [8.56494140625, 8.9462890625, 9.01220703125], "load_s": 14.046518756076694, "envelope_build_s": 98.66512429504655, "windows_built": 61565, "windows_total": 76996, "probe_rows": 76996, "load_host_end": [8.7568359375, 8.90576171875, 8.990234375]}
+2026-12-06T21:18:44Z host load 2.30 > 2, waiting
+2026-12-06T21:19:44Z host load 10.43 > 2, waiting
+2026-12-06T21:20:44Z host load 5.80 > 2, waiting
+2026-12-06T21:21:44Z host load 12.36 > 2, waiting
+2026-12-06T21:22:44Z host load 13.42 > 2, waiting
+2026-12-06T21:23:44Z host load 11.27 > 2, waiting
+2026-12-06T21:24:44Z host load 10.54 > 2, waiting
+2026-12-06T21:25:44Z host load 6.77 > 2, waiting
+2026-12-06T21:26:44Z host load 4.68 > 2, waiting
+2026-12-06T21:27:45Z host load 9.20 > 2, waiting
+2026-12-06T21:28:45Z host load 19.01 > 2, waiting
+2026-12-06T21:29:45Z host load 21.89 > 2, waiting
+2026-12-06T21:30:45Z host load 20.63 > 2, waiting
+2026-12-06T21:31:45Z host load 10.81 > 2, waiting
+2026-12-06T21:32:45Z host load 22.93 > 2, waiting
+2026-12-06T21:33:45Z host load 13.40 > 2, waiting
+2026-12-06T21:34:45Z host load 5.97 > 2, waiting
+2026-12-06T21:35:45Z host load 4.83 > 2, waiting
+2026-12-06T21:36:45Z host load 4.09 > 2, waiting
+2026-12-06T21:37:45Z host load 5.33 > 2, waiting
+2026-12-06T21:38:45Z host load 14.81 > 2, waiting
+2026-12-06T21:39:45Z host load 7.33 > 2, waiting
+2026-12-06T21:40:45Z host load 5.46 > 2, waiting
+2026-12-06T21:41:45Z host load 4.31 > 2, waiting
+2026-12-06T21:42:45Z host load 3.71 > 2, waiting
+2026-12-06T21:43:45Z host load 7.87 > 2, waiting
+2026-12-06T21:44:46Z host load 7.29 > 2, waiting
+2026-12-06T21:45:46Z host load 5.72 > 2, waiting
+2026-12-06T21:46:46Z host load 4.16 > 2, waiting
+2026-12-06T21:47:46Z host load 4.90 > 2, waiting
+2026-12-06T21:48:46Z host load 9.27 > 2, waiting
+2026-12-06T21:49:46Z host load 8.72 > 2, waiting
+2026-12-06T21:50:46Z host load 4.72 > 2, waiting
+2026-12-06T21:51:46Z host load 2.79 > 2, waiting
+2026-12-06T21:52:46Z host load 5.90 > 2, waiting
+2026-12-06T21:53:46Z host load 11.84 > 2, waiting
+2026-12-06T21:54:46Z host load 7.37 > 2, waiting
+2026-12-06T21:55:46Z host load 4.67 > 2, waiting
+2026-12-06T21:56:46Z host load 3.66 > 2, waiting
+2026-12-06T21:57:46Z host load 2.63 > 2, waiting
+2026-12-06T21:58:46Z host load 2.27 > 2, waiting
+2026-12-06T21:59:46Z host load 2.39 > 2, waiting
+2026-12-06T22:00:46Z host load 3.36 > 2, waiting
+2026-12-06T22:01:46Z host load 2.52 > 2, waiting
+2026-12-06T22:02:46Z host load 2.56 > 2, waiting
+2026-12-06T22:03:46Z host load 3.99 > 2, waiting
+2026-12-06T22:04:46Z host load 13.90 > 2, waiting
+2026-12-06T22:05:46Z host load 10.06 > 2, waiting
+2026-12-06T22:06:46Z host load 5.64 > 2, waiting
+2026-12-06T22:07:46Z host load 5.13 > 2, waiting
+2026-12-06T22:08:46Z host load 10.40 > 2, waiting
+2026-12-06T22:09:46Z host load 6.12 > 2, waiting
+2026-12-06T22:10:46Z host load 8.28 > 2, waiting
+2026-12-06T22:11:46Z host load 4.88 > 2, waiting
+2026-12-06T22:12:46Z host load 4.22 > 2, waiting
+2026-12-06T22:13:46Z host load 3.20 > 2, waiting
+2026-12-06T22:14:46Z host load 7.60 > 2, waiting
+2026-12-06T22:15:46Z host load 6.60 > 2, waiting
+2026-12-06T22:16:46Z host load 14.21 > 2, waiting
+2026-12-06T22:17:46Z host load 9.21 > 2, waiting
+2026-12-06T22:18:46Z host load 11.82 > 2, waiting
+2026-12-06T22:19:46Z host load 8.77 > 2, waiting
+2026-12-06T22:20:46Z host load 13.91 > 2, waiting
+2026-12-06T22:21:46Z host load 7.76 > 2, waiting
+2026-12-06T22:22:46Z host load 5.30 > 2, waiting
+2026-12-06T22:23:46Z host load 5.15 > 2, waiting
+2026-12-06T22:24:47Z host load 41.29 > 2, waiting
+2026-12-06T22:25:47Z host load 24.86 > 2, waiting
+2026-12-06T22:26:47Z host load 16.95 > 2, waiting
+2026-12-06T22:27:47Z host load 11.58 > 2, waiting
+2026-12-06T22:28:47Z host load 7.62 > 2, waiting
+2026-12-06T22:29:47Z host load 7.39 > 2, waiting
+2026-12-06T22:30:47Z host load 13.40 > 2, waiting
+2026-12-06T22:31:47Z host load 10.61 > 2, waiting
+2026-12-06T22:32:47Z host load 7.67 > 2, waiting
+2026-12-06T22:33:47Z host load 5.00 > 2, waiting
+2026-12-06T22:34:47Z host load 4.23 > 2, waiting
+2026-12-06T22:35:47Z host load 4.51 > 2, waiting
+2026-12-06T22:36:47Z host load 4.99 > 2, waiting
+2026-12-06T22:37:47Z host load 6.56 > 2, waiting
+2026-12-06T22:38:47Z host load 5.19 > 2, waiting
+2026-12-06T22:39:47Z host load 4.80 > 2, waiting
+2026-12-06T22:40:47Z host load 5.32 > 2, waiting
+2026-12-06T22:41:47Z host load 4.92 > 2, waiting
+2026-12-06T22:42:47Z host load 4.38 > 2, waiting
+2026-12-06T22:43:47Z host load 4.81 > 2, waiting
+2026-12-06T22:44:47Z host load 3.11 > 2, waiting
+2026-12-06T22:45:47Z host load 2.93 > 2, waiting
+2026-12-06T22:46:47Z host load 2.96 > 2, waiting
+2026-12-06T22:47:47Z host load 2.62 > 2, waiting
+2026-12-06T22:48:47Z host load 2.54 > 2, waiting
+2026-12-06T22:49:47Z host load 2.03 > 2, waiting
+2026-12-06T22:50:47Z host load 4.03 > 2, waiting
+2026-12-06T22:51:47Z host load 3.87 > 2, waiting
+2026-12-06T22:52:47Z host load 3.98 > 2, waiting
+2026-12-06T22:53:47Z host load 10.14 > 2, waiting
+2026-12-06T22:54:47Z host load 5.91 > 2, waiting
+2026-12-06T22:55:47Z host load 20.66 > 2, waiting
+2026-12-06T22:56:47Z host load 13.82 > 2, waiting
+2026-12-06T22:57:47Z host load 8.19 > 2, waiting
+2026-12-06T22:58:47Z host load 6.78 > 2, waiting
+2026-12-06T22:59:47Z host load 13.83 > 2, waiting
+2026-12-06T23:00:47Z host load 7.35 > 2, waiting
+2026-12-06T23:01:47Z host load 4.99 > 2, waiting
+2026-12-06T23:02:47Z host load 4.98 > 2, waiting
+2026-12-06T23:03:47Z host load 3.81 > 2, waiting
+2026-12-06T23:04:47Z host load 2.52 > 2, waiting
+2026-12-06T23:05:48Z host load 2.88 > 2, waiting
+2026-12-06T23:06:48Z host load 2.49 > 2, waiting
+2026-12-06T23:07:48Z host load 5.79 > 2, waiting
+2026-12-06T23:08:48Z host load 5.12 > 2, waiting
+2026-12-06T23:09:48Z host load 4.05 > 2, waiting
+2026-12-06T23:10:48Z host load 10.62 > 2, waiting
+2026-12-06T23:11:48Z host load 26.36 > 2, waiting
+2026-12-06T23:12:48Z host load 33.72 > 2, waiting
+2026-12-06T23:13:48Z host load 26.79 > 2, waiting
+2026-12-06T23:14:48Z host load 12.70 > 2, waiting
+2026-12-06T23:15:48Z host load 18.03 > 2, waiting
+2026-12-06T23:16:48Z host load 10.42 > 2, waiting
+2026-12-06T23:17:48Z host load 5.81 > 2, waiting
+2026-12-06T23:18:48Z host load 4.39 > 2, waiting
+2026-12-06T23:19:48Z host load 3.55 > 2, waiting
+2026-12-06T23:20:48Z host load 3.61 > 2, waiting
+2026-12-06T23:21:48Z host load 4.29 > 2, waiting
+2026-12-06T23:22:48Z host load 5.39 > 2, waiting
+2026-12-06T23:23:48Z host load 4.35 > 2, waiting
+2026-12-06T23:24:48Z host load 3.81 > 2, waiting
+2026-12-06T23:25:48Z host load 3.89 > 2, waiting
+2026-12-06T23:26:48Z host load 3.82 > 2, waiting
+2026-12-06T23:27:48Z host load 5.21 > 2, waiting
+2026-12-06T23:28:48Z host load 11.35 > 2, waiting
+2026-12-06T23:29:48Z host load 11.87 > 2, waiting
+2026-12-06T23:30:48Z host load 10.58 > 2, waiting
+2026-12-06T23:31:48Z host load 17.01 > 2, waiting
+2026-12-06T23:32:48Z host load 17.99 > 2, waiting
+2026-12-06T23:33:48Z host load 8.80 > 2, waiting
+2026-12-06T23:34:48Z host load 6.52 > 2, waiting
+2026-12-06T23:35:48Z host load 5.38 > 2, waiting
+2026-12-06T23:36:48Z host load 5.14 > 2, waiting
+2026-12-06T23:37:48Z host load 4.64 > 2, waiting
+2026-12-06T23:38:48Z host load 6.78 > 2, waiting
+2026-12-06T23:39:48Z host load 5.73 > 2, waiting
+2026-12-06T23:40:48Z host load 4.52 > 2, waiting
+2026-12-06T23:41:48Z host load 9.57 > 2, waiting
+2026-12-06T23:42:48Z host load 56.91 > 2, waiting
+2026-12-06T23:43:48Z host load 26.20 > 2, waiting
+2026-12-06T23:44:48Z host load 28.48 > 2, waiting
+2026-12-06T23:45:49Z host load 49.51 > 2, waiting
+2026-12-06T23:46:49Z host load 22.07 > 2, waiting
+2026-12-06T23:47:49Z host load 9.32 > 2, waiting
+2026-12-06T23:48:49Z host load 6.95 > 2, waiting
+2026-12-06T23:49:49Z host load 5.02 > 2, waiting
+2026-12-06T23:50:49Z host load 2.86 > 2, waiting
+2026-12-06T23:51:49Z host load 2.65 > 2, waiting
+2026-12-06T23:52:49Z host load 5.08 > 2, waiting
+2026-12-06T23:53:49Z host load 7.19 > 2, waiting
+2026-12-06T23:54:49Z host load 16.11 > 2, waiting
+2026-12-06T23:55:49Z host load 7.35 > 2, waiting
+2026-12-06T23:56:49Z host load 3.91 > 2, waiting
+2026-12-06T23:57:49Z host load 3.13 > 2, waiting
+2026-12-06T23:58:49Z host load 15.82 > 2, waiting
+2026-12-06T23:59:49Z host load 25.26 > 2, waiting
+2026-12-07T00:00:49Z host load 20.47 > 2, waiting
+2026-12-07T00:01:49Z host load 11.06 > 2, waiting
+2026-12-07T00:02:49Z host load 5.57 > 2, waiting
+2026-12-07T00:03:49Z host load 5.92 > 2, waiting
+2026-12-07T00:04:49Z host load 4.57 > 2, waiting
+2026-12-07T00:05:49Z host load 3.25 > 2, waiting
+2026-12-07T00:06:49Z host load 3.29 > 2, waiting
+2026-12-07T00:07:49Z host load 4.92 > 2, waiting
+2026-12-07T00:08:49Z host load 14.94 > 2, waiting
+2026-12-07T00:09:49Z host load 8.41 > 2, waiting
+2026-12-07T00:10:49Z host load 4.17 > 2, waiting
+2026-12-07T00:11:49Z host load 7.53 > 2, waiting
+2026-12-07T00:12:49Z host load 19.37 > 2, waiting
+2026-12-07T00:13:49Z host load 9.75 > 2, waiting
+2026-12-07T00:14:49Z host load 21.66 > 2, waiting
+2026-12-07T00:15:49Z host load 24.33 > 2, waiting
+2026-12-07T00:16:49Z host load 16.96 > 2, waiting
+2026-12-07T00:17:49Z host load 10.32 > 2, waiting
+2026-12-07T00:18:49Z host load 5.22 > 2, waiting
+2026-12-07T00:19:49Z host load 2.55 > 2, waiting
+2026-12-07T00:20:49Z host load 2.65 > 2, waiting
+2026-12-07T00:21:49Z host load 8.14 > 2, waiting
+2026-12-07T00:22:49Z host load 13.59 > 2, waiting
+2026-12-07T00:23:49Z host load 10.94 > 2, waiting
+2026-12-07T00:24:49Z host load 6.13 > 2, waiting
+2026-12-07T00:25:49Z host load 14.64 > 2, waiting
+2026-12-07T00:26:50Z host load 7.93 > 2, waiting
+2026-12-07T00:27:50Z host load 4.44 > 2, waiting
+2026-12-07T00:28:50Z host load 2.43 > 2, waiting
+2026-12-07T00:29:50Z host load 2.27 > 2, waiting
+2026-12-07T00:30:50Z host load 3.27 > 2, waiting
+2026-12-07T00:31:50Z host load 8.11 > 2, waiting
+2026-12-07T00:32:50Z host load 5.80 > 2, waiting
+2026-12-07T00:33:50Z host load 4.46 > 2, waiting
+2026-12-07T00:34:50Z host load 2.91 > 2, waiting
+2026-12-07T00:35:50Z host load 4.86 > 2, waiting
+2026-12-07T00:36:50Z host load 10.26 > 2, waiting
+2026-12-07T00:37:50Z host load 6.46 > 2, waiting
+2026-12-07T00:38:50Z host load 3.76 > 2, waiting
+2026-12-07T00:39:50Z host load 2.88 > 2, waiting
+2026-12-07T00:40:50Z host load 2.09 > 2, waiting
+2026-12-07T00:41:50Z host load { 1.28 3.73 6.19 }
+2026-12-07T00:41:51Z host load { 1.28 3.73 6.19 }
+M-exact {'F0': {'n': 100, 'p50_ms': 184.176, 'p95_ms': 253.272, 'max_ms': 430.606}, 'F1': {'n': 100, 'p50_ms': 60.517, 'p95_ms': 77.18, 'max_ms': 83.676}, 'F2': {'n': 100, 'p50_ms': 12.567, 'p95_ms': 13.376, 'max_ms': 13.844}}
+M-screen {'F0': {'n': 100, 'p50_ms': 73.372, 'p95_ms': 125.319, 'max_ms': 142.03}, 'F1': {'n': 100, 'p50_ms': 52.995, 'p95_ms': 67.017, 'max_ms': 85.448}, 'F2': {'n': 100, 'p50_ms': 10.142, 'p95_ms': 15.106, 'max_ms': 24.896}}
+M-probe-50 {'F0': {'n': 100, 'p50_ms': 19.166, 'p95_ms': 31.179, 'max_ms': 37.568}, 'F1': {'n': 100, 'p50_ms': 23.432, 'p95_ms': 62.213, 'max_ms': 85.778}, 'F2': {'n': 100, 'p50_ms': 8.887, 'p95_ms': 9.722, 'max_ms': 10.313}}
+M-probe-200 {'F0': {'n': 100, 'p50_ms': 46.464, 'p95_ms': 74.804, 'max_ms': 86.847}, 'F1': {'n': 100, 'p50_ms': 78.476, 'p95_ms': 158.448, 'max_ms': 173.369}, 'F2': {'n': 100, 'p50_ms': 8.817, 'p95_ms': 10.385, 'max_ms': 11.123}}
+2026-12-07T00:43:59Z host load 19.84 > 2, waiting
+2026-12-07T00:44:59Z host load 9.77 > 2, waiting
+2026-12-07T00:45:59Z host load 4.66 > 2, waiting
+2026-12-07T00:46:59Z host load 2.53 > 2, waiting
+2026-12-07T00:47:59Z host load { 1.60 5.64 6.86 }
+{"tier": "t1", "host_start": [9.06689453125, 8.82568359375, 8.9345703125], "export_s": 0.1777278329245746, "windows": 76996, "width": 821, "write_s": 0.5729166259989142, "filter": "DoubleDelta, Zstd(19)", "env_array_bytes": 57150059, "gate2_tiledb_equal": true, "gate2_recompute_mismatches": 0, "gate3_distance_mismatches": 0, "gate3_query_envelope_mismatches": 0, "host_end": [8.89599609375, 8.7978515625, 8.92431640625]}
+2026-12-07T00:48:10Z 4 Set B t2: load, search, export
+2026-12-07T00:48:10Z host load { 1.65 5.51 6.81 }
+{"tier": "t2", "files_added": 1860, "load_host_start": [9.14501953125, 8.85107421875, 8.94091796875], "load_s": 52.430638649035245, "envelope_build_s": 594.2259912299924, "windows_built": 231236, "windows_total": 308232, "probe_rows": 308232, "load_host_end": [9.52294921875, 9.33251953125, 9.13330078125]}
+2026-12-07T00:59:03Z host load 2.02 > 2, waiting
+2026-12-07T01:00:03Z host load { 1.54 2.40 4.20 }
+2026-12-07T01:00:03Z host load { 1.66 2.41 4.20 }
+M-exact {'F0': {'n': 100, 'p50_ms': 664.85, 'p95_ms': 676.353, 'max_ms': 796.764}, 'F1': {'n': 100, 'p50_ms': 189.259, 'p95_ms': 193.044, 'max_ms': 224.584}, 'F2': {'n': 100, 'p50_ms': 27.809, 'p95_ms': 28.692, 'max_ms': 29.457}}
+M-screen {'F0': {'n': 100, 'p50_ms': 165.887, 'p95_ms': 169.369, 'max_ms': 178.934}, 'F1': {'n': 100, 'p50_ms': 62.964, 'p95_ms': 69.611, 'max_ms': 76.176}, 'F2': {'n': 100, 'p50_ms': 12.401, 'p95_ms': 13.007, 'max_ms': 13.811}}
+M-probe-50 {'F0': {'n': 100, 'p50_ms': 35.789, 'p95_ms': 83.14, 'max_ms': 86.768}, 'F1': {'n': 100, 'p50_ms': 28.709, 'p95_ms': 238.225, 'max_ms': 388.959}, 'F2': {'n': 100, 'p50_ms': 766.413, 'p95_ms': 1173.824, 'max_ms': 1263.677}}
+M-probe-200 {'F0': {'n': 100, 'p50_ms': 67.127, 'p95_ms': 161.13, 'max_ms': 182.236}, 'F1': {'n': 100, 'p50_ms': 93.411, 'p95_ms': 520.319, 'max_ms': 613.154}, 'F2': {'n': 100, 'p50_ms': 1021.104, 'p95_ms': 1403.663, 'max_ms': 1556.137}}
+2026-12-07T01:10:39Z host load 2.46 > 2, waiting
+2026-12-07T01:11:39Z host load { 1.61 2.47 3.45 }
+{"tier": "t2", "host_start": [8.95703125, 8.85302734375, 8.9609375], "export_s": 0.7102523760404438, "windows": 308232, "width": 821, "write_s": 2.4789986258838326, "filter": "DoubleDelta, Zstd(19)", "env_array_bytes": 228744923, "gate2_tiledb_equal": true, "gate2_recompute_mismatches": 0, "gate3_distance_mismatches": 0, "gate3_query_envelope_mismatches": 0, "host_end": [9.265625, 8.923828125, 8.9833984375]}
+2026-12-07T01:11:52Z 5 Set B storage, gate 1, R6
+2026-12-07T01:11:52Z host load { 1.96 2.51 3.44 }
+{"relations": [{"name": "morlet_ingest_hold", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b_probes_4096", "heap": 280559616, "toast": 8192, "indexes": 385490944}, {"name": "a", "heap": 12206080, "toast": 8192, "indexes": 122880}, {"name": "a_chunks", "heap": 4325376, "toast": 155983872, "indexes": 2088960}, {"name": "a_segments", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b", "heap": 25772032, "toast": 8192, "indexes": 270336}, {"name": "b_chunks", "heap": 24731648, "toast": 861470720, "indexes": 13303808}, {"name": "b_segments", "heap": 0, "toast": 8192, "indexes": 8192}, {"name": "b_envelopes", "heap": 280559616, "toast": 8192, "indexes": 25247744}], "indexes": [{"name": "morlet_ingest_hold_pkey", "table": "morlet_ingest_hold", "bytes": 8192}, {"name": "b_probes_4096_pkey", "table": "b_probes_4096", "bytes": 25247744}, {"name": "b_probes_4096_v_idx", "table": "b_probes_4096", "bytes": 360243200}, {"name": "a_pkey", "table": "a", "bytes": 122880}, {"name": "a_chunks_pkey", "table": "a_chunks", "bytes": 2088960}, {"name": "a_segments_pkey", "table": "a_segments", "bytes": 8192}, {"name": "b_pkey", "table": "b", "bytes": 270336}, {"name": "b_chunks_pkey", "table": "b_chunks", "bytes": 13303808}, {"name": "b_segments_pkey", "table": "b_segments", "bytes": 8192}, {"name": "b_envelopes_pkey", "table": "b_envelopes", "bytes": 25247744}], "wal_bytes": 1056964608, "database_bytes": 2081776143}
+2026-12-07T01:11:53Z host load { 1.96 2.51 3.44 }
+Set B gate 1 mismatches: 0
+2026-12-07T01:12:12Z host load 2.69 > 2, waiting
+2026-12-07T01:13:12Z host load { 1.71 2.36 3.30 }
+2026-12-07T01:13:24Z 6 T-exact t0
+2026-12-07T01:13:24Z host load { 1.83 2.36 3.29 }
+1 {'F0': ({'n': 100, 'p50_ms': 95.126, 'p95_ms': 98.262, 'max_ms': 101.429}, True), 'F1': ({'n': 100, 'p50_ms': 24.491, 'p95_ms': 26.138, 'max_ms': 26.64}, True), 'F2': ({'n': 100, 'p50_ms': 7.548, 'p95_ms': 8.149, 'max_ms': 8.513}, True)}
+3 {'F0': ({'n': 100, 'p50_ms': 38.653, 'p95_ms': 39.805, 'max_ms': 40.41}, True), 'F1': ({'n': 100, 'p50_ms': 11.857, 'p95_ms': 12.533, 'max_ms': 14.95}, True), 'F2': ({'n': 100, 'p50_ms': 6.182, 'p95_ms': 6.563, 'max_ms': 7.005}, True)}
+8 {'F0': ({'n': 100, 'p50_ms': 23.938, 'p95_ms': 25.759, 'max_ms': 26.791}, True), 'F1': ({'n': 100, 'p50_ms': 7.988, 'p95_ms': 8.532, 'max_ms': 8.809}, True), 'F2': ({'n': 100, 'p50_ms': 4.932, 'p95_ms': 5.231, 'max_ms': 5.443}, True)}
+2026-12-07T01:14:09Z 7 T-ann t0
+2026-12-07T01:14:09Z host load 2.17 > 2, waiting
+2026-12-07T01:15:09Z host load { 1.07 2.05 3.07 }
+IVF_FLAT {'build_s': 1.2437689998187125, 'bytes': 25714748}
+VAMANA {'build_s': 9.561660003848374, 'bytes': 30963532}
+IVF_FLAT nprobe=8 K'=100 {'F0': (0.46, 23.214), 'F1': (0.394, 18.681), 'F2': (0.108, 61.327)}
+IVF_FLAT nprobe=8 K'=300 {'F0': (0.537, 27.576), 'F1': (0.46, 20.428), 'F2': (0.121, 34.98)}
+IVF_FLAT nprobe=8 K'=1000 {'F0': (0.566, 35.946), 'F1': (0.49, 23.258), 'F2': (0.133, 22.28)}
+IVF_FLAT nprobe=32 K'=100 {'F0': (0.488, 25.893), 'F1': (0.433, 20.333), 'F2': (0.227, 53.79)}
+IVF_FLAT nprobe=32 K'=300 {'F0': (0.595, 29.583), 'F1': (0.528, 22.063), 'F2': (0.238, 26.347)}
+IVF_FLAT nprobe=32 K'=1000 {'F0': (0.655, 36.468), 'F1': (0.599, 28.07), 'F2': (0.315, 24.402)}
+IVF_FLAT nprobe=128 K'=100 {'F0': (0.494, 35.389), 'F1': (0.44, 26.758), 'F2': (0.24, 96.775)}
+IVF_FLAT nprobe=128 K'=300 {'F0': (0.61, 32.025), 'F1': (0.547, 28.634), 'F2': (0.253, 37.887)}
+IVF_FLAT nprobe=128 K'=1000 {'F0': (0.684, 35.892), 'F1': (0.635, 21.618), 'F2': (0.34, 20.234)}
+VAMANA L=50 K'=100 {'F0': (0.494, 11.279), 'F1': (0.441, 5.732), 'F2': (0.24, 16.111)}
+VAMANA L=50 K'=300 {'F0': (0.61, 17.77), 'F1': (0.546, 9.977), 'F2': (0.253, 15.964)}
+VAMANA L=50 K'=1000 {'F0': (0.685, 35.48), 'F1': (0.635, 22.596), 'F2': (0.34, 20.978)}
+VAMANA L=200 K'=100 {'F0': (0.494, 11.378), 'F1': (0.44, 6.879), 'F2': (0.24, 16.414)}
+VAMANA L=200 K'=300 {'F0': (0.61, 18.143), 'F1': (0.546, 9.46), 'F2': (0.253, 13.25)}
+VAMANA L=200 K'=1000 {'F0': (0.685, 35.382), 'F1': (0.635, 23.145), 'F2': (0.34, 20.968)}
+2026-12-07T01:19:49Z 6 T-exact t1
+2026-12-07T01:19:49Z host load 3.96 > 2, waiting
+2026-12-07T01:20:49Z host load 2.30 > 2, waiting
+2026-12-07T01:21:49Z host load 2.17 > 2, waiting
+2026-12-07T01:22:49Z host load { 1.70 2.91 3.29 }
+1 {'F0': ({'n': 100, 'p50_ms': 454.507, 'p95_ms': 462.102, 'max_ms': 469.108}, True), 'F1': ({'n': 100, 'p50_ms': 119.547, 'p95_ms': 121.064, 'max_ms': 123.146}, True), 'F2': ({'n': 100, 'p50_ms': 23.429, 'p95_ms': 25.268, 'max_ms': 25.86}, True)}
+3 {'F0': ({'n': 100, 'p50_ms': 187.984, 'p95_ms': 193.949, 'max_ms': 226.72}, True), 'F1': ({'n': 100, 'p50_ms': 49.127, 'p95_ms': 50.428, 'max_ms': 53.336}, True), 'F2': ({'n': 100, 'p50_ms': 14.491, 'p95_ms': 15.437, 'max_ms': 16.278}, True)}
+8 {'F0': ({'n': 100, 'p50_ms': 116.692, 'p95_ms': 126.207, 'max_ms': 180.896}, True), 'F1': ({'n': 100, 'p50_ms': 30.167, 'p95_ms': 32.826, 'max_ms': 35.335}, True), 'F2': ({'n': 100, 'p50_ms': 11.889, 'p95_ms': 13.072, 'max_ms': 13.98}, True)}
+2026-12-07T01:26:10Z 7 T-ann t1
+2026-12-07T01:26:10Z host load 4.74 > 2, waiting
+2026-12-07T01:27:10Z host load 2.13 > 2, waiting
+2026-12-07T01:28:10Z host load { 1.42 2.60 3.08 }
+IVF_FLAT {'build_s': 2.978265668032691, 'bytes': 127070634}
+VAMANA {'build_s': 70.79677940695547, 'bytes': 153054141}
+IVF_FLAT nprobe=8 K'=100 {'F0': (0.364, 48.993), 'F1': (0.258, 26.805), 'F2': (0.073, 216.181)}
+IVF_FLAT nprobe=8 K'=300 {'F0': (0.434, 70.755), 'F1': (0.321, 62.114), 'F2': (0.088, 71.816)}
+IVF_FLAT nprobe=8 K'=1000 {'F0': (0.475, 87.166), 'F1': (0.368, 60.48), 'F2': (0.099, 58.474)}
+IVF_FLAT nprobe=32 K'=100 {'F0': (0.41, 35.733), 'F1': (0.298, 45.057), 'F2': (0.162, 199.523)}
+IVF_FLAT nprobe=32 K'=300 {'F0': (0.484, 68.924), 'F1': (0.374, 56.704), 'F2': (0.166, 142.08)}
+IVF_FLAT nprobe=32 K'=1000 {'F0': (0.565, 84.58), 'F1': (0.473, 57.619), 'F2': (0.192, 55.845)}
+IVF_FLAT nprobe=128 K'=100 {'F0': (0.415, 63.572), 'F1': (0.302, 55.446), 'F2': (0.191, 212.099)}
+IVF_FLAT nprobe=128 K'=300 {'F0': (0.491, 69.136), 'F1': (0.374, 57.618), 'F2': (0.2, 162.431)}
+IVF_FLAT nprobe=128 K'=1000 {'F0': (0.59, 88.983), 'F1': (0.483, 68.049), 'F2': (0.229, 50.333)}
+VAMANA L=50 K'=100 {'F0': (0.415, 17.86), 'F1': (0.296, 8.163), 'F2': (0.187, 34.541)}
+VAMANA L=50 K'=300 {'F0': (0.49, 25.581), 'F1': (0.372, 12.386), 'F2': (0.199, 43.82)}
+VAMANA L=50 K'=1000 {'F0': (0.59, 54.206), 'F1': (0.484, 31.311), 'F2': (0.227, 28.249)}
+VAMANA L=200 K'=100 {'F0': (0.415, 19.023), 'F1': (0.298, 8.857), 'F2': (0.187, 35.204)}
+VAMANA L=200 K'=300 {'F0': (0.49, 26.913), 'F1': (0.372, 12.437), 'F2': (0.199, 43.338)}
+VAMANA L=200 K'=1000 {'F0': (0.59, 51.102), 'F1': (0.484, 31.472), 'F2': (0.227, 28.547)}
+2026-12-07T01:40:06Z 6 T-exact t2
+2026-12-07T01:40:06Z host load 3.18 > 2, waiting
+2026-12-07T01:41:06Z host load 2.61 > 2, waiting
+2026-12-07T01:42:06Z host load 2.21 > 2, waiting
+2026-12-07T01:43:06Z host load 2.52 > 2, waiting
+2026-12-07T01:44:06Z host load { 1.78 3.53 4.77 }
+1 {'F0': ({'n': 100, 'p50_ms': 1794.728, 'p95_ms': 1825.152, 'max_ms': 1835.668}, True), 'F1': ({'n': 100, 'p50_ms': 463.603, 'p95_ms': 471.332, 'max_ms': 499.12}, True), 'F2': ({'n': 100, 'p50_ms': 62.273, 'p95_ms': 64.197, 'max_ms': 65.143}, True)}
+3 {'F0': ({'n': 100, 'p50_ms': 692.282, 'p95_ms': 715.271, 'max_ms': 718.131}, True), 'F1': ({'n': 100, 'p50_ms': 184.755, 'p95_ms': 192.986, 'max_ms': 223.275}, True), 'F2': ({'n': 100, 'p50_ms': 26.553, 'p95_ms': 27.822, 'max_ms': 28.306}, True)}
+8 {'F0': ({'n': 100, 'p50_ms': 452.435, 'p95_ms': 499.707, 'max_ms': 577.644}, True), 'F1': ({'n': 100, 'p50_ms': 117.475, 'p95_ms': 139.456, 'max_ms': 170.625}, True), 'F2': ({'n': 100, 'p50_ms': 17.852, 'p95_ms': 21.917, 'max_ms': 24.359}, True)}
+2026-12-07T01:56:43Z 7 T-ann t2
+2026-12-07T01:56:43Z host load 6.03 > 2, waiting
+2026-12-07T01:57:43Z host load 2.88 > 2, waiting
+2026-12-07T01:58:43Z host load { 1.59 3.42 3.89 }
+IVF_FLAT {'build_s': 7.776810628129169, 'bytes': 507373232}
+VAMANA {'build_s': 393.92517468100414, 'bytes': 619760752}
+IVF_FLAT nprobe=8 K'=100 {'F0': (0.358, 43.82), 'F1': (0.309, 37.32), 'F2': (0.057, 190.038)}
+IVF_FLAT nprobe=8 K'=300 {'F0': (0.424, 62.132), 'F1': (0.379, 63.213), 'F2': (0.057, 214.88)}
+IVF_FLAT nprobe=8 K'=1000 {'F0': (0.489, 100.676), 'F1': (0.458, 73.507), 'F2': (0.064, 142.023)}
+IVF_FLAT nprobe=32 K'=100 {'F0': (0.384, 87.267), 'F1': (0.325, 90.537), 'F2': (0.15, 484.96)}
+IVF_FLAT nprobe=32 K'=300 {'F0': (0.46, 104.826), 'F1': (0.405, 96.505), 'F2': (0.152, 327.632)}
+IVF_FLAT nprobe=32 K'=1000 {'F0': (0.539, 121.76), 'F1': (0.507, 99.108), 'F2': (0.168, 173.442)}
+IVF_FLAT nprobe=128 K'=100 {'F0': (0.386, 99.481), 'F1': (0.326, 92.16), 'F2': (0.178, 505.939)}
+IVF_FLAT nprobe=128 K'=300 {'F0': (0.462, 109.274), 'F1': (0.403, 93.822), 'F2': (0.191, 345.058)}
+IVF_FLAT nprobe=128 K'=1000 {'F0': (0.542, 125.735), 'F1': (0.502, 97.953), 'F2': (0.207, 246.115)}
+VAMANA L=50 K'=100 {'F0': (0.388, 17.428), 'F1': (0.326, 9.778), 'F2': (0.179, 163.949)}
+VAMANA L=50 K'=300 {'F0': (0.462, 28.309), 'F1': (0.404, 16.535), 'F2': (0.186, 104.948)}
+VAMANA L=50 K'=1000 {'F0': (0.542, 56.869), 'F1': (0.5, 33.157), 'F2': (0.203, 216.189)}
+VAMANA L=200 K'=100 {'F0': (0.386, 19.277), 'F1': (0.326, 10.5), 'F2': (0.179, 163.159)}
+VAMANA L=200 K'=300 {'F0': (0.462, 28.481), 'F1': (0.404, 16.211), 'F2': (0.186, 103.711)}
+VAMANA L=200 K'=1000 {'F0': (0.542, 55.468), 'F1': (0.5, 33.961), 'F2': (0.203, 215.354)}
+2026-12-07T02:26:51Z 8 M-emb
+2026-12-07T02:26:51Z host load 3.03 > 2, waiting
+2026-12-07T02:27:51Z host load { 1.85 3.17 4.12 }
+Traceback (most recent call last):
+  File "/b10/memb.py", line 135, in <module>
+    {"load": load, "reads": reads, "storage": storage}[sys.argv[1]]()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/b10/memb.py", line 32, in load
+    res["format"] = st.format_version()
+                    ~~~~~~~~~~~~~~~~~^^
+TypeError: 'int' object is not callable
+2026-12-07T02:28:28Z B10 run from step 8, commit 4f48a77
+sha256:9451b4952cc4adeb4ba1f61b0de7c44b5331b04ddebc061c1cef444f715065cd
+2026-12-07T02:28:34Z 8 M-emb
+2026-12-07T02:28:34Z host load { 1.70 2.93 3.98 }
+{"host_start": [8.19921875, 8.46337890625, 8.74609375], "format": 2, "load_a_s": 10.306357463123277, "load_b_s": 67.56417286326177, "files_b": 2480, "host_end": [9.501953125, 8.79150390625, 8.83740234375]}
+2026-12-07T02:29:56Z host load 2.04 > 2, waiting
+2026-12-07T02:30:56Z host load { 1.64 2.53 3.66 }
+{"gate1_mismatches": [], "host_start": [10.00537109375, 9.66943359375, 9.2666015625], "R1": {"n": 1000, "p50_ms": 13.494, "p95_ms": 13.923, "max_ms": 19.284}, "R2": {"n": 1000, "p50_ms": 55.792, "p95_ms": 58.591, "max_ms": 73.513}, "R3": {"n": 1000, "p50_ms": 83.782, "p95_ms": 89.143, "max_ms": 109.658}, "R6": {"n": 5000, "p50_ms": 276.522, "p95_ms": 284.537, "max_ms": 319.077}, "host_end": [8.94140625, 9.38232421875, 9.4296875]}
+2026-12-07T03:07:08Z host load 2.30 > 2, waiting
+2026-12-07T03:08:08Z host load 2.07 > 2, waiting
+2026-12-07T03:09:08Z host load { 1.54 2.11 2.15 }
+{"a": {"file_bytes": 201793536, "wal_bytes": 0, "objects": [{"name": "acquisition_members", "bytes": 4096, "type": "table"}, {"name": "acquisition_members_by_recording", "bytes": 4096, "type": "index"}, {"name": "acquisitions", "bytes": 4096, "type": "table"}, {"name": "capture_series", "bytes": 4096, "type": "table"}, {"name": "capture_setups", "bytes": 4096, "type": "table"}, {"name": "captures", "bytes": 4096, "type": "table"}, {"name": "captures_by_setup", "bytes": 4096, "type": "index"}, {"name": "captures_by_trigger", "bytes": 4096, "type": "index"}, {"name": "captures_unsequenced", "bytes": 4096, "type": "index"}, {"name": "chunks", "bytes": 201244672, "type": "table"}, {"name": "morlet_meta", "bytes": 4096, "type": "table"}, {"name": "pins", "bytes": 4096, "type": "table"}, {"name": "recordings", "bytes": 225280, "type": "table"}, {"name": "retention_log", "bytes": 4096, "type": "table"}, {"name": "retention_policies", "bytes": 4096, "type": "table"}, {"name": "sqlite_autoindex_acquisition_members_1", "bytes": 4096, "type": "index"}, {"name": "sqlite_autoindex_captures_2", "bytes": 4096, "type": "index"}, {"name": "sqlite_schema", "bytes": 12288, "type": null}]}, "b": {"file_bytes": 917884928, "wal_bytes": 0, "objects": [{"name": "acquisition_members", "bytes": 4096, "type": "table"}, {"name": "acquisition_members_by_recording", "bytes": 4096, "type": "index"}, {"name": "acquisitions", "bytes": 4096, "type": "table"}, {"name": "capture_series", "bytes": 4096, "type": "table"}, {"name": "capture_setups", "bytes": 4096, "type": "table"}, {"name": "captures", "bytes": 4096, "type": "table"}, {"name": "captures_by_setup", "bytes": 4096, "type": "index"}, {"name": "captures_by_trigger", "bytes": 4096, "type": "index"}, {"name": "captures_unsequenced", "bytes": 4096, "type": "index"}, {"name": "chunks", "bytes": 916307968, "type": "table"}, {"name": "morlet_meta", "bytes": 4096, "type": "table"}, {"name": "pins", "bytes": 4096, "type": "table"}, {"name": "recordings", "bytes": 380928, "type": "table"}, {"name": "retention_log", "bytes": 4096, "type": "table"}, {"name": "retention_policies", "bytes": 4096, "type": "table"}, {"name": "sqlite_autoindex_acquisition_members_1", "bytes": 4096, "type": "index"}, {"name": "sqlite_autoindex_captures_2", "bytes": 4096, "type": "index"}, {"name": "sqlite_schema", "bytes": 12288, "type": null}]}}
+2026-12-07T03:09:09Z 9 TDB-f Set A
+2026-12-07T03:09:09Z host load 2.22 > 2, waiting
+2026-12-07T03:10:09Z host load { 1.33 1.98 2.10 }
+{"layout": "L1", "tile": 4096, "filters": "Zstd(19)", "load_s": 34.72330530686304, "raw": 373889822, "metadata": 514111, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.611, "p95_ms": 1.832, "max_ms": 2.435}, "R2": {"n": 1000, "p50_ms": 2.639, "p95_ms": 2.894, "max_ms": 5.059}, "R3": {"n": 1000, "p50_ms": 7.269, "p95_ms": 8.183, "max_ms": 10.276}}
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 32.95938363997266, "raw": 593643506, "metadata": 519333, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.635, "p95_ms": 1.798, "max_ms": 3.156}, "R2": {"n": 1000, "p50_ms": 2.885, "p95_ms": 3.254, "max_ms": 3.8}, "R3": {"n": 1000, "p50_ms": 7.63, "p95_ms": 8.419, "max_ms": 10.532}}
+{"layout": "L1", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 23.31964913615957, "raw": 605923346, "metadata": 519577, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.67, "p95_ms": 1.846, "max_ms": 2.412}, "R2": {"n": 1000, "p50_ms": 2.992, "p95_ms": 4.357, "max_ms": 9.948}, "R3": {"n": 1000, "p50_ms": 7.629, "p95_ms": 8.274, "max_ms": 11.1}}
+{"layout": "L1", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 28.92205080506392, "raw": 622537451, "metadata": 519556, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.713, "p95_ms": 1.914, "max_ms": 2.891}, "R2": {"n": 1000, "p50_ms": 2.984, "p95_ms": 3.268, "max_ms": 4.711}, "R3": {"n": 1000, "p50_ms": 7.96, "p95_ms": 9.92, "max_ms": 16.193}}
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 4.855756377102807, "raw": 620395891, "metadata": 519738, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.712, "p95_ms": 1.894, "max_ms": 2.538}, "R2": {"n": 1000, "p50_ms": 2.992, "p95_ms": 4.267, "max_ms": 5.026}, "R3": {"n": 1000, "p50_ms": 7.781, "p95_ms": 8.85, "max_ms": 12.396}}
+{"layout": "L1", "tile": 32768, "filters": "Zstd(19)", "load_s": 32.613109681988135, "raw": 315320330, "metadata": 114170, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.68, "p95_ms": 1.962, "max_ms": 12.878}, "R2": {"n": 1000, "p50_ms": 2.335, "p95_ms": 2.584, "max_ms": 3.929}, "R3": {"n": 1000, "p50_ms": 6.091, "p95_ms": 8.834, "max_ms": 14.913}}
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 25.801743970019743, "raw": 585818781, "metadata": 114391, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.721, "p95_ms": 1.941, "max_ms": 3.923}, "R2": {"n": 1000, "p50_ms": 2.508, "p95_ms": 2.735, "max_ms": 4.539}, "R3": {"n": 1000, "p50_ms": 6.458, "p95_ms": 6.976, "max_ms": 8.86}}
+{"layout": "L1", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 18.139730924973264, "raw": 604119607, "metadata": 114368, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.677, "p95_ms": 1.865, "max_ms": 2.908}, "R2": {"n": 1000, "p50_ms": 2.488, "p95_ms": 2.773, "max_ms": 3.848}, "R3": {"n": 1000, "p50_ms": 6.365, "p95_ms": 8.669, "max_ms": 10.626}}
+{"layout": "L1", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 23.469060011208057, "raw": 607439184, "metadata": 114349, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.671, "p95_ms": 1.827, "max_ms": 3.035}, "R2": {"n": 1000, "p50_ms": 2.453, "p95_ms": 2.673, "max_ms": 3.372}, "R3": {"n": 1000, "p50_ms": 6.442, "p95_ms": 7.255, "max_ms": 8.765}}
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(3)", "load_s": 2.965348043013364, "raw": 616303860, "metadata": 114388, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.745, "p95_ms": 1.922, "max_ms": 2.794}, "R2": {"n": 1000, "p50_ms": 2.596, "p95_ms": 3.294, "max_ms": 8.408}, "R3": {"n": 1000, "p50_ms": 6.554, "p95_ms": 8.737, "max_ms": 13.962}}
+{"layout": "L1", "tile": 262144, "filters": "Zstd(19)", "load_s": 32.47664339002222, "raw": 315861962, "metadata": 55149, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.184, "p95_ms": 2.384, "max_ms": 3.524}, "R2": {"n": 1000, "p50_ms": 2.376, "p95_ms": 2.641, "max_ms": 4.211}, "R3": {"n": 1000, "p50_ms": 7.007, "p95_ms": 7.655, "max_ms": 10.868}}
+{"layout": "L1", "tile": 262144, "filters": "ByteShuffle, Zstd(19)", "load_s": 26.062402887037024, "raw": 586620813, "metadata": 55263, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.487, "p95_ms": 2.738, "max_ms": 3.355}, "R2": {"n": 1000, "p50_ms": 2.639, "p95_ms": 2.976, "max_ms": 5.822}, "R3": {"n": 1000, "p50_ms": 7.876, "p95_ms": 8.82, "max_ms": 10.247}}
+{"layout": "L1", "tile": 262144, "filters": "BitShuffle, Zstd(19)", "load_s": 18.227657509036362, "raw": 605015383, "metadata": 55238, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.394, "p95_ms": 2.624, "max_ms": 4.167}, "R2": {"n": 1000, "p50_ms": 2.782, "p95_ms": 3.85, "max_ms": 9.069}, "R3": {"n": 1000, "p50_ms": 7.68, "p95_ms": 8.344, "max_ms": 11.28}}
+{"layout": "L1", "tile": 262144, "filters": "XOR, Zstd(19)", "load_s": 23.061795884976164, "raw": 608251632, "metadata": 55251, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.378, "p95_ms": 2.635, "max_ms": 4.048}, "R2": {"n": 1000, "p50_ms": 2.561, "p95_ms": 2.974, "max_ms": 3.451}, "R3": {"n": 1000, "p50_ms": 7.88, "p95_ms": 8.718, "max_ms": 10.417}}
+{"layout": "L1", "tile": 262144, "filters": "ByteShuffle, Zstd(3)", "load_s": 2.9104735429864377, "raw": 617126724, "metadata": 55266, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.428, "p95_ms": 2.706, "max_ms": 3.67}, "R2": {"n": 1000, "p50_ms": 2.586, "p95_ms": 2.898, "max_ms": 5.485}, "R3": {"n": 1000, "p50_ms": 7.686, "p95_ms": 10.687, "max_ms": 17.708}}
+{"layout": "L2", "tile": 4096, "filters": "Zstd(19)", "load_s": 18.134156757965684, "raw": 373728873, "metadata": 3548635, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.59, "p95_ms": 1.798, "max_ms": 2.542}, "R2": {"n": 1000, "p50_ms": 2.571, "p95_ms": 2.829, "max_ms": 8.318}, "R3": {"n": 1000, "p50_ms": 7.239, "p95_ms": 7.974, "max_ms": 14.32}}
+{"layout": "L2", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 18.242615091847256, "raw": 593408414, "metadata": 3555918, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.624, "p95_ms": 1.838, "max_ms": 2.596}, "R2": {"n": 1000, "p50_ms": 2.777, "p95_ms": 3.07, "max_ms": 4.577}, "R3": {"n": 1000, "p50_ms": 7.561, "p95_ms": 8.193, "max_ms": 10.295}}
+{"layout": "L2", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 15.242572131101042, "raw": 605683038, "metadata": 3555703, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.602, "p95_ms": 1.777, "max_ms": 2.475}, "R2": {"n": 1000, "p50_ms": 2.78, "p95_ms": 3.128, "max_ms": 8.636}, "R3": {"n": 1000, "p50_ms": 7.499, "p95_ms": 8.068, "max_ms": 11.033}}
+{"layout": "L2", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 15.752135590882972, "raw": 622304848, "metadata": 3555635, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.595, "p95_ms": 1.969, "max_ms": 6.311}, "R2": {"n": 1000, "p50_ms": 2.802, "p95_ms": 3.577, "max_ms": 4.216}, "R3": {"n": 1000, "p50_ms": 7.651, "p95_ms": 8.231, "max_ms": 13.609}}
+{"layout": "L2", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 7.869806921109557, "raw": 620160169, "metadata": 3555618, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.594, "p95_ms": 1.894, "max_ms": 4.641}, "R2": {"n": 1000, "p50_ms": 2.757, "p95_ms": 3.009, "max_ms": 6.195}, "R3": {"n": 1000, "p50_ms": 7.597, "p95_ms": 10.209, "max_ms": 19.297}}
+{"layout": "L2", "tile": 32768, "filters": "Zstd(19)", "load_s": 21.72404976002872, "raw": 315245027, "metadata": 2960338, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.573, "p95_ms": 1.748, "max_ms": 3.653}, "R2": {"n": 1000, "p50_ms": 2.219, "p95_ms": 2.446, "max_ms": 3.689}, "R3": {"n": 1000, "p50_ms": 5.852, "p95_ms": 6.696, "max_ms": 15.695}}
+{"layout": "L2", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 18.118793340865523, "raw": 585698886, "metadata": 2963311, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.64, "p95_ms": 2.002, "max_ms": 6.485}, "R2": {"n": 1000, "p50_ms": 2.407, "p95_ms": 2.697, "max_ms": 3.001}, "R3": {"n": 1000, "p50_ms": 6.31, "p95_ms": 6.979, "max_ms": 11.021}}
+{"layout": "L2", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 15.024860049132258, "raw": 603992983, "metadata": 2962478, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.664, "p95_ms": 1.905, "max_ms": 2.341}, "R2": {"n": 1000, "p50_ms": 2.404, "p95_ms": 2.731, "max_ms": 4.999}, "R3": {"n": 1000, "p50_ms": 6.241, "p95_ms": 6.837, "max_ms": 9.655}}
+{"layout": "L2", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 16.699301881948486, "raw": 607324200, "metadata": 2963234, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.631, "p95_ms": 1.835, "max_ms": 2.702}, "R2": {"n": 1000, "p50_ms": 2.371, "p95_ms": 2.674, "max_ms": 3.493}, "R3": {"n": 1000, "p50_ms": 6.317, "p95_ms": 6.953, "max_ms": 14.557}}
+{"layout": "L2", "tile": 32768, "filters": "ByteShuffle, Zstd(3)", "load_s": 7.609899753006175, "raw": 616338604, "metadata": 2962993, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.614, "p95_ms": 1.777, "max_ms": 2.313}, "R2": {"n": 1000, "p50_ms": 2.381, "p95_ms": 2.638, "max_ms": 3.66}, "R3": {"n": 1000, "p50_ms": 6.24, "p95_ms": 7.045, "max_ms": 9.717}}
+{"layout": "L2", "tile": 262144, "filters": "Zstd(19)", "load_s": 21.405561676016077, "raw": 315244193, "metadata": 2877689, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.068, "p95_ms": 2.261, "max_ms": 2.706}, "R2": {"n": 1000, "p50_ms": 2.302, "p95_ms": 2.617, "max_ms": 6.029}, "R3": {"n": 1000, "p50_ms": 6.94, "p95_ms": 7.849, "max_ms": 15.385}}
+{"layout": "L2", "tile": 262144, "filters": "ByteShuffle, Zstd(19)", "load_s": 18.55608938401565, "raw": 585696709, "metadata": 2880642, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.33, "p95_ms": 2.585, "max_ms": 4.305}, "R2": {"n": 1000, "p50_ms": 2.815, "p95_ms": 3.87, "max_ms": 9.607}, "R3": {"n": 1000, "p50_ms": 7.953, "p95_ms": 8.653, "max_ms": 21.078}}
+{"layout": "L2", "tile": 262144, "filters": "BitShuffle, Zstd(19)", "load_s": 16.54612817405723, "raw": 603983758, "metadata": 2879921, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.506, "p95_ms": 3.228, "max_ms": 4.04}, "R2": {"n": 1000, "p50_ms": 2.642, "p95_ms": 3.155, "max_ms": 6.666}, "R3": {"n": 1000, "p50_ms": 7.746, "p95_ms": 8.573, "max_ms": 11.647}}
+{"layout": "L2", "tile": 262144, "filters": "XOR, Zstd(19)", "load_s": 18.168831383110955, "raw": 607333705, "metadata": 2880457, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.38, "p95_ms": 2.606, "max_ms": 3.549}, "R2": {"n": 1000, "p50_ms": 2.541, "p95_ms": 2.962, "max_ms": 3.948}, "R3": {"n": 1000, "p50_ms": 8.21, "p95_ms": 9.052, "max_ms": 11.585}}
+{"layout": "L2", "tile": 262144, "filters": "ByteShuffle, Zstd(3)", "load_s": 8.148945586988702, "raw": 616376652, "metadata": 2880415, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.493, "p95_ms": 2.756, "max_ms": 3.58}, "R2": {"n": 1000, "p50_ms": 2.599, "p95_ms": 2.964, "max_ms": 3.924}, "R3": {"n": 1000, "p50_ms": 7.821, "p95_ms": 8.528, "max_ms": 9.791}}
+2026-12-07T03:36:24Z 10 TDB-f Set B
+2026-12-07T03:36:24Z host load 2.57 > 2, waiting
+2026-12-07T03:37:24Z host load { 1.64 2.98 3.64 }
+{"layout": "L1", "tile": 4096, "filters": "Zstd(19)", "load_s": 343.32082140794955, "raw": 1252887872, "metadata": 2502792, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 18.824, "p95_ms": 20.939, "max_ms": 38.503}}
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 258.57048011687584, "raw": 2944436385, "metadata": 2546069, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 30.856, "p95_ms": 33.995, "max_ms": 45.162}}
+{"layout": "L1", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 129.8432251419872, "raw": 3082847947, "metadata": 2549358, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 39.821, "p95_ms": 42.256, "max_ms": 55.066}}
+{"layout": "L1", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 242.73177069285884, "raw": 2555757390, "metadata": 2537921, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 43.898, "p95_ms": 46.455, "max_ms": 61.24}}
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 25.233921428909525, "raw": 3035761712, "metadata": 2548205, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 46.072, "p95_ms": 48.714, "max_ms": 65.126}}
+{"layout": "L1", "tile": 32768, "filters": "Zstd(19)", "load_s": 317.7621897282079, "raw": 1166307404, "metadata": 391816, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 45.571, "p95_ms": 48.062, "max_ms": 63.165}}
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 197.7754064660985, "raw": 2901982915, "metadata": 393668, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 46.11, "p95_ms": 49.382, "max_ms": 65.114}}
+{"layout": "L1", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 99.12157316994853, "raw": 3073469600, "metadata": 393684, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 46.479, "p95_ms": 48.99, "max_ms": 67.319}}
+{"layout": "L1", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 210.40061280387454, "raw": 2332507293, "metadata": 393594, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 46.194, "p95_ms": 50.697, "max_ms": 63.639}}
+2026-12-07T04:48:13Z B10 run from step 9, commit c964027
+sha256:9451b4952cc4adeb4ba1f61b0de7c44b5331b04ddebc061c1cef444f715065cd
+2026-12-07T04:48:18Z 9 TDB-f Set A
+2026-12-07T04:48:18Z host load 4.34 > 2, waiting
+2026-12-07T04:49:18Z host load 2.89 > 2, waiting
+2026-12-07T04:50:18Z host load 2.18 > 2, waiting
+2026-12-07T04:51:18Z host load { 1.48 2.75 3.87 }
+{"layout": "L1", "tile": 4096, "filters": "Zstd(19)", "load_s": 35.352088182931766, "raw": 373889822, "metadata": 514111, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.581, "p95_ms": 1.745, "max_ms": 2.221}, "R2": {"n": 1000, "p50_ms": 2.634, "p95_ms": 2.894, "max_ms": 4.601}, "R3": {"n": 1000, "p50_ms": 7.263, "p95_ms": 7.769, "max_ms": 10.76}}
+2026-12-07T04:52:10Z host load 4.17 > 2, waiting
+2026-12-07T04:53:10Z host load 2.47 > 2, waiting
+2026-12-07T04:54:10Z host load { 1.51 2.63 3.64 }
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 33.904992014868185, "raw": 593643506, "metadata": 519333, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.625, "p95_ms": 1.837, "max_ms": 2.44}, "R2": {"n": 1000, "p50_ms": 2.858, "p95_ms": 3.266, "max_ms": 4.85}, "R3": {"n": 1000, "p50_ms": 7.627, "p95_ms": 8.223, "max_ms": 9.884}}
+2026-12-07T04:55:01Z host load 3.62 > 2, waiting
+2026-12-07T04:56:01Z host load 2.45 > 2, waiting
+2026-12-07T04:57:01Z host load { 1.65 2.59 3.47 }
+{"layout": "L1", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 21.706315509974957, "raw": 605923346, "metadata": 519577, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.658, "p95_ms": 1.871, "max_ms": 2.733}, "R2": {"n": 1000, "p50_ms": 2.879, "p95_ms": 3.186, "max_ms": 4.214}, "R3": {"n": 1000, "p50_ms": 7.66, "p95_ms": 8.362, "max_ms": 11.146}}
+2026-12-07T04:57:40Z host load 3.55 > 2, waiting
+2026-12-07T04:58:40Z host load { 1.73 2.53 3.36 }
+{"layout": "L1", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 24.23411413701251, "raw": 622537451, "metadata": 519556, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.617, "p95_ms": 1.82, "max_ms": 3.543}, "R2": {"n": 1000, "p50_ms": 2.895, "p95_ms": 3.292, "max_ms": 5.295}, "R3": {"n": 1000, "p50_ms": 7.7, "p95_ms": 10.528, "max_ms": 18.17}}
+2026-12-07T04:59:21Z host load 3.89 > 2, waiting
+2026-12-07T05:00:21Z host load { 1.88 2.57 3.30 }
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 4.454483209876344, "raw": 620395891, "metadata": 519738, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.608, "p95_ms": 1.786, "max_ms": 2.811}, "R2": {"n": 1000, "p50_ms": 2.833, "p95_ms": 3.137, "max_ms": 4.058}, "R3": {"n": 1000, "p50_ms": 7.519, "p95_ms": 8.609, "max_ms": 10.446}}
+2026-12-07T05:00:42Z host load 2.41 > 2, waiting
+2026-12-07T05:01:42Z host load { 1.54 2.35 3.15 }
+{"layout": "L1", "tile": 32768, "filters": "Zstd(19)", "load_s": 31.57880413904786, "raw": 315320330, "metadata": 114170, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.663, "p95_ms": 2.779, "max_ms": 6.959}, "R2": {"n": 1000, "p50_ms": 2.195, "p95_ms": 2.967, "max_ms": 5.714}, "R3": {"n": 1000, "p50_ms": 5.664, "p95_ms": 6.123, "max_ms": 7.633}}
+2026-12-07T05:02:28Z host load 5.25 > 2, waiting
+2026-12-07T05:03:28Z host load 2.94 > 2, waiting
+2026-12-07T05:04:28Z host load { 1.51 2.50 3.11 }
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 24.702356095192954, "raw": 585818781, "metadata": 114391, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.511, "p95_ms": 1.681, "max_ms": 3.018}, "R2": {"n": 1000, "p50_ms": 2.33, "p95_ms": 2.583, "max_ms": 3.317}, "R3": {"n": 1000, "p50_ms": 6.027, "p95_ms": 6.739, "max_ms": 8.015}}
+2026-12-07T05:05:07Z host load 5.04 > 2, waiting
+2026-12-07T05:06:07Z host load 2.26 > 2, waiting
+2026-12-07T05:07:07Z host load { 1.58 2.45 3.02 }
+{"layout": "L1", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 18.17241400689818, "raw": 604119607, "metadata": 114368, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.526, "p95_ms": 1.694, "max_ms": 2.088}, "R2": {"n": 1000, "p50_ms": 2.372, "p95_ms": 2.976, "max_ms": 3.822}, "R3": {"n": 1000, "p50_ms": 5.979, "p95_ms": 6.426, "max_ms": 9.597}}
+2026-12-07T05:07:39Z host load 3.79 > 2, waiting
+2026-12-07T05:08:39Z host load 2.27 > 2, waiting
+2026-12-07T05:09:39Z host load { 1.47 2.40 2.94 }
+{"layout": "L1", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 21.789149343036115, "raw": 607439184, "metadata": 114349, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.513, "p95_ms": 1.668, "max_ms": 3.52}, "R2": {"n": 1000, "p50_ms": 2.316, "p95_ms": 2.561, "max_ms": 3.81}, "R3": {"n": 1000, "p50_ms": 6.063, "p95_ms": 6.894, "max_ms": 8.947}}
+2026-12-07T05:10:15Z host load 4.81 > 2, waiting
+2026-12-07T05:11:15Z host load 2.70 > 2, waiting
+2026-12-07T05:12:15Z host load { 1.84 2.59 2.96 }
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(3)", "load_s": 2.5776627510786057, "raw": 616303860, "metadata": 114388, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.504, "p95_ms": 1.656, "max_ms": 1.789}, "R2": {"n": 1000, "p50_ms": 2.345, "p95_ms": 2.613, "max_ms": 3.378}, "R3": {"n": 1000, "p50_ms": 5.894, "p95_ms": 6.33, "max_ms": 8.564}}
+2026-12-07T05:12:32Z host load 3.17 > 2, waiting
+2026-12-07T05:13:32Z host load { 1.62 2.47 2.89 }
+{"layout": "L1", "tile": 262144, "filters": "Zstd(19)", "load_s": 31.163985931081697, "raw": 315861962, "metadata": 55149, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.076, "p95_ms": 2.258, "max_ms": 2.773}, "R2": {"n": 1000, "p50_ms": 2.285, "p95_ms": 2.591, "max_ms": 4.637}, "R3": {"n": 1000, "p50_ms": 6.875, "p95_ms": 7.398, "max_ms": 9.355}}
+2026-12-07T05:14:19Z host load 4.74 > 2, waiting
+2026-12-07T05:15:19Z host load 2.45 > 2, waiting
+2026-12-07T05:16:19Z host load { 1.27 2.46 2.85 }
+{"layout": "L1", "tile": 262144, "filters": "ByteShuffle, Zstd(19)", "load_s": 24.805363886989653, "raw": 586620813, "metadata": 55263, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.396, "p95_ms": 2.81, "max_ms": 3.343}, "R2": {"n": 1000, "p50_ms": 2.612, "p95_ms": 3.11, "max_ms": 4.148}, "R3": {"n": 1000, "p50_ms": 7.977, "p95_ms": 8.525, "max_ms": 9.885}}
+2026-12-07T05:17:01Z host load 5.00 > 2, waiting
+2026-12-07T05:18:01Z host load 2.39 > 2, waiting
+2026-12-07T05:19:01Z host load { 1.10 2.42 2.81 }
+{"layout": "L1", "tile": 262144, "filters": "BitShuffle, Zstd(19)", "load_s": 18.414880841970444, "raw": 605015383, "metadata": 55238, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.525, "p95_ms": 3.63, "max_ms": 6.529}, "R2": {"n": 1000, "p50_ms": 2.741, "p95_ms": 3.084, "max_ms": 4.893}, "R3": {"n": 1000, "p50_ms": 8.066, "p95_ms": 8.961, "max_ms": 10.256}}
+2026-12-07T05:19:37Z host load 3.73 > 2, waiting
+2026-12-07T05:20:37Z host load { 1.73 2.52 2.82 }
+{"layout": "L1", "tile": 262144, "filters": "XOR, Zstd(19)", "load_s": 22.31728292698972, "raw": 608251632, "metadata": 55251, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.415, "p95_ms": 2.754, "max_ms": 3.518}, "R2": {"n": 1000, "p50_ms": 2.543, "p95_ms": 2.922, "max_ms": 5.014}, "R3": {"n": 1000, "p50_ms": 7.825, "p95_ms": 8.696, "max_ms": 9.729}}
+2026-12-07T05:21:17Z host load 4.70 > 2, waiting
+2026-12-07T05:22:17Z host load 2.95 > 2, waiting
+2026-12-07T05:23:17Z host load 2.20 > 2, waiting
+2026-12-07T05:24:17Z host load { 1.73 2.53 2.81 }
+{"layout": "L1", "tile": 262144, "filters": "ByteShuffle, Zstd(3)", "load_s": 2.911998125957325, "raw": 617126724, "metadata": 55266, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.269, "p95_ms": 2.528, "max_ms": 4.177}, "R2": {"n": 1000, "p50_ms": 2.683, "p95_ms": 3.022, "max_ms": 3.502}, "R3": {"n": 1000, "p50_ms": 7.848, "p95_ms": 8.476, "max_ms": 9.995}}
+2026-12-07T05:24:37Z host load 2.40 > 2, waiting
+2026-12-07T05:25:37Z host load { 1.53 2.34 2.71 }
+{"layout": "L2", "tile": 4096, "filters": "Zstd(19)", "load_s": 17.34738759114407, "raw": 373728873, "metadata": 3548635, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.397, "p95_ms": 1.574, "max_ms": 2.644}, "R2": {"n": 1000, "p50_ms": 2.384, "p95_ms": 2.619, "max_ms": 4.502}, "R3": {"n": 1000, "p50_ms": 6.671, "p95_ms": 7.37, "max_ms": 9.179}}
+2026-12-07T05:26:13Z host load 2.94 > 2, waiting
+2026-12-07T05:27:13Z host load { 1.53 2.26 2.65 }
+{"layout": "L2", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 16.70315338182263, "raw": 593408414, "metadata": 3555918, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.41, "p95_ms": 1.581, "max_ms": 2.104}, "R2": {"n": 1000, "p50_ms": 2.541, "p95_ms": 2.806, "max_ms": 4.284}, "R3": {"n": 1000, "p50_ms": 6.946, "p95_ms": 7.467, "max_ms": 8.374}}
+2026-12-07T05:27:48Z host load 3.73 > 2, waiting
+2026-12-07T05:28:48Z host load 2.34 > 2, waiting
+2026-12-07T05:29:48Z host load { 1.74 2.29 2.61 }
+{"layout": "L2", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 13.24257571483031, "raw": 605683038, "metadata": 3555703, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.414, "p95_ms": 1.583, "max_ms": 2.045}, "R2": {"n": 1000, "p50_ms": 2.539, "p95_ms": 2.786, "max_ms": 9.068}, "R3": {"n": 1000, "p50_ms": 6.943, "p95_ms": 7.589, "max_ms": 9.468}}
+2026-12-07T05:30:21Z host load 3.76 > 2, waiting
+2026-12-07T05:31:21Z host load 2.32 > 2, waiting
+2026-12-07T05:32:21Z host load { 1.98 2.29 2.57 }
+{"layout": "L2", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 13.736410215031356, "raw": 622304848, "metadata": 3555635, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.408, "p95_ms": 1.588, "max_ms": 4.647}, "R2": {"n": 1000, "p50_ms": 2.556, "p95_ms": 2.833, "max_ms": 3.393}, "R3": {"n": 1000, "p50_ms": 6.989, "p95_ms": 7.515, "max_ms": 8.676}}
+2026-12-07T05:32:53Z host load 3.11 > 2, waiting
+2026-12-07T05:33:53Z host load { 1.69 2.24 2.53 }
+{"layout": "L2", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 5.535637919092551, "raw": 620160169, "metadata": 3555618, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.397, "p95_ms": 1.57, "max_ms": 2.413}, "R2": {"n": 1000, "p50_ms": 2.488, "p95_ms": 2.731, "max_ms": 4.707}, "R3": {"n": 1000, "p50_ms": 6.822, "p95_ms": 7.316, "max_ms": 15.842}}
+2026-12-07T05:34:18Z host load 2.40 > 2, waiting
+2026-12-07T05:35:18Z host load 2.08 > 2, waiting
+2026-12-07T05:36:18Z host load { 1.15 2.00 2.40 }
+{"layout": "L2", "tile": 32768, "filters": "Zstd(19)", "load_s": 19.30756296799518, "raw": 315245027, "metadata": 2960338, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.456, "p95_ms": 1.692, "max_ms": 2.771}, "R2": {"n": 1000, "p50_ms": 2.082, "p95_ms": 2.277, "max_ms": 3.229}, "R3": {"n": 1000, "p50_ms": 5.532, "p95_ms": 6.014, "max_ms": 15.23}}
+2026-12-07T05:36:53Z host load 3.81 > 2, waiting
+2026-12-07T05:37:53Z host load { 1.68 2.21 2.46 }
+{"layout": "L2", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 15.61950921593234, "raw": 585698886, "metadata": 2963311, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.452, "p95_ms": 1.659, "max_ms": 1.967}, "R2": {"n": 1000, "p50_ms": 2.279, "p95_ms": 2.496, "max_ms": 3.363}, "R3": {"n": 1000, "p50_ms": 6.07, "p95_ms": 8.364, "max_ms": 13.187}}
+2026-12-07T05:38:27Z host load 3.23 > 2, waiting
+2026-12-07T05:39:27Z host load 2.06 > 2, waiting
+2026-12-07T05:40:27Z host load { 1.29 2.07 2.38 }
+{"layout": "L2", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 12.389498297823593, "raw": 603992983, "metadata": 2962478, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.434, "p95_ms": 1.611, "max_ms": 3.781}, "R2": {"n": 1000, "p50_ms": 2.244, "p95_ms": 2.489, "max_ms": 3.429}, "R3": {"n": 1000, "p50_ms": 5.872, "p95_ms": 6.515, "max_ms": 8.002}}
+2026-12-07T05:40:57Z host load { 1.82 2.12 2.39 }
+{"layout": "L2", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 14.593433922855183, "raw": 607324200, "metadata": 2963234, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.455, "p95_ms": 1.625, "max_ms": 2.125}, "R2": {"n": 1000, "p50_ms": 2.24, "p95_ms": 2.463, "max_ms": 4.034}, "R3": {"n": 1000, "p50_ms": 6.079, "p95_ms": 8.493, "max_ms": 13.559}}
+2026-12-07T05:41:29Z host load 4.91 > 2, waiting
+2026-12-07T05:42:29Z host load 2.03 > 2, waiting
+2026-12-07T05:43:29Z host load { 1.87 2.25 2.42 }
+{"layout": "L2", "tile": 32768, "filters": "ByteShuffle, Zstd(3)", "load_s": 5.04941487708129, "raw": 616338604, "metadata": 2962993, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.421, "p95_ms": 1.578, "max_ms": 2.206}, "R2": {"n": 1000, "p50_ms": 2.193, "p95_ms": 2.429, "max_ms": 3.393}, "R3": {"n": 1000, "p50_ms": 5.707, "p95_ms": 6.129, "max_ms": 9.205}}
+2026-12-07T05:43:51Z host load 2.55 > 2, waiting
+2026-12-07T05:44:51Z host load { 1.40 2.09 2.34 }
+{"layout": "L2", "tile": 262144, "filters": "Zstd(19)", "load_s": 18.85146242612973, "raw": 315244193, "metadata": 2877689, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 1.838, "p95_ms": 2.123, "max_ms": 2.884}, "R2": {"n": 1000, "p50_ms": 2.171, "p95_ms": 2.553, "max_ms": 3.013}, "R3": {"n": 1000, "p50_ms": 6.47, "p95_ms": 9.121, "max_ms": 14.078}}
+2026-12-07T05:45:28Z host load 3.87 > 2, waiting
+2026-12-07T05:46:28Z host load { 1.62 2.25 2.40 }
+{"layout": "L2", "tile": 262144, "filters": "ByteShuffle, Zstd(19)", "load_s": 15.489162424113601, "raw": 585696709, "metadata": 2880642, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.132, "p95_ms": 2.337, "max_ms": 5.245}, "R2": {"n": 1000, "p50_ms": 2.425, "p95_ms": 2.748, "max_ms": 3.307}, "R3": {"n": 1000, "p50_ms": 7.507, "p95_ms": 8.283, "max_ms": 15.07}}
+2026-12-07T05:47:03Z host load 3.64 > 2, waiting
+2026-12-07T05:48:03Z host load 2.39 > 2, waiting
+2026-12-07T05:49:03Z host load { 1.48 2.18 2.36 }
+{"layout": "L2", "tile": 262144, "filters": "BitShuffle, Zstd(19)", "load_s": 12.835230797994882, "raw": 603983758, "metadata": 2879921, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.196, "p95_ms": 3.246, "max_ms": 7.214}, "R2": {"n": 1000, "p50_ms": 2.426, "p95_ms": 2.862, "max_ms": 3.671}, "R3": {"n": 1000, "p50_ms": 7.29, "p95_ms": 9.219, "max_ms": 11.691}}
+2026-12-07T05:49:35Z host load 3.76 > 2, waiting
+2026-12-07T05:50:35Z host load { 1.92 2.31 2.40 }
+{"layout": "L2", "tile": 262144, "filters": "XOR, Zstd(19)", "load_s": 14.563368130940944, "raw": 607333705, "metadata": 2880457, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.039, "p95_ms": 2.266, "max_ms": 3.171}, "R2": {"n": 1000, "p50_ms": 2.316, "p95_ms": 2.658, "max_ms": 4.203}, "R3": {"n": 1000, "p50_ms": 7.429, "p95_ms": 7.949, "max_ms": 10.183}}
+2026-12-07T05:51:09Z host load 3.00 > 2, waiting
+2026-12-07T05:52:09Z host load { 1.68 2.27 2.39 }
+{"layout": "L2", "tile": 262144, "filters": "ByteShuffle, Zstd(3)", "load_s": 5.281779627082869, "raw": 616376652, "metadata": 2880415, "gate1_mismatches": [], "R1": {"n": 1000, "p50_ms": 2.289, "p95_ms": 3.557, "max_ms": 8.957}, "R2": {"n": 1000, "p50_ms": 2.39, "p95_ms": 2.782, "max_ms": 3.115}, "R3": {"n": 1000, "p50_ms": 7.352, "p95_ms": 8.498, "max_ms": 17.668}}
+2026-12-07T05:52:34Z 10 TDB-f Set B
+2026-12-07T05:52:34Z host load 2.09 > 2, waiting
+2026-12-07T05:53:34Z host load { 1.31 2.05 2.29 }
+{"layout": "L1", "tile": 4096, "filters": "Zstd(19)", "load_s": 347.92791219893843, "raw": 1252887872, "metadata": 2502792, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 19.258, "p95_ms": 21.707, "max_ms": 33.533}}
+2026-12-07T06:01:19Z host load 5.73 > 2, waiting
+2026-12-07T06:02:19Z host load 2.85 > 2, waiting
+2026-12-07T06:03:19Z host load { 1.97 4.09 3.72 }
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 246.11271394602954, "raw": 2944436385, "metadata": 2546069, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 24.921, "p95_ms": 27.73, "max_ms": 41.106}}
+2026-12-07T06:09:55Z host load 5.16 > 2, waiting
+2026-12-07T06:10:55Z host load 2.28 > 2, waiting
+2026-12-07T06:11:55Z host load { 1.39 3.69 3.96 }
+{"layout": "L1", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 111.09355604997836, "raw": 3082847947, "metadata": 2549358, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 20.348, "p95_ms": 23.17, "max_ms": 33.395}}
+2026-12-07T06:15:50Z host load 5.01 > 2, waiting
+2026-12-07T06:16:50Z host load 2.37 > 2, waiting
+2026-12-07T06:17:50Z host load { 1.69 3.60 4.00 }
+{"layout": "L1", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 230.07944648014382, "raw": 2555757390, "metadata": 2537921, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 20.32, "p95_ms": 23.197, "max_ms": 36.903}}
+2026-12-07T06:23:45Z host load 5.74 > 2, waiting
+2026-12-07T06:24:45Z host load 2.82 > 2, waiting
+2026-12-07T06:25:45Z host load { 1.58 4.09 4.40 }
+{"layout": "L1", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 22.11541363503784, "raw": 3035761712, "metadata": 2548205, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 22.327, "p95_ms": 25.427, "max_ms": 44.065}}
+2026-12-07T06:28:22Z host load 4.59 > 2, waiting
+2026-12-07T06:29:22Z host load 2.40 > 2, waiting
+2026-12-07T06:30:22Z host load 2.26 > 2, waiting
+2026-12-07T06:31:22Z host load { 1.84 3.16 3.94 }
+{"layout": "L1", "tile": 32768, "filters": "Zstd(19)", "load_s": 312.86100372695364, "raw": 1166307404, "metadata": 391816, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 16.489, "p95_ms": 18.29, "max_ms": 28.639}}
+2026-12-07T06:38:15Z host load 5.93 > 2, waiting
+2026-12-07T06:39:15Z host load 2.56 > 2, waiting
+2026-12-07T06:40:15Z host load 2.22 > 2, waiting
+2026-12-07T06:41:15Z host load { 1.46 4.26 4.81 }
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 191.00635375385173, "raw": 2901982915, "metadata": 393668, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 20.123, "p95_ms": 22.952, "max_ms": 38.16}}
+2026-12-07T06:46:28Z host load 5.30 > 2, waiting
+2026-12-07T06:47:28Z host load 2.91 > 2, waiting
+2026-12-07T06:48:28Z host load 2.18 > 2, waiting
+2026-12-07T06:49:28Z host load { 1.40 4.00 4.86 }
+{"layout": "L1", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 94.44090875098482, "raw": 3073469600, "metadata": 393684, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 19.058, "p95_ms": 21.699, "max_ms": 37.077}}
+2026-12-07T06:52:58Z host load 4.98 > 2, waiting
+2026-12-07T06:53:58Z host load 6.56 > 2, waiting
+2026-12-07T06:54:58Z host load 4.35 > 2, waiting
+2026-12-07T06:55:58Z host load 3.37 > 2, waiting
+2026-12-07T06:56:58Z host load 2.92 > 2, waiting
+2026-12-07T06:57:58Z host load 3.23 > 2, waiting
+2026-12-07T06:58:58Z host load 3.68 > 2, waiting
+2026-12-07T07:41:26Z host load 4.94 > 2, waiting
+2026-12-07T07:42:36Z host load 8.15 > 2, waiting
+2026-12-07T07:43:36Z host load 5.02 > 2, waiting
+2026-12-07T07:44:36Z host load 3.62 > 2, waiting
+2026-12-07T07:45:36Z host load 3.00 > 2, waiting
+2026-12-07T07:46:36Z host load 3.52 > 2, waiting
+2026-12-07T07:47:36Z host load 4.04 > 2, waiting
+2026-12-07T07:48:36Z host load 3.60 > 2, waiting
+2026-12-07T07:49:36Z host load 4.45 > 2, waiting
+2026-12-07T07:50:36Z host load 3.58 > 2, waiting
+2026-12-07T07:51:36Z host load 6.83 > 2, waiting
+2026-12-07T07:52:36Z host load 10.60 > 2, waiting
+2026-12-07T07:53:36Z host load 9.30 > 2, waiting
+2026-12-07T07:54:37Z host load 5.99 > 2, waiting
+2026-12-07T07:55:37Z host load 10.93 > 2, waiting
+2026-12-07T07:56:37Z host load 20.97 > 2, waiting
+2026-12-07T07:57:37Z host load 11.62 > 2, waiting
+2026-12-07T07:58:37Z host load 6.51 > 2, waiting
+2026-12-07T07:59:37Z host load 6.83 > 2, waiting
+2026-12-07T08:00:37Z host load 5.12 > 2, waiting
+2026-12-07T08:01:37Z host load 4.24 > 2, waiting
+2026-12-07T08:02:37Z host load 3.86 > 2, waiting
+2026-12-07T08:03:37Z host load 18.55 > 2, waiting
+2026-12-07T08:04:37Z host load 12.79 > 2, waiting
+2026-12-07T08:05:37Z host load 7.49 > 2, waiting
+2026-12-07T08:06:37Z host load 5.63 > 2, waiting
+2026-12-07T08:07:37Z host load 6.11 > 2, waiting
+2026-12-07T08:08:37Z host load 4.73 > 2, waiting
+2026-12-07T08:09:37Z host load 5.99 > 2, waiting
+2026-12-07T08:10:37Z host load 11.24 > 2, waiting
+2026-12-07T08:11:37Z host load 6.56 > 2, waiting
+2026-12-07T08:12:37Z host load 4.45 > 2, waiting
+2026-12-07T08:13:37Z host load 4.28 > 2, waiting
+2026-12-07T08:14:37Z host load 3.66 > 2, waiting
+2026-12-07T08:15:37Z host load 3.75 > 2, waiting
+2026-12-07T08:16:37Z host load 4.85 > 2, waiting
+2026-12-07T08:17:38Z host load 5.55 > 2, waiting
+2026-12-07T08:18:38Z host load 5.65 > 2, waiting
+2026-12-07T08:19:38Z host load 4.43 > 2, waiting
+2026-12-07T08:20:38Z host load 3.19 > 2, waiting
+2026-12-07T08:21:38Z host load 3.70 > 2, waiting
+2026-12-07T08:22:38Z host load 4.09 > 2, waiting
+2026-12-07T08:23:38Z host load 3.88 > 2, waiting
+2026-12-07T08:24:38Z host load 4.16 > 2, waiting
+2026-12-07T08:25:38Z host load 4.60 > 2, waiting
+2026-12-07T08:26:38Z host load 17.23 > 2, waiting
+2026-12-07T08:27:38Z host load 10.70 > 2, waiting
+2026-12-07T08:28:38Z host load 7.51 > 2, waiting
+2026-12-07T08:29:38Z host load 5.67 > 2, waiting
+2026-12-07T08:30:38Z host load 4.93 > 2, waiting
+2026-12-07T08:31:38Z host load 9.08 > 2, waiting
+2026-12-07T08:32:38Z host load 9.56 > 2, waiting
+2026-12-07T08:33:38Z host load 6.35 > 2, waiting
+2026-12-07T08:34:38Z host load 9.14 > 2, waiting
+2026-12-07T08:35:38Z host load 7.08 > 2, waiting
+2026-12-07T08:36:38Z host load 5.48 > 2, waiting
+2026-12-07T08:37:38Z host load 6.81 > 2, waiting
+2026-12-07T08:38:38Z host load 5.02 > 2, waiting
+2026-12-07T08:39:38Z host load 5.74 > 2, waiting
+2026-12-07T08:40:38Z host load 4.60 > 2, waiting
+2026-12-07T08:41:38Z host load 4.61 > 2, waiting
+2026-12-07T08:42:38Z host load 3.94 > 2, waiting
+2026-12-07T08:43:38Z host load 4.61 > 2, waiting
+2026-12-07T08:44:38Z host load 5.95 > 2, waiting
+2026-12-07T08:45:38Z host load 4.46 > 2, waiting
+2026-12-07T08:46:38Z host load 5.36 > 2, waiting
+2026-12-07T08:47:38Z host load 4.42 > 2, waiting
+2026-12-07T08:48:38Z host load 4.51 > 2, waiting
+2026-12-07T08:49:38Z host load 4.47 > 2, waiting
+2026-12-07T08:50:38Z host load 10.42 > 2, waiting
+2026-12-07T08:51:39Z host load 7.12 > 2, waiting
+2026-12-07T08:52:39Z host load 5.74 > 2, waiting
+2026-12-07T08:53:39Z host load 14.97 > 2, waiting
+2026-12-07T08:54:39Z host load 35.87 > 2, waiting
+2026-12-07T08:55:39Z host load 26.22 > 2, waiting
+2026-12-07T08:56:39Z host load 14.48 > 2, waiting
+2026-12-07T08:57:39Z host load 7.45 > 2, waiting
+2026-12-07T08:58:39Z host load 9.70 > 2, waiting
+2026-12-07T08:59:39Z host load 7.74 > 2, waiting
+2026-12-07T09:00:40Z host load 18.83 > 2, waiting
+2026-12-07T09:01:40Z host load 16.16 > 2, waiting
+2026-12-07T09:02:40Z host load 15.76 > 2, waiting
+2026-12-07T09:03:40Z host load 48.24 > 2, waiting
+2026-12-07T09:04:41Z host load 26.55 > 2, waiting
+2026-12-07T09:05:41Z host load 17.46 > 2, waiting
+2026-12-07T09:06:41Z host load 14.19 > 2, waiting
+2026-12-07T09:07:41Z host load 27.18 > 2, waiting
+2026-12-07T09:08:41Z host load 17.79 > 2, waiting
+2026-12-07T09:09:41Z host load 12.20 > 2, waiting
+2026-12-07T09:10:41Z host load 9.81 > 2, waiting
+2026-12-07T09:11:41Z host load 6.65 > 2, waiting
+2026-12-07T09:12:41Z host load 6.82 > 2, waiting
+2026-12-07T09:13:41Z host load 6.50 > 2, waiting
+2026-12-07T09:14:41Z host load 8.65 > 2, waiting
+2026-12-07T09:15:41Z host load 10.03 > 2, waiting
+2026-12-07T09:16:41Z host load 8.72 > 2, waiting
+2026-12-07T09:17:41Z host load 8.09 > 2, waiting
+2026-12-07T09:18:41Z host load 8.80 > 2, waiting
+2026-12-07T09:19:41Z host load 13.17 > 2, waiting
+2026-12-07T09:20:41Z host load 9.09 > 2, waiting
+2026-12-07T09:21:43Z host load 11.69 > 2, waiting
+2026-12-07T09:22:44Z host load 43.22 > 2, waiting
+2026-12-07T09:23:44Z host load 37.05 > 2, waiting
+2026-12-07T09:24:46Z host load 30.25 > 2, waiting
+2026-12-07T09:25:46Z host load 28.07 > 2, waiting
+2026-12-07T09:26:46Z host load 16.07 > 2, waiting
+2026-12-07T09:27:46Z host load 11.62 > 2, waiting
+2026-12-07T09:28:46Z host load 9.36 > 2, waiting
+2026-12-07T09:29:46Z host load 7.81 > 2, waiting
+2026-12-07T09:30:46Z host load 8.84 > 2, waiting
+2026-12-07T09:31:46Z host load 10.13 > 2, waiting
+2026-12-07T09:32:46Z host load 8.30 > 2, waiting
+2026-12-07T09:33:46Z host load 8.39 > 2, waiting
+2026-12-07T09:34:46Z host load 10.97 > 2, waiting
+2026-12-07T09:35:46Z host load 9.09 > 2, waiting
+2026-12-07T09:36:46Z host load 10.56 > 2, waiting
+2026-12-07T09:37:46Z host load 9.04 > 2, waiting
+2026-12-07T09:38:46Z host load 6.75 > 2, waiting
+2026-12-07T09:39:46Z host load 8.12 > 2, waiting
+2026-12-07T09:40:46Z host load 6.66 > 2, waiting
+2026-12-07T09:41:47Z host load 8.02 > 2, waiting
+2026-12-07T09:42:47Z host load 12.04 > 2, waiting
+2026-12-07T09:43:47Z host load 11.58 > 2, waiting
+2026-12-07T09:44:47Z host load 9.00 > 2, waiting
+2026-12-07T09:45:47Z host load 7.28 > 2, waiting
+2026-12-07T09:46:47Z host load 6.84 > 2, waiting
+2026-12-07T09:47:47Z host load 9.44 > 2, waiting
+2026-12-07T09:48:47Z host load 20.88 > 2, waiting
+2026-12-07T09:49:47Z host load 20.00 > 2, waiting
+2026-12-07T09:50:48Z host load 31.09 > 2, waiting
+2026-12-07T09:51:50Z host load 24.80 > 2, waiting
+2026-12-07T09:52:50Z host load 20.19 > 2, waiting
+2026-12-07T09:53:50Z host load 12.17 > 2, waiting
+2026-12-07T09:54:50Z host load 10.03 > 2, waiting
+2026-12-07T09:55:51Z host load 30.54 > 2, waiting
+2026-12-07T09:56:51Z host load 20.94 > 2, waiting
+2026-12-07T09:57:51Z host load 26.30 > 2, waiting
+2026-12-07T09:58:51Z host load 16.36 > 2, waiting
+2026-12-07T09:59:51Z host load 13.11 > 2, waiting
+2026-12-07T10:00:51Z host load 12.48 > 2, waiting
+2026-12-07T10:01:51Z host load 12.91 > 2, waiting
+2026-12-07T10:02:51Z host load 10.03 > 2, waiting
+2026-12-07T10:03:51Z host load 7.93 > 2, waiting
+2026-12-07T10:04:51Z host load 8.61 > 2, waiting
+2026-12-07T10:05:51Z host load 8.27 > 2, waiting
+2026-12-07T10:06:51Z host load 7.88 > 2, waiting
+2026-12-07T10:07:51Z host load 8.59 > 2, waiting
+2026-12-07T10:08:51Z host load 7.12 > 2, waiting
+2026-12-07T10:09:51Z host load 7.04 > 2, waiting
+2026-12-07T10:10:51Z host load 6.76 > 2, waiting
+2026-12-07T10:11:52Z host load 8.71 > 2, waiting
+2026-12-07T10:12:52Z host load 10.50 > 2, waiting
+2026-12-07T10:13:52Z host load 24.89 > 2, waiting
+2026-12-07T10:14:53Z host load 39.09 > 2, waiting
+2026-12-07T10:15:53Z host load 35.99 > 2, waiting
+2026-12-07T10:16:53Z host load 35.28 > 2, waiting
+2026-12-07T10:17:53Z host load 22.50 > 2, waiting
+2026-12-07T10:18:53Z host load 15.25 > 2, waiting
+2026-12-07T10:19:53Z host load 13.55 > 2, waiting
+2026-12-07T10:20:53Z host load 12.62 > 2, waiting
+2026-12-07T10:21:53Z host load 13.08 > 2, waiting
+2026-12-07T10:22:53Z host load 16.49 > 2, waiting
+2026-12-07T10:23:56Z host load 19.91 > 2, waiting
+2026-12-07T10:24:56Z host load 23.19 > 2, waiting
+2026-12-07T10:25:56Z host load 22.29 > 2, waiting
+2026-12-07T10:26:57Z host load 26.78 > 2, waiting
+2026-12-07T10:27:57Z host load 14.27 > 2, waiting
+2026-12-07T10:28:57Z host load 9.92 > 2, waiting
+2026-12-07T10:29:57Z host load 7.40 > 2, waiting
+2026-12-07T10:30:57Z host load 11.05 > 2, waiting
+2026-12-07T10:31:57Z host load 10.84 > 2, waiting
+2026-12-07T10:32:57Z host load 18.67 > 2, waiting
+2026-12-07T10:33:58Z host load 24.75 > 2, waiting
+2026-12-07T10:34:58Z host load 29.13 > 2, waiting
+2026-12-07T10:35:58Z host load 18.95 > 2, waiting
+2026-12-07T10:36:58Z host load 17.65 > 2, waiting
+2026-12-07T10:37:59Z host load 19.54 > 2, waiting
+2026-12-07T10:38:59Z host load 28.60 > 2, waiting
+2026-12-07T10:39:59Z host load 18.34 > 2, waiting
+2026-12-07T10:40:59Z host load 16.89 > 2, waiting
+2026-12-07T10:41:59Z host load 13.84 > 2, waiting
+2026-12-07T10:42:59Z host load 32.14 > 2, waiting
+2026-12-07T10:44:00Z host load 31.90 > 2, waiting
+2026-12-07T10:45:00Z host load 28.36 > 2, waiting
+2026-12-07T10:46:02Z host load 41.89 > 2, waiting
+2026-12-07T10:47:02Z host load 38.26 > 2, waiting
+2026-12-07T10:48:02Z host load 35.93 > 2, waiting
+2026-12-07T10:49:03Z host load 30.77 > 2, waiting
+2026-12-07T10:50:03Z host load 19.44 > 2, waiting
+2026-12-07T10:51:03Z host load 17.02 > 2, waiting
+2026-12-07T10:52:03Z host load 21.36 > 2, waiting
+2026-12-07T10:53:03Z host load 48.61 > 2, waiting
+2026-12-07T10:54:03Z host load 38.64 > 2, waiting
+2026-12-07T10:55:03Z host load 58.35 > 2, waiting
+2026-12-07T10:56:03Z host load 41.76 > 2, waiting
+2026-12-07T10:57:04Z host load 63.14 > 2, waiting
+2026-12-07T10:58:05Z host load 42.47 > 2, waiting
+2026-12-07T10:59:05Z host load 33.40 > 2, waiting
+2026-12-07T11:00:05Z host load 21.64 > 2, waiting
+2026-12-07T11:01:05Z host load 71.91 > 2, waiting
+2026-12-07T11:02:05Z host load 39.11 > 2, waiting
+2026-12-07T11:03:05Z host load 29.04 > 2, waiting
+2026-12-07T11:04:05Z host load 23.04 > 2, waiting
+2026-12-07T11:05:07Z host load 25.55 > 2, waiting
+2026-12-07T11:06:07Z host load 26.04 > 2, waiting
+2026-12-07T11:07:07Z host load 18.24 > 2, waiting
+2026-12-07T11:08:07Z host load 15.23 > 2, waiting
+2026-12-07T11:09:07Z host load 13.51 > 2, waiting
+2026-12-07T11:10:07Z host load 9.83 > 2, waiting
+2026-12-07T11:11:07Z host load 6.16 > 2, waiting
+2026-12-07T11:12:07Z host load 4.26 > 2, waiting
+2026-12-07T11:13:07Z host load 5.16 > 2, waiting
+2026-12-07T11:14:07Z host load 7.92 > 2, waiting
+2026-12-07T11:15:08Z host load 7.24 > 2, waiting
+2026-12-07T11:16:08Z host load 9.03 > 2, waiting
+2026-12-07T11:17:08Z host load 5.52 > 2, waiting
+2026-12-07T11:18:08Z host load 6.83 > 2, waiting
+2026-12-07T11:19:08Z host load 3.98 > 2, waiting
+2026-12-07T11:20:08Z host load 6.68 > 2, waiting
+2026-12-07T11:21:08Z host load 4.70 > 2, waiting
+2026-12-07T11:22:08Z host load 4.27 > 2, waiting
+2026-12-07T11:23:08Z host load 4.48 > 2, waiting
+2026-12-07T11:24:08Z host load 4.29 > 2, waiting
+2026-12-07T11:25:08Z host load 3.54 > 2, waiting
+2026-12-07T11:26:08Z host load 4.20 > 2, waiting
+2026-12-07T11:27:08Z host load 3.42 > 2, waiting
+2026-12-07T11:28:08Z host load 3.82 > 2, waiting
+2026-12-07T11:29:08Z host load 5.67 > 2, waiting
+2026-12-07T11:30:08Z host load 10.25 > 2, waiting
+2026-12-07T11:31:08Z host load 5.21 > 2, waiting
+2026-12-07T11:32:08Z host load 4.79 > 2, waiting
+2026-12-07T11:33:08Z host load 4.01 > 2, waiting
+2026-12-07T11:34:08Z host load 8.26 > 2, waiting
+2026-12-07T11:35:08Z host load 10.12 > 2, waiting
+2026-12-07T11:36:08Z host load 9.05 > 2, waiting
+2026-12-07T11:37:08Z host load 9.33 > 2, waiting
+2026-12-07T11:38:08Z host load 10.05 > 2, waiting
+2026-12-07T11:39:08Z host load 8.44 > 2, waiting
+2026-12-07T11:40:08Z host load 8.00 > 2, waiting
+2026-12-07T11:41:08Z host load 8.56 > 2, waiting
+2026-12-07T11:42:11Z host load 19.91 > 2, waiting
+2026-12-07T11:43:12Z host load 34.69 > 2, waiting
+2026-12-07T11:44:12Z host load 20.24 > 2, waiting
+2026-12-07T11:45:12Z host load 13.59 > 2, waiting
+2026-12-07T11:46:12Z host load 19.44 > 2, waiting
+2026-12-07T11:47:12Z host load 14.30 > 2, waiting
+2026-12-07T11:48:12Z host load 11.06 > 2, waiting
+2026-12-07T11:49:12Z host load 27.74 > 2, waiting
+2026-12-07T11:50:12Z host load 21.38 > 2, waiting
+2026-12-07T11:51:12Z host load 14.86 > 2, waiting
+2026-12-07T11:52:12Z host load 13.23 > 2, waiting
+2026-12-07T11:53:12Z host load 9.70 > 2, waiting
+2026-12-07T11:54:12Z host load 11.39 > 2, waiting
+2026-12-07T11:55:12Z host load 10.18 > 2, waiting
+2026-12-07T11:56:13Z host load 8.81 > 2, waiting
+2026-12-07T11:57:13Z host load 8.95 > 2, waiting
+2026-12-07T11:58:13Z host load 7.65 > 2, waiting
+2026-12-07T11:59:13Z host load 8.05 > 2, waiting
+2026-12-07T12:00:13Z host load 7.48 > 2, waiting
+2026-12-07T12:01:13Z host load 6.76 > 2, waiting
+2026-12-07T12:02:13Z host load 8.27 > 2, waiting
+2026-12-07T12:03:13Z host load 7.66 > 2, waiting
+2026-12-07T12:04:13Z host load 7.68 > 2, waiting
+2026-12-07T12:05:13Z host load 7.30 > 2, waiting
+2026-12-07T12:06:13Z host load 7.48 > 2, waiting
+2026-12-07T12:07:13Z host load 9.26 > 2, waiting
+2026-12-07T12:08:13Z host load 5.54 > 2, waiting
+2026-12-07T12:09:13Z host load 11.09 > 2, waiting
+2026-12-07T12:10:13Z host load 12.48 > 2, waiting
+2026-12-07T12:11:13Z host load 20.99 > 2, waiting
+2026-12-07T12:12:13Z host load 15.92 > 2, waiting
+2026-12-07T12:13:13Z host load 10.76 > 2, waiting
+2026-12-07T12:14:13Z host load 9.13 > 2, waiting
+2026-12-07T12:15:13Z host load 8.25 > 2, waiting
+2026-12-07T12:16:13Z host load 13.18 > 2, waiting
+2026-12-07T12:17:13Z host load 9.92 > 2, waiting
+2026-12-07T12:18:13Z host load 9.12 > 2, waiting
+2026-12-07T12:19:13Z host load 10.24 > 2, waiting
+2026-12-07T12:20:13Z host load 9.10 > 2, waiting
+2026-12-07T12:21:14Z host load 10.14 > 2, waiting
+2026-12-07T12:22:14Z host load 10.68 > 2, waiting
+2026-12-07T12:23:14Z host load 8.89 > 2, waiting
+2026-12-07T12:24:14Z host load 7.65 > 2, waiting
+2026-12-07T12:25:14Z host load 6.35 > 2, waiting
+2026-12-07T12:26:14Z host load 7.40 > 2, waiting
+2026-12-07T12:27:14Z host load 6.87 > 2, waiting
+2026-12-07T12:28:14Z host load 23.69 > 2, waiting
+2026-12-07T12:29:14Z host load 18.55 > 2, waiting
+2026-12-07T12:30:14Z host load 20.28 > 2, waiting
+2026-12-07T12:31:14Z host load 16.81 > 2, waiting
+2026-12-07T12:32:14Z host load 9.40 > 2, waiting
+2026-12-07T12:33:14Z host load 23.57 > 2, waiting
+2026-12-07T12:34:14Z host load 18.40 > 2, waiting
+2026-12-07T12:35:16Z host load 42.65 > 2, waiting
+2026-12-07T12:36:16Z host load 28.34 > 2, waiting
+2026-12-07T12:37:16Z host load 25.53 > 2, waiting
+2026-12-07T12:38:16Z host load 29.44 > 2, waiting
+2026-12-07T12:39:16Z host load 34.00 > 2, waiting
+2026-12-07T12:40:16Z host load 32.39 > 2, waiting
+2026-12-07T12:41:16Z host load 18.31 > 2, waiting
+2026-12-07T12:42:16Z host load 15.26 > 2, waiting
+2026-12-07T12:43:17Z host load 21.96 > 2, waiting
+2026-12-07T12:44:18Z host load 31.13 > 2, waiting
+2026-12-07T12:45:18Z host load 23.04 > 2, waiting
+2026-12-07T12:46:18Z host load 24.42 > 2, waiting
+2026-12-07T12:47:18Z host load 17.97 > 2, waiting
+2026-12-07T12:48:18Z host load 16.88 > 2, waiting
+2026-12-07T12:49:18Z host load 16.04 > 2, waiting
+2026-12-07T12:50:18Z host load 11.74 > 2, waiting
+2026-12-07T12:51:18Z host load 10.35 > 2, waiting
+2026-12-07T12:52:19Z host load 8.17 > 2, waiting
+2026-12-07T12:53:19Z host load 34.68 > 2, waiting
+2026-12-07T12:54:19Z host load 20.53 > 2, waiting
+2026-12-07T12:55:19Z host load 9.94 > 2, waiting
+2026-12-07T12:56:19Z host load 5.08 > 2, waiting
+2026-12-07T12:57:19Z host load 3.46 > 2, waiting
+2026-12-07T12:58:19Z host load 4.95 > 2, waiting
+2026-12-07T12:59:19Z host load 3.88 > 2, waiting
+2026-12-07T13:00:19Z host load 3.90 > 2, waiting
+2026-12-07T13:01:19Z host load 32.68 > 2, waiting
+2026-12-07T13:02:19Z host load 35.66 > 2, waiting
+2026-12-07T13:03:19Z host load 29.65 > 2, waiting
+2026-12-07T13:04:19Z host load 19.22 > 2, waiting
+2026-12-07T13:05:19Z host load 13.06 > 2, waiting
+2026-12-07T13:06:19Z host load 9.49 > 2, waiting
+2026-12-07T13:07:19Z host load 9.60 > 2, waiting
+2026-12-07T13:08:19Z host load 7.41 > 2, waiting
+2026-12-07T13:09:19Z host load 7.95 > 2, waiting
+2026-12-07T13:10:19Z host load 6.42 > 2, waiting
+2026-12-07T13:11:19Z host load 7.18 > 2, waiting
+2026-12-07T13:12:19Z host load 7.39 > 2, waiting
+2026-12-07T13:13:19Z host load 4.16 > 2, waiting
+2026-12-07T13:14:19Z host load 3.40 > 2, waiting
+2026-12-07T13:15:19Z host load 42.18 > 2, waiting
+2026-12-07T13:16:19Z host load 47.62 > 2, waiting
+2026-12-07T13:17:19Z host load 47.64 > 2, waiting
+2026-12-07T13:18:19Z host load 19.33 > 2, waiting
+2026-12-07T13:19:19Z host load 58.07 > 2, waiting
+2026-12-07T13:20:19Z host load 51.35 > 2, waiting
+2026-12-07T13:21:19Z host load 33.42 > 2, waiting
+2026-12-07T13:22:19Z host load 17.51 > 2, waiting
+2026-12-07T13:23:19Z host load 8.40 > 2, waiting
+2026-12-07T13:24:19Z host load 4.20 > 2, waiting
+2026-12-07T13:25:19Z host load 2.25 > 2, waiting
+2026-12-07T13:26:19Z host load { 1.17 14.00 18.23 }
+{"layout": "L1", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 217.17818022402935, "raw": 2332507293, "metadata": 393594, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 39.555, "p95_ms": 77.793, "max_ms": 481.906}}
+2026-12-07T13:33:48Z host load 18.27 > 2, waiting
+2026-12-07T13:34:48Z host load 11.80 > 2, waiting
+2026-12-07T13:35:48Z host load 9.83 > 2, waiting
+2026-12-07T13:36:48Z host load 9.44 > 2, waiting
+2026-12-07T13:37:48Z host load 11.19 > 2, waiting
+2026-12-07T13:38:48Z host load 20.88 > 2, waiting
+2026-12-07T13:39:48Z host load 16.93 > 2, waiting
+2026-12-07T13:40:49Z host load 31.75 > 2, waiting
+2026-12-07T13:41:49Z host load 37.00 > 2, waiting
+2026-12-07T13:42:49Z host load 26.68 > 2, waiting
+2026-12-07T13:43:49Z host load 16.16 > 2, waiting
+2026-12-07T13:44:49Z host load 12.69 > 2, waiting
+2026-12-07T13:45:49Z host load 12.01 > 2, waiting
+2026-12-07T13:46:49Z host load 9.47 > 2, waiting
+2026-12-07T13:47:49Z host load 8.75 > 2, waiting
+2026-12-07T13:48:49Z host load 6.88 > 2, waiting
+2026-12-07T13:49:49Z host load 13.91 > 2, waiting
+2026-12-07T13:50:49Z host load 14.18 > 2, waiting
+2026-12-07T13:51:50Z host load 10.38 > 2, waiting
+2026-12-07T13:52:50Z host load 8.98 > 2, waiting
+2026-12-07T13:53:50Z host load 9.13 > 2, waiting
+2026-12-07T14:12:41Z host load 12.83 > 2, waiting
+2026-12-07T14:22:01Z host load 25.48 > 2, waiting
+2026-12-07T14:23:01Z host load 14.30 > 2, waiting
+2026-12-07T14:24:01Z host load 8.94 > 2, waiting
+2026-12-07T14:25:01Z host load 6.77 > 2, waiting
+2026-12-07T14:26:01Z host load 7.12 > 2, waiting
+2026-12-07T14:27:01Z host load 6.53 > 2, waiting
+2026-12-07T14:28:01Z host load 7.37 > 2, waiting
+2026-12-07T14:29:01Z host load 7.69 > 2, waiting
+2026-12-07T14:30:01Z host load 11.04 > 2, waiting
+2026-12-07T14:31:01Z host load 7.93 > 2, waiting
+2026-12-07T14:32:01Z host load 4.08 > 2, waiting
+2026-12-07T14:33:01Z host load 3.61 > 2, waiting
+2026-12-07T14:34:01Z host load 12.00 > 2, waiting
+2026-12-07T14:35:01Z host load 18.63 > 2, waiting
+2026-12-07T14:36:01Z host load 11.08 > 2, waiting
+2026-12-07T14:37:01Z host load 6.54 > 2, waiting
+2026-12-07T14:38:01Z host load 4.55 > 2, waiting
+2026-12-07T14:39:01Z host load 4.19 > 2, waiting
+2026-12-07T14:40:01Z host load 17.22 > 2, waiting
+2026-12-07T14:41:01Z host load 13.27 > 2, waiting
+2026-12-07T14:42:01Z host load 9.11 > 2, waiting
+2026-12-07T14:43:01Z host load 5.45 > 2, waiting
+2026-12-07T14:44:01Z host load 3.32 > 2, waiting
+2026-12-07T14:45:01Z host load 2.15 > 2, waiting
+2026-12-07T14:46:01Z host load 3.97 > 2, waiting
+2026-12-07T14:47:01Z host load 4.52 > 2, waiting
+2026-12-07T14:48:01Z host load 3.75 > 2, waiting
+2026-12-07T14:49:02Z host load 2.14 > 2, waiting
+2026-12-07T14:50:02Z host load { 1.68 4.25 7.61 }
+{"layout": "L1", "tile": 32768, "filters": "ByteShuffle, Zstd(3)", "load_s": 11.955340046901256, "raw": 3020596011, "metadata": 393683, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 20.228, "p95_ms": 23.032, "max_ms": 35.797}}
+2026-12-07T14:52:19Z host load 5.69 > 2, waiting
+2026-12-07T14:53:19Z host load 3.07 > 2, waiting
+2026-12-07T14:54:19Z host load 2.05 > 2, waiting
+2026-12-07T14:55:19Z host load { 1.57 3.30 6.21 }
+{"layout": "L1", "tile": 262144, "filters": "Zstd(19)", "load_s": 300.96372176194564, "raw": 1169362764, "metadata": 69483, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 21.428, "p95_ms": 24.125, "max_ms": 36.465}}
+2026-12-07T15:02:25Z host load 7.08 > 2, waiting
+2026-12-07T15:03:25Z host load 4.69 > 2, waiting
+2026-12-07T15:04:25Z host load 3.18 > 2, waiting
+2026-12-07T15:05:25Z host load 2.68 > 2, waiting
+2026-12-07T15:06:25Z host load { 1.86 4.33 5.89 }
+{"layout": "L1", "tile": 262144, "filters": "ByteShuffle, Zstd(19)", "load_s": 191.41676271194592, "raw": 2906526275, "metadata": 69736, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 26.435, "p95_ms": 30.201, "max_ms": 47.055}}
+2026-12-07T15:12:09Z host load 5.17 > 2, waiting
+2026-12-07T15:13:09Z host load 3.10 > 2, waiting
+2026-12-07T15:14:09Z host load { 1.74 4.28 5.56 }
+{"layout": "L1", "tile": 262144, "filters": "BitShuffle, Zstd(19)", "load_s": 98.12686021113768, "raw": 3078548640, "metadata": 69761, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 26.647, "p95_ms": 30.467, "max_ms": 42.736}}
+2026-12-07T15:18:21Z host load 5.43 > 2, waiting
+2026-12-07T15:19:21Z host load 3.17 > 2, waiting
+2026-12-07T15:20:21Z host load 2.39 > 2, waiting
+2026-12-07T15:21:21Z host load { 1.94 3.83 5.08 }
+{"layout": "L1", "tile": 262144, "filters": "XOR, Zstd(19)", "load_s": 207.90938272001222, "raw": 2337110173, "metadata": 69680, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 25.897, "p95_ms": 29.755, "max_ms": 55.275}}
+2026-12-07T15:27:19Z host load 7.14 > 2, waiting
+2026-12-07T15:28:19Z host load 3.87 > 2, waiting
+2026-12-07T15:29:19Z host load 2.56 > 2, waiting
+2026-12-07T15:30:19Z host load 2.36 > 2, waiting
+2026-12-07T15:31:19Z host load 2.55 > 2, waiting
+2026-12-07T15:32:19Z host load { 1.78 3.75 4.94 }
+{"layout": "L1", "tile": 262144, "filters": "ByteShuffle, Zstd(3)", "load_s": 11.604862296953797, "raw": 3025258411, "metadata": 69734, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 25.948, "p95_ms": 29.044, "max_ms": 43.486}}
+2026-12-07T15:35:01Z host load 3.75 > 2, waiting
+2026-12-07T15:36:01Z host load 2.44 > 2, waiting
+2026-12-07T15:37:01Z host load { 1.47 3.14 4.39 }
+{"layout": "L2", "tile": 4096, "filters": "Zstd(19)", "load_s": 144.015994023066, "raw": 1251424762, "metadata": 12216797, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 54.984, "p95_ms": 144.619, "max_ms": 369.976}}
+2026-12-07T15:46:24Z host load 5.43 > 2, waiting
+2026-12-07T15:47:24Z host load 11.61 > 2, waiting
+2026-12-07T15:48:25Z host load 15.42 > 2, waiting
+2026-12-07T15:49:26Z host load 21.82 > 2, waiting
+2026-12-07T15:50:26Z host load 14.11 > 2, waiting
+2026-12-07T15:51:26Z host load 9.90 > 2, waiting
+2026-12-07T15:52:26Z host load 9.83 > 2, waiting
+2026-12-07T15:53:26Z host load 10.47 > 2, waiting
+2026-12-07T15:54:26Z host load 10.70 > 2, waiting
+2026-12-07T15:55:26Z host load 10.44 > 2, waiting
+2026-12-07T15:56:26Z host load 10.23 > 2, waiting
+2026-12-07T15:57:26Z host load 7.57 > 2, waiting
+2026-12-07T15:58:26Z host load 5.78 > 2, waiting
+2026-12-07T15:59:26Z host load 4.09 > 2, waiting
+2026-12-07T16:00:26Z host load 10.71 > 2, waiting
+2026-12-07T16:01:26Z host load 5.27 > 2, waiting
+2026-12-07T16:02:26Z host load 3.02 > 2, waiting
+2026-12-07T16:03:26Z host load 8.73 > 2, waiting
+2026-12-07T16:04:26Z host load 5.41 > 2, waiting
+2026-12-07T16:05:26Z host load 3.88 > 2, waiting
+2026-12-07T16:06:26Z host load 17.65 > 2, waiting
+2026-12-07T16:07:26Z host load 7.73 > 2, waiting
+2026-12-07T16:08:26Z host load 5.11 > 2, waiting
+2026-12-07T16:09:26Z host load 5.78 > 2, waiting
+2026-12-07T16:10:26Z host load 3.65 > 2, waiting
+2026-12-07T16:11:26Z host load 3.19 > 2, waiting
+2026-12-07T16:12:26Z host load 3.03 > 2, waiting
+2026-12-07T16:13:26Z host load 9.79 > 2, waiting
+2026-12-07T16:14:26Z host load 9.24 > 2, waiting
+2026-12-07T16:15:26Z host load 5.46 > 2, waiting
+2026-12-07T16:16:26Z host load 7.04 > 2, waiting
+2026-12-07T16:17:26Z host load 24.39 > 2, waiting
+2026-12-07T16:18:26Z host load 16.12 > 2, waiting
+2026-12-07T16:19:26Z host load 8.37 > 2, waiting
+2026-12-07T16:20:26Z host load 7.61 > 2, waiting
+2026-12-07T16:21:26Z host load 4.40 > 2, waiting
+2026-12-07T16:22:26Z host load 3.96 > 2, waiting
+2026-12-07T16:23:27Z host load 5.06 > 2, waiting
+2026-12-07T16:24:27Z host load 3.72 > 2, waiting
+2026-12-07T16:25:27Z host load 10.87 > 2, waiting
+2026-12-07T16:26:27Z host load 9.81 > 2, waiting
+2026-12-07T16:27:27Z host load 9.22 > 2, waiting
+2026-12-07T16:28:27Z host load 8.13 > 2, waiting
+2026-12-07T16:29:27Z host load 11.81 > 2, waiting
+2026-12-07T16:30:27Z host load 12.40 > 2, waiting
+2026-12-07T16:31:27Z host load 7.64 > 2, waiting
+2026-12-07T16:32:27Z host load 4.53 > 2, waiting
+2026-12-07T16:33:27Z host load 3.88 > 2, waiting
+2026-12-07T16:34:27Z host load 4.14 > 2, waiting
+2026-12-07T16:35:27Z host load 4.85 > 2, waiting
+2026-12-07T16:36:27Z host load 5.57 > 2, waiting
+2026-12-07T16:37:27Z host load 3.26 > 2, waiting
+2026-12-07T16:38:27Z host load 3.79 > 2, waiting
+2026-12-07T16:39:27Z host load 3.94 > 2, waiting
+2026-12-07T16:40:27Z host load 7.82 > 2, waiting
+2026-12-07T16:41:27Z host load 8.49 > 2, waiting
+2026-12-07T16:42:27Z host load 8.95 > 2, waiting
+2026-12-07T16:43:27Z host load 8.38 > 2, waiting
+2026-12-07T16:44:27Z host load 8.33 > 2, waiting
+2026-12-07T16:45:27Z host load 7.10 > 2, waiting
+2026-12-07T16:46:27Z host load 5.12 > 2, waiting
+2026-12-07T16:47:27Z host load 11.92 > 2, waiting
+2026-12-07T16:48:27Z host load 11.16 > 2, waiting
+2026-12-07T16:49:27Z host load 11.05 > 2, waiting
+2026-12-07T16:50:27Z host load 12.06 > 2, waiting
+2026-12-07T16:51:27Z host load 12.38 > 2, waiting
+2026-12-07T16:52:28Z host load 18.47 > 2, waiting
+2026-12-07T16:53:28Z host load 8.93 > 2, waiting
+2026-12-07T16:54:28Z host load 7.21 > 2, waiting
+2026-12-07T16:55:28Z host load 3.88 > 2, waiting
+2026-12-07T16:56:28Z host load 3.07 > 2, waiting
+2026-12-07T16:57:28Z host load 2.41 > 2, waiting
+2026-12-07T16:58:28Z host load { 1.73 5.44 7.08 }
+{"layout": "L2", "tile": 4096, "filters": "ByteShuffle, Zstd(19)", "load_s": 107.99950750800781, "raw": 2942291737, "metadata": 12263386, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 29.134, "p95_ms": 65.106, "max_ms": 83.299}}
+2026-12-07T17:04:24Z host load 4.48 > 2, waiting
+2026-12-07T17:05:24Z host load 2.90 > 2, waiting
+2026-12-07T17:06:25Z host load 2.41 > 2, waiting
+2026-12-07T17:07:25Z host load { 1.51 3.66 5.62 }
+{"layout": "L2", "tile": 4096, "filters": "BitShuffle, Zstd(19)", "load_s": 66.23633369710296, "raw": 3080661139, "metadata": 12264684, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 27.993, "p95_ms": 69.968, "max_ms": 100.568}}
+2026-12-07T17:12:34Z host load 3.54 > 2, waiting
+2026-12-07T17:13:34Z host load { 1.94 3.39 4.90 }
+{"layout": "L2", "tile": 4096, "filters": "XOR, Zstd(19)", "load_s": 100.72499292111024, "raw": 2553620182, "metadata": 12252685, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 28.214, "p95_ms": 64.016, "max_ms": 97.788}}
+2026-12-07T17:19:14Z host load 3.59 > 2, waiting
+2026-12-07T17:20:14Z host load 2.46 > 2, waiting
+2026-12-07T17:21:14Z host load { 1.58 3.34 4.51 }
+{"layout": "L2", "tile": 4096, "filters": "ByteShuffle, Zstd(3)", "load_s": 22.18648309400305, "raw": 3033587725, "metadata": 12263162, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 65.009, "p95_ms": 177.39, "max_ms": 1081.615}}
+2026-12-07T17:29:45Z host load 26.90 > 2, waiting
+2026-12-07T17:30:45Z host load 27.23 > 2, waiting
+2026-12-07T17:31:45Z host load 28.03 > 2, waiting
+2026-12-07T17:32:45Z host load 15.74 > 2, waiting
+2026-12-07T17:33:45Z host load 8.63 > 2, waiting
+2026-12-07T17:34:46Z host load 8.00 > 2, waiting
+2026-12-07T17:35:46Z host load 6.36 > 2, waiting
+2026-12-07T17:36:46Z host load 6.80 > 2, waiting
+2026-12-07T17:37:46Z host load 7.77 > 2, waiting
+2026-12-07T17:38:46Z host load 6.42 > 2, waiting
+2026-12-07T17:39:46Z host load 7.96 > 2, waiting
+2026-12-07T17:40:46Z host load 9.80 > 2, waiting
+2026-12-07T17:41:46Z host load 8.59 > 2, waiting
+2026-12-07T17:42:46Z host load 9.20 > 2, waiting
+2026-12-07T17:43:46Z host load 7.91 > 2, waiting
+2026-12-07T17:44:46Z host load 10.11 > 2, waiting
+2026-12-07T17:45:46Z host load 8.89 > 2, waiting
+2026-12-07T17:46:46Z host load 7.57 > 2, waiting
+2026-12-07T17:47:46Z host load 7.17 > 2, waiting
+2026-12-07T17:48:46Z host load 7.64 > 2, waiting
+2026-12-07T17:49:46Z host load 8.01 > 2, waiting
+2026-12-07T17:50:46Z host load 8.72 > 2, waiting
+2026-12-07T17:51:46Z host load 8.05 > 2, waiting
+2026-12-07T17:52:46Z host load 7.28 > 2, waiting
+2026-12-07T17:53:46Z host load 6.48 > 2, waiting
+2026-12-07T17:54:46Z host load 6.56 > 2, waiting
+2026-12-07T17:55:46Z host load 9.37 > 2, waiting
+2026-12-07T17:56:46Z host load 7.47 > 2, waiting
+2026-12-07T17:57:46Z host load 7.83 > 2, waiting
+2026-12-07T17:58:46Z host load 6.60 > 2, waiting
+2026-12-07T17:59:46Z host load 7.63 > 2, waiting
+2026-12-07T18:00:46Z host load 6.81 > 2, waiting
+2026-12-07T18:01:46Z host load 7.70 > 2, waiting
+2026-12-07T18:02:46Z host load 7.06 > 2, waiting
+2026-12-07T18:03:46Z host load 6.65 > 2, waiting
+2026-12-07T18:04:46Z host load 7.59 > 2, waiting
+2026-12-07T18:05:46Z host load 8.91 > 2, waiting
+2026-12-07T18:06:46Z host load 9.99 > 2, waiting
+2026-12-07T18:07:46Z host load 10.48 > 2, waiting
+2026-12-07T18:08:46Z host load 9.24 > 2, waiting
+2026-12-07T18:09:46Z host load 6.34 > 2, waiting
+2026-12-07T18:10:46Z host load 5.21 > 2, waiting
+2026-12-07T18:11:46Z host load 6.06 > 2, waiting
+2026-12-07T18:12:46Z host load 5.74 > 2, waiting
+2026-12-07T18:13:47Z host load 5.82 > 2, waiting
+2026-12-07T18:14:47Z host load 8.98 > 2, waiting
+2026-12-07T18:15:47Z host load 6.88 > 2, waiting
+2026-12-07T18:16:47Z host load 6.49 > 2, waiting
+2026-12-07T18:17:47Z host load 8.56 > 2, waiting
+2026-12-07T18:18:47Z host load 10.71 > 2, waiting
+2026-12-07T18:19:47Z host load 5.32 > 2, waiting
+2026-12-07T18:20:47Z host load 3.93 > 2, waiting
+2026-12-07T18:21:47Z host load 6.15 > 2, waiting
+2026-12-07T18:22:47Z host load 7.62 > 2, waiting
+2026-12-07T18:23:47Z host load 4.50 > 2, waiting
+2026-12-07T18:24:47Z host load 7.37 > 2, waiting
+2026-12-07T18:25:47Z host load 11.18 > 2, waiting
+2026-12-07T18:26:47Z host load 10.04 > 2, waiting
+2026-12-07T18:27:47Z host load 8.41 > 2, waiting
+2026-12-07T18:28:47Z host load 7.73 > 2, waiting
+2026-12-07T18:29:47Z host load 10.35 > 2, waiting
+2026-12-07T18:30:47Z host load 6.66 > 2, waiting
+2026-12-07T18:31:47Z host load 4.07 > 2, waiting
+2026-12-07T18:32:47Z host load 2.86 > 2, waiting
+2026-12-07T18:33:47Z host load 3.42 > 2, waiting
+2026-12-07T18:34:47Z host load 3.07 > 2, waiting
+2026-12-07T18:35:47Z host load 2.86 > 2, waiting
+2026-12-07T18:36:47Z host load 2.06 > 2, waiting
+2026-12-07T18:37:47Z host load { 1.46 3.56 5.60 }
+{"layout": "L2", "tile": 32768, "filters": "Zstd(19)", "load_s": 303.9882093069609, "raw": 1165286841, "metadata": 8778169, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 60.506, "p95_ms": 122.21, "max_ms": 451.653}}
+2026-12-07T18:50:18Z host load 10.57 > 2, waiting
+2026-12-07T18:51:18Z host load 5.54 > 2, waiting
+2026-12-07T18:52:18Z host load 4.08 > 2, waiting
+2026-12-07T18:53:18Z host load 3.18 > 2, waiting
+2026-12-07T18:54:18Z host load 4.11 > 2, waiting
+2026-12-07T18:55:18Z host load 5.02 > 2, waiting
+2026-12-07T18:56:18Z host load 3.94 > 2, waiting
+2026-12-07T18:57:18Z host load 3.98 > 2, waiting
+2026-12-07T18:58:18Z host load 3.16 > 2, waiting
+2026-12-07T18:59:18Z host load 2.54 > 2, waiting
+2026-12-07T19:00:18Z host load 2.52 > 2, waiting
+2026-12-07T19:01:18Z host load 2.40 > 2, waiting
+2026-12-07T19:02:18Z host load 2.22 > 2, waiting
+2026-12-07T19:03:18Z host load { 1.49 3.13 5.75 }
+{"layout": "L2", "tile": 32768, "filters": "ByteShuffle, Zstd(19)", "load_s": 102.71506479592063, "raw": 2900454719, "metadata": 8789112, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 30.086, "p95_ms": 56.118, "max_ms": 76.384}}
+2026-12-07T19:08:55Z host load 3.73 > 2, waiting
+2026-12-07T19:09:55Z host load 2.81 > 2, waiting
+2026-12-07T19:10:55Z host load 2.16 > 2, waiting
+2026-12-07T19:11:55Z host load 2.09 > 2, waiting
+2026-12-07T19:12:55Z host load 8.41 > 2, waiting
+2026-12-07T19:13:55Z host load 7.38 > 2, waiting
+2026-12-07T19:14:55Z host load 7.15 > 2, waiting
+2026-12-07T19:15:55Z host load 9.89 > 2, waiting
+2026-12-07T19:16:55Z host load 7.63 > 2, waiting
+2026-12-07T19:17:55Z host load 6.55 > 2, waiting
+2026-12-07T19:18:55Z host load 6.10 > 2, waiting
+2026-12-07T19:19:55Z host load 7.63 > 2, waiting
+2026-12-07T19:20:55Z host load 8.42 > 2, waiting
+2026-12-07T19:21:55Z host load 10.82 > 2, waiting
+2026-12-07T19:22:55Z host load 10.84 > 2, waiting
+2026-12-07T19:23:55Z host load 16.70 > 2, waiting
+2026-12-07T19:24:55Z host load 15.75 > 2, waiting
+2026-12-07T19:25:55Z host load 12.40 > 2, waiting
+2026-12-07T19:26:56Z host load 11.55 > 2, waiting
+2026-12-07T19:27:56Z host load 8.18 > 2, waiting
+2026-12-07T19:28:56Z host load 8.11 > 2, waiting
+2026-12-07T19:29:56Z host load 8.33 > 2, waiting
+2026-12-07T19:30:56Z host load 8.38 > 2, waiting
+2026-12-07T19:31:56Z host load 7.10 > 2, waiting
+2026-12-07T19:32:56Z host load 6.57 > 2, waiting
+2026-12-07T19:33:56Z host load 6.25 > 2, waiting
+2026-12-07T19:34:56Z host load 7.56 > 2, waiting
+2026-12-07T19:35:56Z host load 10.43 > 2, waiting
+2026-12-07T19:36:56Z host load 9.98 > 2, waiting
+2026-12-07T19:37:56Z host load 7.60 > 2, waiting
+2026-12-07T19:38:56Z host load 6.56 > 2, waiting
+2026-12-07T19:39:56Z host load 6.98 > 2, waiting
+2026-12-07T19:40:56Z host load 8.78 > 2, waiting
+2026-12-07T19:41:56Z host load 8.26 > 2, waiting
+2026-12-07T19:42:56Z host load 9.39 > 2, waiting
+2026-12-07T19:43:56Z host load 7.37 > 2, waiting
+2026-12-07T19:44:56Z host load 8.49 > 2, waiting
+2026-12-07T19:45:56Z host load 7.53 > 2, waiting
+2026-12-07T19:46:56Z host load 8.73 > 2, waiting
+2026-12-07T19:47:56Z host load 7.65 > 2, waiting
+2026-12-07T19:48:56Z host load 6.22 > 2, waiting
+2026-12-07T19:49:56Z host load 14.97 > 2, waiting
+2026-12-07T19:50:57Z host load 10.02 > 2, waiting
+2026-12-07T19:51:57Z host load 12.42 > 2, waiting
+2026-12-07T19:52:57Z host load 13.90 > 2, waiting
+2026-12-07T19:53:57Z host load 17.44 > 2, waiting
+2026-12-07T19:54:57Z host load 16.26 > 2, waiting
+2026-12-07T19:55:57Z host load 7.09 > 2, waiting
+2026-12-07T19:56:57Z host load 4.01 > 2, waiting
+2026-12-07T19:57:57Z host load 3.05 > 2, waiting
+2026-12-07T19:58:57Z host load 2.12 > 2, waiting
+2026-12-07T19:59:57Z host load { 1.58 5.86 7.75 }
+{"layout": "L2", "tile": 32768, "filters": "BitShuffle, Zstd(19)", "load_s": 69.6560460741166, "raw": 3071844665, "metadata": 8786770, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 31.31, "p95_ms": 54.653, "max_ms": 69.651}}
+2026-12-07T20:05:08Z host load 4.92 > 2, waiting
+2026-12-07T20:06:08Z host load 3.23 > 2, waiting
+2026-12-07T20:07:08Z host load 2.94 > 2, waiting
+2026-12-07T20:08:08Z host load 2.77 > 2, waiting
+2026-12-07T20:09:08Z host load 2.52 > 2, waiting
+2026-12-07T20:10:08Z host load 2.45 > 2, waiting
+2026-12-07T20:11:08Z host load 5.53 > 2, waiting
+2026-12-07T20:12:08Z host load 13.64 > 2, waiting
+2026-12-07T20:13:08Z host load 9.33 > 2, waiting
+2026-12-07T20:14:08Z host load 6.74 > 2, waiting
+2026-12-07T20:15:08Z host load 4.21 > 2, waiting
+2026-12-07T20:16:08Z host load 2.24 > 2, waiting
+2026-12-07T20:17:08Z host load { 1.63 4.54 5.87 }
+{"layout": "L2", "tile": 32768, "filters": "XOR, Zstd(19)", "load_s": 118.49321688804775, "raw": 2330986532, "metadata": 8789187, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 29.817, "p95_ms": 56.088, "max_ms": 585.944}}
+2026-12-07T21:45:20Z host load 6.08 > 2, waiting
+2026-12-07T21:46:20Z host load 3.33 > 2, waiting
+2026-12-07T21:47:21Z host load 2.03 > 2, waiting
+2026-12-07T21:48:21Z host load { 1.90 4.42 5.72 }
+{"layout": "L2", "tile": 32768, "filters": "ByteShuffle, Zstd(3)", "load_s": 18.524990716949105, "raw": 3019045821, "metadata": 8786802, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 31.229, "p95_ms": 59.067, "max_ms": 160.24}}
+2026-12-07T21:52:43Z host load 6.43 > 2, waiting
+2026-12-07T21:53:43Z host load 3.77 > 2, waiting
+2026-12-07T21:54:43Z host load 3.71 > 2, waiting
+2026-12-07T21:55:43Z host load 3.23 > 2, waiting
+2026-12-07T21:56:43Z host load 2.80 > 2, waiting
+2026-12-07T21:57:43Z host load 2.65 > 2, waiting
+2026-12-07T21:58:43Z host load 2.54 > 2, waiting
+2026-12-07T21:59:43Z host load 2.07 > 2, waiting
+2026-12-07T22:00:43Z host load 3.72 > 2, waiting
+2026-12-07T22:01:43Z host load 2.72 > 2, waiting
+2026-12-07T22:02:43Z host load 2.35 > 2, waiting
+2026-12-07T22:03:43Z host load { 1.85 2.68 3.98 }
+{"layout": "L2", "tile": 262144, "filters": "Zstd(19)", "load_s": 180.32013412495144, "raw": 1165225163, "metadata": 8225337, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 37.999, "p95_ms": 72.018, "max_ms": 116.624}}
+2026-12-07T22:11:22Z host load 4.57 > 2, waiting
+2026-12-07T22:12:22Z host load 4.39 > 2, waiting
+2026-12-07T22:13:22Z host load 3.82 > 2, waiting
+2026-12-07T22:14:22Z host load 2.33 > 2, waiting
+2026-12-07T22:15:22Z host load { 1.83 3.63 4.36 }
+{"layout": "L2", "tile": 262144, "filters": "ByteShuffle, Zstd(19)", "load_s": 121.51601109700277, "raw": 2900370351, "metadata": 8234330, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 40.368, "p95_ms": 76.683, "max_ms": 127.92}}
+2026-12-07T22:22:18Z host load 3.82 > 2, waiting
+2026-12-07T22:23:18Z host load 2.38 > 2, waiting
+2026-12-07T22:24:18Z host load { 1.90 3.88 4.52 }
+{"layout": "L2", "tile": 262144, "filters": "BitShuffle, Zstd(19)", "load_s": 63.237941736821085, "raw": 3071732407, "metadata": 8232776, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 42.831, "p95_ms": 78.261, "max_ms": 123.204}}
+2026-12-07T22:30:21Z host load 5.69 > 2, waiting
+2026-12-07T22:31:21Z host load 3.71 > 2, waiting
+2026-12-07T22:32:21Z host load 2.85 > 2, waiting
+2026-12-07T22:33:21Z host load 3.65 > 2, waiting
+2026-12-07T22:34:21Z host load 2.78 > 2, waiting
+2026-12-07T22:35:21Z host load 3.41 > 2, waiting
+2026-12-07T22:36:21Z host load 3.41 > 2, waiting
+2026-12-07T22:37:21Z host load 3.58 > 2, waiting
+2026-12-07T22:38:21Z host load 5.94 > 2, waiting
+2026-12-07T22:39:21Z host load 4.14 > 2, waiting
+2026-12-07T22:40:21Z host load 2.85 > 2, waiting
+2026-12-07T22:41:21Z host load 2.90 > 2, waiting
+2026-12-07T22:42:21Z host load 14.80 > 2, waiting
+2026-12-07T22:43:21Z host load 7.46 > 2, waiting
+2026-12-07T22:44:21Z host load 5.32 > 2, waiting
+2026-12-07T22:45:21Z host load 14.46 > 2, waiting
+2026-12-07T22:46:21Z host load 9.56 > 2, waiting
+2026-12-07T22:47:21Z host load 4.96 > 2, waiting
+2026-12-07T22:48:21Z host load 3.37 > 2, waiting
+2026-12-07T22:49:21Z host load 3.18 > 2, waiting
+2026-12-07T22:50:21Z host load 3.27 > 2, waiting
+2026-12-07T22:51:21Z host load 3.38 > 2, waiting
+2026-12-07T22:52:21Z host load 5.18 > 2, waiting
+2026-12-07T22:53:21Z host load 6.68 > 2, waiting
+2026-12-07T22:54:21Z host load 5.83 > 2, waiting
+2026-12-07T22:55:21Z host load 6.74 > 2, waiting
+2026-12-07T22:56:21Z host load 10.02 > 2, waiting
+2026-12-07T22:57:21Z host load 7.45 > 2, waiting
+2026-12-07T22:58:21Z host load 9.42 > 2, waiting
+2026-12-07T22:59:22Z host load 5.59 > 2, waiting
+2026-12-07T23:00:22Z host load 4.59 > 2, waiting
+2026-12-07T23:01:22Z host load 2.88 > 2, waiting
+2026-12-07T23:02:22Z host load { 1.74 4.58 5.24 }
+{"layout": "L2", "tile": 262144, "filters": "XOR, Zstd(19)", "load_s": 123.88006151397713, "raw": 2330977131, "metadata": 8233840, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 42.994, "p95_ms": 77.028, "max_ms": 196.326}}
+2026-12-07T23:09:27Z host load 7.13 > 2, waiting
+2026-12-07T23:10:27Z host load 8.43 > 2, waiting
+2026-12-07T23:11:27Z host load 4.65 > 2, waiting
+2026-12-07T23:12:27Z host load 19.77 > 2, waiting
+2026-12-07T23:13:28Z host load 9.59 > 2, waiting
+2026-12-07T23:14:28Z host load 5.14 > 2, waiting
+2026-12-07T23:15:28Z host load 3.74 > 2, waiting
+2026-12-07T23:16:28Z host load 2.86 > 2, waiting
+2026-12-07T23:17:28Z host load 3.73 > 2, waiting
+2026-12-07T23:18:28Z host load 2.41 > 2, waiting
+2026-12-07T23:19:28Z host load { 1.48 4.90 6.40 }
+{"layout": "L2", "tile": 262144, "filters": "ByteShuffle, Zstd(3)", "load_s": 21.109570008935407, "raw": 3019017760, "metadata": 8232825, "gate1_mismatches": [], "R6": {"n": 5000, "p50_ms": 38.588, "p95_ms": 72.4, "max_ms": 84.801}}
+2026-12-07T23:24:22Z 11 TDB-i
+2026-12-07T23:24:22Z host load 4.61 > 2, waiting
+2026-12-07T23:25:22Z host load 4.04 > 2, waiting
+2026-12-07T23:26:22Z host load 2.09 > 2, waiting
+2026-12-07T23:27:22Z host load { 1.15 3.25 5.02 }
+N09_M07_F10_K001_1: vibration_1 is not an exact multiple of 100/32768
+2026-12-07T23:30:36Z B10 run done (step 11 not run, deviation D5)

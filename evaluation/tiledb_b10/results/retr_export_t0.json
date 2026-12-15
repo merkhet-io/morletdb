@@ -1,0 +1,30 @@
+{
+ "tier": "t0",
+ "host_start": [
+  9.34814453125,
+  8.93896484375,
+  8.89697265625
+ ],
+ "export_s": 0.03897133399732411,
+ "windows": 15431,
+ "width": 821,
+ "filter_trial_bytes": {
+  "Zstd(19)": 11468914,
+  "Delta, Zstd(19)": 12661146,
+  "DoubleDelta, Zstd(19)": 11468333,
+  "BitWidthReduction, Zstd(19)": 11468919,
+  "ByteShuffle, Zstd(19)": 11474117
+ },
+ "write_s": 0.21938237501308322,
+ "filter": "DoubleDelta, Zstd(19)",
+ "env_array_bytes": 11468333,
+ "gate2_tiledb_equal": true,
+ "gate2_recompute_mismatches": 0,
+ "gate3_distance_mismatches": 0,
+ "gate3_query_envelope_mismatches": 0,
+ "host_end": [
+  9.1337890625,
+  8.908203125,
+  8.8876953125
+ ]
+}

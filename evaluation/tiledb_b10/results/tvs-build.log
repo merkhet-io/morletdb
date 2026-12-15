@@ -1,0 +1,280 @@
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+
+Processing ./tmp/s
+  Preparing metadata (pyproject.toml): started
+  Running command Preparing metadata (pyproject.toml)
+  /usr/local/lib/python3.13/site-packages/vcs_versioning/_fallback_workdir.py:248: UserWarning: git archive did not support describe output
+    return archival_to_version(data, config)
+  *** scikit-build-core 0.9.10 using CMake 3.31.10 (metadata_wheel)
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: tiledb-vector-search
+  Building wheel for tiledb-vector-search (pyproject.toml): started
+  Running command Building wheel for tiledb-vector-search (pyproject.toml)
+  /usr/local/lib/python3.13/site-packages/vcs_versioning/_fallback_workdir.py:248: UserWarning: git archive did not support describe output
+    return archival_to_version(data, config)
+  *** scikit-build-core 0.9.10 using CMake 3.31.10 (wheel)
+  *** Configuring CMake...
+  loading initial cache file /tmp/tmpbppo5sn4/build/CMakeInit.txt
+  -- Adding TILEDB_PATH to CMAKE_PREFIX_PATH
+  -- The C compiler identification is GNU 12.2.0
+  -- The CXX compiler identification is GNU 12.2.0
+  -- Detecting C compiler ABI info
+  -- Detecting C compiler ABI info - done
+  -- Check for working C compiler: /usr/bin/gcc - skipped
+  -- Detecting C compile features
+  -- Detecting C compile features - done
+  -- Detecting CXX compiler ABI info
+  -- Detecting CXX compiler ABI info - done
+  -- Check for working CXX compiler: /usr/bin/g++ - skipped
+  -- Detecting CXX compile features
+  -- Detecting CXX compile features - done
+  -- Starting TileDB-Vectorsearch superbuild.
+  -- Found TileDB: /core/lib/libtiledb.so.2.30
+  -- Not found clang-tidy
+  -- Not found clang-format
+  -- Configuring done (0.2s)
+  -- Generating done (0.0s)
+  -- Build files have been written to: /tmp/tmpbppo5sn4/build
+  *** Building project with Ninja...
+  [1/9] Creating directories for 'libtiledbvectorsearch'
+  [2/9] No download step for 'libtiledbvectorsearch'
+  [3/9] No update step for 'libtiledbvectorsearch'
+  [4/9] No patch step for 'libtiledbvectorsearch'
+  [5/9] Performing configure step for 'libtiledbvectorsearch'
+  CMake Warning:
+    Ignoring extra path from command line:
+
+     "/tmp/s/src/cmake"
+
+
+  CMake Warning:
+    Ignoring extra path from command line:
+
+     "/tmp/s/src/cmake"
+
+
+  -- The C compiler identification is GNU 12.2.0
+  -- The CXX compiler identification is GNU 12.2.0
+  -- Detecting C compiler ABI info
+  -- Detecting C compiler ABI info - done
+  -- Check for working C compiler: /usr/bin/gcc - skipped
+  -- Detecting C compile features
+  -- Detecting C compile features - done
+  -- Detecting CXX compiler ABI info
+  -- Detecting CXX compiler ABI info - done
+  -- Check for working CXX compiler: /usr/bin/g++ - skipped
+  -- Detecting CXX compile features
+  -- Detecting CXX compile features - done
+  -- Starting TileDB-Vectorsearch regular build.
+  Architecture is aarch64
+  -- ++++ Setting CMAKE_CXX_FLAGS to -Wno-psabi -Wall -Wno-unused-variable  -flax-vector-conversions
+  -- Performing Test COMPILER_SUPPORTS_AVX2
+  -- Performing Test COMPILER_SUPPORTS_AVX2 - Failed
+  -- AVX2 support not detected.
+  -- No sanitizer enabled
+  -- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+  -- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+  -- Found Threads: TRUE
+  -- TileDB_DIR is set to /core/lib/cmake/TileDB -- find_package will search there first.
+  -- Found TileDB: /core/lib/libtiledb.so.2.30
+  CMake Deprecation Warning at /tmp/tmpbppo5sn4/build/libtiledbvectorsearch/_deps/docopt-src/CMakeLists.txt:1 (cmake_minimum_required):
+    Compatibility with CMake < 3.10 will be removed from a future version of
+    CMake.
+
+    Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+    to tell CMake that the project requires at least <min> but has been updated
+    to work with policies introduced by <max> or earlier.
+
+
+  -- Fetching mdspan...
+  -- Detected support for C++23 standard
+  -- Performing Test COMPILER_SUPPORTS_FCONCEPTS
+  -- Performing Test COMPILER_SUPPORTS_FCONCEPTS - Success
+  -- Using "-fconcepts" to enable concepts support
+  Installed json not found -- fetching
+  CMake Warning (dev) at /usr/local/lib/python3.13/site-packages/cmake/data/share/cmake-3.31/Modules/FetchContent.cmake:1953 (message):
+    Calling FetchContent_Populate(json) is deprecated, call
+    FetchContent_MakeAvailable(json) instead.  Policy CMP0169 can be set to OLD
+    to allow FetchContent_Populate(json) to be called directly for now, but the
+    ability to call it with declared details will be removed completely in a
+    future version.
+  Call Stack (most recent call first):
+    cmake/nlohmann_json.cmake:15 (FetchContent_Populate)
+    CMakeLists.txt:190 (include)
+  This warning is for project developers.  Use -Wno-dev to suppress it.
+
+  CMake Deprecation Warning at /tmp/tmpbppo5sn4/build/libtiledbvectorsearch/_deps/json-src/CMakeLists.txt:1 (cmake_minimum_required):
+    Compatibility with CMake < 3.10 will be removed from a future version of
+    CMake.
+
+    Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+    to tell CMake that the project requires at least <min> but has been updated
+    to work with policies introduced by <max> or earlier.
+
+
+  -- Using the single-header code from /tmp/tmpbppo5sn4/build/libtiledbvectorsearch/_deps/json-src/single_include/
+  -- Found Python: /usr/local/bin/python3.13 (found version "3.13.18") found components: Interpreter Development.Module
+  -- Performing Test HAS_FLTO_AUTO
+  -- Performing Test HAS_FLTO_AUTO - Success
+  -- Found pybind11: /usr/local/lib/python3.13/site-packages/pybind11/include (found version "3.1.0")
+  -- Setting RPATH to /core/lib
+  -- Configuring done (41.6s)
+  -- Generating done (0.0s)
+  CMake Warning:
+    Manually-specified variables were not used by the project:
+
+      BLA_VENDOR
+      PYTHON_INCLUDE_DIR
+      PYTHON_LIBRARY
+      PYTHON_VERSION_STRING
+      Python3_FIND_REGISTRY
+      Python3_INCLUDE_DIR
+
+
+  -- Build files have been written to: /tmp/tmpbppo5sn4/build/libtiledbvectorsearch
+  [6/9] Performing build step for 'libtiledbvectorsearch'
+  [1/6] Building CXX object _deps/docopt-build/CMakeFiles/docopt.dir/docopt.cpp.o
+  [2/6] Linking CXX static library _deps/docopt-build/libdocopt.a
+  [3/6] Building CXX object python/CMakeFiles/_tiledbvspy.dir/src/tiledb/vector_search/kmeans.cc.o
+  [4/6] Building CXX object python/CMakeFiles/_tiledbvspy.dir/src/tiledb/vector_search/module.cc.o
+  [5/6] Building CXX object python/CMakeFiles/_tiledbvspy.dir/src/tiledb/vector_search/type_erased_module.cc.o
+  In file included from /tmp/s/src/include/api/ivf_pq_index.h:46,
+                   from /tmp/s/apis/python/src/tiledb/vector_search/type_erased_module.cc:43:
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = float; partitioned_ids_type = long unsigned int; partitioning_indices_type = long unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<float, long unsigned int, long unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+    985 |             slice.first != std::numeric_limits<uint64_t>::max()) {
+        |             ~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = unsigned char; partitioned_ids_type = long unsigned int; partitioning_indices_type = long unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<unsigned char, long unsigned int, long unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = signed char; partitioned_ids_type = long unsigned int; partitioning_indices_type = long unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<signed char, long unsigned int, long unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = float; partitioned_ids_type = long unsigned int; partitioning_indices_type = unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<float, long unsigned int, unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = unsigned char; partitioned_ids_type = long unsigned int; partitioning_indices_type = unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<unsigned char, long unsigned int, unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = signed char; partitioned_ids_type = long unsigned int; partitioning_indices_type = unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<signed char, long unsigned int, unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = float; partitioned_ids_type = unsigned int; partitioning_indices_type = long unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<float, unsigned int, long unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = unsigned char; partitioned_ids_type = unsigned int; partitioning_indices_type = long unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<unsigned char, unsigned int, long unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = signed char; partitioned_ids_type = unsigned int; partitioning_indices_type = long unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<signed char, unsigned int, long unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = float; partitioned_ids_type = unsigned int; partitioning_indices_type = unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<float, unsigned int, unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = unsigned char; partitioned_ids_type = unsigned int; partitioning_indices_type = unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<unsigned char, unsigned int, unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  /tmp/s/src/include/index/ivf_pq_index.h: In instantiation of ‘void ivf_pq_index<partitioned_pq_vectors_feature_type, partitioned_ids_type, partitioning_indices_type>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with partitioned_pq_vectors_feature_type = signed char; partitioned_ids_type = unsigned int; partitioning_indices_type = unsigned int; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’:
+  /tmp/s/src/include/api/ivf_pq_index.h:603:41:   required from ‘void IndexIVFPQ::index_impl<T>::consolidate_partitions(size_t, size_t, size_t, size_t, size_t, const std::string&) [with T = ivf_pq_index<signed char, unsigned int, unsigned int>; size_t = long unsigned int; std::string = std::__cxx11::basic_string<char>]’
+  /tmp/s/src/include/api/ivf_pq_index.h:596:10:   required from here
+  /tmp/s/src/include/index/ivf_pq_index.h:985:25: warning: comparison of integer expressions of different signedness: ‘int’ and ‘long unsigned int’ [-Wsign-compare]
+  [6/6] Linking CXX shared module python/_tiledbvspy.cpython-313-aarch64-linux-gnu.so
+  In member function ‘deallocate’,
+      inlined from ‘deallocate’ at /usr/include/c++/12/bits/allocator.h:200:0,
+      inlined from ‘deallocate’ at /usr/include/c++/12/bits/alloc_traits.h:496:0,
+      inlined from ‘_M_deallocate’ at /usr/include/c++/12/bits/stl_vector.h:387:0,
+      inlined from ‘_M_realloc_insert’ at /usr/include/c++/12/bits/vector.tcc:513:0,
+      inlined from ‘push_back’ at /usr/include/c++/12/bits/stl_vector.h:1287:21,
+      inlined from ‘operator=’ at /usr/include/c++/12/bits/stl_iterator.h:735:22,
+      inlined from ‘partial_sum’ at /usr/include/c++/12/bits/stl_numeric.h:270:17,
+      inlined from ‘_M_initialize’ at /usr/include/c++/12/bits/random.tcc:2679:23,
+      inlined from ‘__ct_base ’ at /usr/include/c++/12/bits/random.h:5305:19:
+  /usr/include/c++/12/bits/new_allocator.h:158: warning: ‘operator delete’ called on pointer ‘_95’ with nonzero offset [9, 9223372036854775800] [-Wfree-nonheap-object]
+    158 |         _GLIBCXX_OPERATOR_DELETE(_GLIBCXX_SIZED_DEALLOC(__p, __n));
+        |
+  In member function ‘allocate’,
+      inlined from ‘allocate’ at /usr/include/c++/12/bits/alloc_traits.h:464:28,
+      inlined from ‘_M_allocate’ at /usr/include/c++/12/bits/stl_vector.h:378:33,
+      inlined from ‘reserve’ at /usr/include/c++/12/bits/vector.tcc:79:33,
+      inlined from ‘_M_initialize’ at /usr/include/c++/12/bits/random.tcc:2678:20,
+      inlined from ‘__ct_base ’ at /usr/include/c++/12/bits/random.h:5305:19:
+  /usr/include/c++/12/bits/allocator.h:188:47: note: returned from ‘allocate.constprop’
+    188 |         return __allocator_base<_Tp>::allocate(__n, 0);
+        |                                               ^
+  [7/9] No install step for 'libtiledbvectorsearch'
+  [8/9] Completed 'libtiledbvectorsearch'
+  [9/9] cd /tmp/tmpbppo5sn4/build/libtiledbvectorsearch && /usr/local/lib/python3.13/site-packages/cmake/data/bin/cmake --install . --prefix /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search --config Release
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/libdocopt.a
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/docopt/docopt.h
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/docopt/docopt_private.h
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/docopt/docopt_util.h
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/docopt/docopt_value.h
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/docopt/docopt-config.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/docopt/docopt-config-version.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/docopt/docopt-targets.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/docopt/docopt-targets-release.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/pkgconfig/docopt.pc
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/mdspan/mdspanTargets.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/mdspan
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/mdspan/mdspan.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/mdspan/mdarray.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2630_bits
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2630_bits/submdspan_mapping.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2630_bits/strided_slice.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2630_bits/submdspan_extents.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2630_bits/submdspan.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2642_bits
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2642_bits/layout_padded.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2642_bits/layout_padded_fwd.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p1684_bits
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p1684_bits/mdarray.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/default_accessor.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/macros.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/layout_left.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/layout_right.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/trait_backports.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/config.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/utility.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/extents.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/type_list.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/mdspan.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/dynamic_extent.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/full_extent_t.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/compressed_pair.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/no_unique_address.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p0009_bits/layout_stride.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2389_bits
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/include/experimental/__p2389_bits/dims.hpp
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/mdspan/mdspanConfig.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/lib/cmake/mdspan/mdspanConfigVersion.cmake
+  -- Installing: /tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/./_tiledbvspy.cpython-313-aarch64-linux-gnu.so
+  -- Set non-toolchain portion of runtime path of "/tmp/tmpbppo5sn4/wheel/platlib/tiledb/vector_search/./_tiledbvspy.cpython-313-aarch64-linux-gnu.so" to "/core/lib"
+  *** Installing project into wheel...
+  -- Install configuration: "Release"
+  *** Making wheel...
+  *** Created tiledb_vector_search-0.16.0-cp313-cp313-linux_aarch64.whl...
+  Building wheel for tiledb-vector-search (pyproject.toml): finished with status 'done'
+  Created wheel for tiledb-vector-search: filename=tiledb_vector_search-0.16.0-cp313-cp313-linux_aarch64.whl size=1662194 sha256=7c863b30cbd8eb7aaf0943ab2cab3d760946f900a8eb36e361e4f0c21a8caa05
+  Stored in directory: /tmp/pip-ephem-wheel-cache-t_i6n_g2/wheels/0f/9e/e5/7a9cc04559374e1e88e2ffbd48bf4cd8c2804d261c891b8cd2
+Successfully built tiledb-vector-search
+
+[notice] A new release of pip is available: 26.2.2 -> 26.3
+[notice] To update, run: pip install --upgrade pip
+total 1628
+drwxr-xr-x 3 root root      96 Dec  6 14:16 .
+drwxr-xr-x 1 root root    4096 Dec  6 14:14 ..
+-rw-r--r-- 1 root root 1662194 Dec  6 14:16 tiledb_vector_search-0.16.0-cp313-cp313-linux_aarch64.whl

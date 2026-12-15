@@ -1,0 +1,240 @@
+2026-12-06T14:21:21Z B10 run from step 1, commit 0a7bab1
+sha256:9451b4952cc4adeb4ba1f61b0de7c44b5331b04ddebc061c1cef444f715065cd
+2026-12-06T14:21:28Z 1 setup and Set A
+2026-12-06T14:21:28Z host load 5.62 > 2, waiting
+2026-12-06T14:22:28Z host load 4.24 > 2, waiting
+2026-12-06T14:23:28Z host load 3.12 > 2, waiting
+2026-12-06T14:24:28Z host load 3.46 > 2, waiting
+2026-12-06T14:25:28Z host load 3.14 > 2, waiting
+2026-12-06T14:26:28Z host load 3.21 > 2, waiting
+2026-12-06T14:27:28Z host load 3.43 > 2, waiting
+2026-12-06T14:28:28Z host load 4.50 > 2, waiting
+2026-12-06T14:29:28Z host load 3.37 > 2, waiting
+2026-12-06T14:30:28Z host load 3.64 > 2, waiting
+2026-12-06T14:31:28Z host load 3.39 > 2, waiting
+2026-12-06T14:32:28Z host load 3.38 > 2, waiting
+2026-12-06T14:33:28Z host load 5.58 > 2, waiting
+2026-12-06T14:34:28Z host load 7.40 > 2, waiting
+2026-12-06T14:35:28Z host load 6.61 > 2, waiting
+2026-12-06T14:36:28Z host load 6.23 > 2, waiting
+2026-12-06T14:37:28Z host load 9.54 > 2, waiting
+2026-12-06T14:38:29Z host load 10.50 > 2, waiting
+2026-12-06T14:39:29Z host load 9.63 > 2, waiting
+2026-12-06T14:40:29Z host load 9.30 > 2, waiting
+2026-12-06T14:41:29Z host load 8.58 > 2, waiting
+2026-12-06T14:42:29Z host load 6.55 > 2, waiting
+2026-12-06T14:43:29Z host load 9.55 > 2, waiting
+2026-12-06T14:44:29Z host load 16.75 > 2, waiting
+2026-12-06T14:45:29Z host load 14.05 > 2, waiting
+2026-12-06T14:46:29Z host load 24.13 > 2, waiting
+2026-12-06T14:47:29Z host load 12.28 > 2, waiting
+2026-12-06T14:48:29Z host load 8.79 > 2, waiting
+2026-12-06T14:49:29Z host load 5.16 > 2, waiting
+2026-12-06T14:50:29Z host load 5.22 > 2, waiting
+2026-12-06T14:51:29Z host load 3.30 > 2, waiting
+2026-12-06T14:52:29Z host load 2.84 > 2, waiting
+2026-12-06T14:53:29Z host load 2.94 > 2, waiting
+2026-12-06T14:54:29Z host load 20.58 > 2, waiting
+2026-12-06T14:55:29Z host load 16.37 > 2, waiting
+2026-12-06T14:56:29Z host load 17.40 > 2, waiting
+2026-12-06T14:57:29Z host load 13.87 > 2, waiting
+2026-12-06T14:58:29Z host load 8.18 > 2, waiting
+2026-12-06T14:59:29Z host load 6.18 > 2, waiting
+2026-12-06T15:00:29Z host load 3.64 > 2, waiting
+2026-12-06T15:01:29Z host load 4.03 > 2, waiting
+2026-12-06T15:02:29Z host load 5.60 > 2, waiting
+2026-12-06T15:03:29Z host load 6.56 > 2, waiting
+2026-12-06T15:04:29Z host load 5.73 > 2, waiting
+2026-12-06T15:05:29Z host load 4.05 > 2, waiting
+2026-12-06T15:06:29Z host load 6.80 > 2, waiting
+2026-12-06T15:07:29Z host load 8.86 > 2, waiting
+2026-12-06T15:08:29Z host load 5.10 > 2, waiting
+2026-12-06T15:09:29Z host load 3.84 > 2, waiting
+2026-12-06T15:10:29Z host load 2.80 > 2, waiting
+2026-12-06T15:11:29Z host load 2.30 > 2, waiting
+2026-12-06T15:12:29Z host load 3.06 > 2, waiting
+2026-12-06T15:13:29Z host load 2.73 > 2, waiting
+2026-12-06T15:14:29Z host load 2.68 > 2, waiting
+2026-12-06T15:15:29Z host load 2.61 > 2, waiting
+2026-12-06T15:16:29Z host load 7.96 > 2, waiting
+2026-12-06T15:17:29Z host load 6.03 > 2, waiting
+2026-12-06T15:18:29Z host load 3.94 > 2, waiting
+2026-12-06T15:19:29Z host load 9.71 > 2, waiting
+2026-12-06T15:20:30Z host load 5.98 > 2, waiting
+2026-12-06T15:21:30Z host load 3.61 > 2, waiting
+2026-12-06T15:22:30Z host load 3.09 > 2, waiting
+2026-12-06T15:23:30Z host load 2.56 > 2, waiting
+2026-12-06T15:24:30Z host load 2.46 > 2, waiting
+2026-12-06T15:25:30Z host load 2.64 > 2, waiting
+2026-12-06T15:26:30Z host load 3.13 > 2, waiting
+2026-12-06T15:27:30Z host load 2.96 > 2, waiting
+2026-12-06T15:28:30Z host load 2.91 > 2, waiting
+2026-12-06T15:29:30Z host load 5.80 > 2, waiting
+2026-12-06T15:30:30Z host load 4.03 > 2, waiting
+2026-12-06T15:31:30Z host load 9.31 > 2, waiting
+2026-12-06T15:32:30Z host load 14.72 > 2, waiting
+2026-12-06T15:33:30Z host load 23.78 > 2, waiting
+2026-12-06T15:34:30Z host load 35.06 > 2, waiting
+2026-12-06T15:35:30Z host load 24.04 > 2, waiting
+2026-12-06T15:36:30Z host load 20.49 > 2, waiting
+2026-12-06T15:37:30Z host load 11.74 > 2, waiting
+2026-12-06T15:38:30Z host load 16.57 > 2, waiting
+2026-12-06T15:39:30Z host load 12.53 > 2, waiting
+2026-12-06T15:40:30Z host load 8.07 > 2, waiting
+2026-12-06T15:41:30Z host load 17.81 > 2, waiting
+2026-12-06T15:42:30Z host load 8.65 > 2, waiting
+2026-12-06T15:43:30Z host load 6.08 > 2, waiting
+2026-12-06T15:44:30Z host load 7.52 > 2, waiting
+2026-12-06T15:45:30Z host load 6.93 > 2, waiting
+2026-12-06T15:46:30Z host load 6.69 > 2, waiting
+2026-12-06T15:47:30Z host load 5.50 > 2, waiting
+2026-12-06T15:48:30Z host load 4.54 > 2, waiting
+2026-12-06T15:49:30Z host load 3.45 > 2, waiting
+2026-12-06T15:50:30Z host load 2.99 > 2, waiting
+2026-12-06T15:51:30Z host load 3.43 > 2, waiting
+2026-12-06T15:52:30Z host load 3.01 > 2, waiting
+2026-12-06T15:53:30Z host load 4.27 > 2, waiting
+2026-12-06T15:54:30Z host load 3.91 > 2, waiting
+2026-12-06T15:55:30Z host load 2.39 > 2, waiting
+2026-12-06T15:56:30Z host load 8.42 > 2, waiting
+2026-12-06T15:57:31Z host load 8.27 > 2, waiting
+2026-12-06T15:58:31Z host load 7.17 > 2, waiting
+2026-12-06T15:59:31Z host load 10.75 > 2, waiting
+2026-12-06T16:00:31Z host load 7.32 > 2, waiting
+2026-12-06T16:01:31Z host load 5.22 > 2, waiting
+2026-12-06T16:02:31Z host load 6.96 > 2, waiting
+2026-12-06T16:03:31Z host load 4.37 > 2, waiting
+2026-12-06T16:04:31Z host load 3.18 > 2, waiting
+2026-12-06T16:05:31Z host load 3.25 > 2, waiting
+2026-12-06T16:06:31Z host load 7.60 > 2, waiting
+2026-12-06T16:07:31Z host load 6.00 > 2, waiting
+2026-12-06T16:08:31Z host load 5.37 > 2, waiting
+2026-12-06T16:09:31Z host load 4.84 > 2, waiting
+2026-12-06T16:10:31Z host load 4.23 > 2, waiting
+2026-12-06T16:11:31Z host load 4.69 > 2, waiting
+2026-12-06T16:12:31Z host load 10.01 > 2, waiting
+2026-12-06T16:13:31Z host load 8.30 > 2, waiting
+2026-12-06T16:14:31Z host load 7.18 > 2, waiting
+2026-12-06T16:15:31Z host load 5.67 > 2, waiting
+2026-12-06T16:16:31Z host load 4.98 > 2, waiting
+2026-12-06T16:17:31Z host load 14.81 > 2, waiting
+2026-12-06T16:18:31Z host load 10.72 > 2, waiting
+2026-12-06T16:19:31Z host load 6.12 > 2, waiting
+2026-12-06T16:20:31Z host load 4.43 > 2, waiting
+2026-12-06T16:21:31Z host load 3.80 > 2, waiting
+2026-12-06T16:22:31Z host load 3.73 > 2, waiting
+2026-12-06T16:23:31Z host load 3.68 > 2, waiting
+2026-12-06T16:24:31Z host load 3.29 > 2, waiting
+2026-12-06T16:25:31Z host load 2.45 > 2, waiting
+2026-12-06T16:26:31Z host load 3.91 > 2, waiting
+2026-12-06T16:27:31Z host load 3.27 > 2, waiting
+2026-12-06T16:28:31Z host load 3.11 > 2, waiting
+2026-12-06T16:29:31Z host load 2.97 > 2, waiting
+2026-12-06T16:30:31Z host load 3.49 > 2, waiting
+2026-12-06T16:31:31Z host load 3.48 > 2, waiting
+2026-12-06T16:32:31Z host load 4.79 > 2, waiting
+2026-12-06T16:33:31Z host load 3.99 > 2, waiting
+2026-12-06T16:34:31Z host load 4.12 > 2, waiting
+2026-12-06T16:35:31Z host load 2.52 > 2, waiting
+2026-12-06T16:36:31Z host load 3.24 > 2, waiting
+2026-12-06T16:37:31Z host load 3.37 > 2, waiting
+2026-12-06T16:38:31Z host load 2.87 > 2, waiting
+2026-12-06T16:39:31Z host load 2.27 > 2, waiting
+2026-12-06T16:40:32Z host load 2.90 > 2, waiting
+2026-12-06T16:41:32Z host load 2.78 > 2, waiting
+2026-12-06T16:42:32Z host load 3.71 > 2, waiting
+2026-12-06T16:43:32Z host load 14.70 > 2, waiting
+2026-12-06T16:44:32Z host load 9.41 > 2, waiting
+2026-12-06T16:45:32Z host load 6.52 > 2, waiting
+2026-12-06T16:46:32Z host load 4.71 > 2, waiting
+2026-12-06T16:47:32Z host load 4.93 > 2, waiting
+2026-12-06T16:48:32Z host load 5.54 > 2, waiting
+2026-12-06T16:49:32Z host load 5.24 > 2, waiting
+2026-12-06T16:50:32Z host load 3.63 > 2, waiting
+2026-12-06T16:51:32Z host load 3.19 > 2, waiting
+2026-12-06T16:52:32Z host load 3.47 > 2, waiting
+2026-12-06T16:53:32Z host load 3.35 > 2, waiting
+2026-12-06T16:54:32Z host load 3.42 > 2, waiting
+2026-12-06T16:55:32Z host load 4.14 > 2, waiting
+2026-12-06T16:56:32Z host load 4.41 > 2, waiting
+2026-12-06T16:57:32Z host load 3.97 > 2, waiting
+2026-12-06T16:58:32Z host load 3.96 > 2, waiting
+2026-12-06T16:59:32Z host load 3.46 > 2, waiting
+2026-12-06T17:00:32Z host load 10.55 > 2, waiting
+2026-12-06T17:01:32Z host load 9.90 > 2, waiting
+2026-12-06T17:02:32Z host load 7.63 > 2, waiting
+2026-12-06T17:03:32Z host load 18.12 > 2, waiting
+2026-12-06T17:04:32Z host load 15.20 > 2, waiting
+2026-12-06T17:05:32Z host load 8.42 > 2, waiting
+2026-12-06T17:06:32Z host load 6.22 > 2, waiting
+2026-12-06T17:07:32Z host load 6.20 > 2, waiting
+2026-12-06T17:08:32Z host load 5.75 > 2, waiting
+2026-12-06T17:09:32Z host load 8.50 > 2, waiting
+2026-12-06T17:10:32Z host load 4.77 > 2, waiting
+2026-12-06T17:11:32Z host load 3.56 > 2, waiting
+2026-12-06T17:12:32Z host load 4.23 > 2, waiting
+2026-12-06T17:13:32Z host load 3.56 > 2, waiting
+2026-12-06T17:14:32Z host load 5.01 > 2, waiting
+2026-12-06T17:15:32Z host load 4.44 > 2, waiting
+2026-12-06T17:16:32Z host load 2.76 > 2, waiting
+2026-12-06T17:17:32Z host load 2.46 > 2, waiting
+2026-12-06T17:18:32Z host load 2.18 > 2, waiting
+2026-12-06T17:19:32Z host load 3.52 > 2, waiting
+2026-12-06T17:20:32Z host load 3.12 > 2, waiting
+2026-12-06T17:21:32Z host load 14.19 > 2, waiting
+2026-12-06T17:22:32Z host load 12.56 > 2, waiting
+2026-12-06T17:23:32Z host load 7.04 > 2, waiting
+2026-12-06T17:24:33Z host load 4.17 > 2, waiting
+2026-12-06T17:25:33Z host load 3.20 > 2, waiting
+2026-12-06T17:26:33Z host load 3.52 > 2, waiting
+2026-12-06T17:27:33Z host load 3.43 > 2, waiting
+2026-12-06T17:28:33Z host load 4.18 > 2, waiting
+2026-12-06T17:29:33Z host load 3.69 > 2, waiting
+2026-12-06T17:30:33Z host load 8.22 > 2, waiting
+2026-12-06T17:31:33Z host load 9.32 > 2, waiting
+2026-12-06T17:32:33Z host load 5.29 > 2, waiting
+2026-12-06T17:33:33Z host load 10.35 > 2, waiting
+2026-12-06T17:34:33Z host load 8.67 > 2, waiting
+2026-12-06T17:35:33Z host load 10.17 > 2, waiting
+2026-12-06T17:36:33Z host load 7.69 > 2, waiting
+2026-12-06T17:37:33Z host load 4.32 > 2, waiting
+2026-12-06T17:38:33Z host load 3.65 > 2, waiting
+2026-12-06T17:39:33Z host load 7.33 > 2, waiting
+2026-12-06T17:40:33Z host load 5.71 > 2, waiting
+2026-12-06T17:41:33Z host load 3.12 > 2, waiting
+2026-12-06T17:42:33Z host load 2.04 > 2, waiting
+2026-12-06T17:43:33Z host load { 1.90 4.30 5.33 }
+{"extensions": {"plpgsql": "1.0", "pg_morlet": "0.3.21", "vector": "0.8.7"}, "server": "18.7 (Debian 18.7-1.pgdg13+5)", "collation": "en_US.utf8", "settings": {"effective_cache_size": "524288", "jit": "on", "max_parallel_workers_per_gather": "2", "shared_buffers": "16384", "synchronous_commit": "on", "work_mem": "4096"}}
+2026-12-06T17:43:34Z host load { 1.90 4.30 5.33 }
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/site-packages/morletdb/_client.py", line 158, in _execute
+    return self.connection.execute(sql, args, **kw)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/site-packages/psycopg/connection.py", line 269, in execute
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedTable: relation "public.a" does not exist
+CONTEXT:  unnamed portal parameter $1 = '...'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/b10/msrv.py", line 245, in <module>
+    {"setup": setup, "load-a": load_a, "load-b": load_b, "ranks": ranks, "reads-a": reads_a, "search": search,
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     "r6": r6, "storage": storage, "gate-b": gate_b}[cmd](*args)
+     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/b10/msrv.py", line 54, in load_a
+    cl.ingest(A, c.rid_a(a, ch), x, sample_rate_hz=m["rates"][ch], channel=ch, unit=m["units"][ch],
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              start_time=a["start_ns"], sample_quantum=m["quantum"][ch], search_window=None,
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              metadata={"acquisition": a["acquisition"], "condition": a["condition"], "bearing": a["bearing"]})
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/site-packages/morletdb/_client.py", line 339, in ingest
+    self._execute("SELECT morlet_ensure_recording(%s::regclass,%s,%s,%s,%s,%s,512,256,'zscore','none',%s)",
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                  (collection, recording_id, float(sample_rate_hz), channel, unit, Jsonb(meta), quantum))
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/site-packages/morletdb/_client.py", line 162, in _execute
+    raise translate(exc) from exc
+morletdb._errors.NotFoundError: relation "public.a" does not exist

@@ -1,0 +1,17 @@
+{
+ "extensions": {
+  "plpgsql": "1.0",
+  "pg_morlet": "0.3.21",
+  "vector": "0.8.7"
+ },
+ "server": "18.7 (Debian 18.7-1.pgdg13+5)",
+ "collation": "en_US.utf8",
+ "settings": {
+  "effective_cache_size": "524288",
+  "jit": "on",
+  "max_parallel_workers_per_gather": "2",
+  "shared_buffers": "16384",
+  "synchronous_commit": "on",
+  "work_mem": "4096"
+ }
+}
