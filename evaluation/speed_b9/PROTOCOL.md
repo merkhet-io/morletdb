@@ -629,3 +629,61 @@ are equal between the arms on macOS/arm64 and Linux/arm64 (`results/dev/gate7_ha
   on the Mac, which are unchanged). Not held out: these inputs are known since B9.
 - **Budget, results:** Pi 10 hours from the first start; label `b93`, `results/pi_speed_b93.jsonl`,
   `results/pi_sampler_b93/`, a separate section in `RESULTS.md`.
+
+## 13. Amendment B9.2 (frozen 2026-12-15, after B9's, B9.1's and B9.3's results were known): the window-8 decoder
+
+**Frozen on the owner's decision on 2026-12-15, before any of it ran.** The owner also approved publishing B9,
+B9.1 and B9.3 on that day, so the "local and unpublished" note at the top no longer applies to them. B9.2 cannot
+change any B9, B9.1 or B9.3 verdict: B9's H2 stays "fails" and its H1 "not demonstrated". B9.2 is reported
+separately, under its own label `b92`. Its draft is in `diag_b92/NOTES.md` (section 6); where they differ, this
+section decides.
+
+- **Why:** B9's one failing H2 comparison (M5 Max, `sleep`, G21 decode, 0.9378) was diagnosed after the run
+  (`diag_b92/NOTES.md`): about 2% is real, because the decoder's NEON kernel for LPC orders 1–8 is slower than the
+  scalar loop it replaced, and 92% of `sleep`'s G21 chunks use it; the rest of 0.9378 was one fast baseline run.
+- **Candidate: `b73f1b8`**, `crates/grizzbit/src` tree `9bde6e37aad809a0ca3259a2b807e8cc6e46e502` (on this branch
+  since merge `d91196d`). It differs from B9's candidate `8517ef1` only in `crates/grizzbit/src/lpc_kernel.rs`
+  (the aarch64 decoder loop for the window of 8, docs, one test). **Baseline unchanged: `9361aba`.** Any later
+  codec change needs a new amendment before the build record. The x86_64 window-8 loops are not changed.
+- **Not held out:** `sleep` and the development inputs, for this code: they were used to diagnose the failure and
+  to measure the fix during development (M5 Max). The other 11 inputs were read by the fix's build only to compare
+  chunk hashes; no speed of the fix was measured on them. The Pi has not run the fix. `sleep`'s rows are
+  labelled "not held out".
+- **Build:** as section 3: both arms (`9361aba` and `b73f1b8`) built again in one session with B9's harness
+  (`b9codec`, unchanged since `8517ef1`). A new build record (gate 8, appended below as section 14) before any
+  benchmark input is read by a timed run, with every binary's SHA-256. The baseline binaries must reproduce B9's
+  SHA-256 (`4aa06ac8…` on the Pi); if they do not, that is recorded and both arms use the new build.
+- **Gates (section 5), on `b73f1b8`:** gate 1 and H3(b)/H4's CI parts on this branch after the push of this
+  amendment; gate 2; gate 3, fuzzing `decode_v5`, `decode_v6`, `roundtrip` and `decode_sealed` at least 2
+  CPU-hours each (the development fuzzing in `diag_b92/NOTES.md` does not count); gate 4, Kani 20/20; gates 5
+  and 7 as in B9.
+- **Hypotheses, as section 2, against `9361aba`:**
+  - **H1:** Pi, G21+6 decode ratio ≥ 1.30 on each of the 12 inputs.
+  - **H2:** M5 Max and Pi, the 12 inputs × 4 configurations × encode/decode: decode ratio ≥ 0.97, encode ratio
+    ≥ 0.95. All 192 comparisons, not only `sleep`'s.
+  - **H3:** byte identity as H3(a)–(c) on macOS/arm64, Linux/arm64, Linux/amd64 (emulated) and the Pi, and
+    every hash equal to B9's recorded hash for the same input and configuration.
+  - **H4:** gates 3 and 4 as above.
+- **The owner's three open choices, decided as follows (the owner's "ok" of 2026-12-15 delegated them):**
+  - **The Pi's temperature rule:** each input runs under the rule that measured it before. The nine inputs B9
+    measured use B9's rule (6.B: start below 60 °C). `b3-vibration_1` uses B9.1's (start at most 50.0 °C, whole
+    input). `b3-phase_current_1` and `b3-phase_current_2` use B9.3's (start at most 50.0 °C, three parts of
+    consecutive whole chunks, the input's figure aggregated as section 12 prescribes). Void at 60.0 °C and the
+    throttling bits stay as 6.E for all.
+  - **`pad-p-b6`** (the smallest G21 decode gain after `sleep` in B9): reported beside H2 like every input; no
+    separate criterion.
+  - **x86_64:** not changed in B9.2 (above).
+- **Measurements and analysis:** section 6 and section 7 unchanged: A-B-B-A-A-B-B-A, best of 3 per run, best run
+  per commit, the block ratio alone decides; pair ratios, median-run ratios and spreads reported. M5 Max: the 12
+  inputs only (6.C); the `c7113c9` arm (6.D), the Elf series and the development series are not repeated.
+- **Order:** build record; gates 2–5 and 7 (fuzzing and Kani never overlap a timed step); M5 Max speed; then the
+  Docker hashes and the Pi in parallel, as 6.A.
+- **Redo rule, deviations:** as sections 6.E and 8.
+- **Budget:** M5 Max 2 hours; Docker hashes 3 hours; fuzzing 8 CPU-hours; Kani 1 hour; **the Pi 48 hours from
+  its first start** (B9.3 needed about 2 hours of wall time per part under the 50.0 °C rule). A step that
+  overruns its budget stops, and its unmeasured inputs are reported as not measured.
+- **Results:** `results/b92/` (`build.json`, `mac_speed.jsonl`, `pi_speed.jsonl`, `pi_sampler/`,
+  `platforms.json`, `fuzz/`, `kani.txt`, `machine/`) and a separate B9.2 section in `RESULTS.md`.
+- **What a pass means for #394:** if B9.2's H1–H4 all hold, #394's done criteria are met by `b73f1b8`, and the
+  PR can be merged after its branch is updated from main, provided the merge leaves `crates/grizzbit/src`
+  byte-identical to tree `9bde6e37…` apart from changes main made in the meantime that the build record lists.
