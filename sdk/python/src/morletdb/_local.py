@@ -139,6 +139,8 @@ def _load() -> ctypes.CDLL:
                 "storage_status_json": [_P, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
                 "create_recording_and_append": [_P, _C, _D, _C, _C, _D, _C, _P, ctypes.c_size_t, ctypes.c_uint32,
                                                 ctypes.POINTER(_I64)],
+                # one recording by its id (#716); an older library lists them all instead
+                "recording_json": [_P, _C, _P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)],
                 # file format 2 and declarative retention (#689)
                 "open_with": [_C, _C, ctypes.POINTER(_P)],
                 "format_version": [_P, ctypes.POINTER(_I64)],
@@ -419,18 +421,34 @@ class LocalStore:
         _check(_lib().morlet_sqlite_info_json(self._handle(), None, 0, ctypes.byref(n)))
         buf = ctypes.create_string_buffer(n.value + 1)
         _check(_lib().morlet_sqlite_info_json(self._handle(), buf, len(buf), ctypes.byref(n)))
-        out = []
-        for r in json.loads(buf.value.decode())["recordings"]:
-            meta = r["metadata"]
-            out.append(Recording(self.path, r["recording_id"], r["sample_rate_hz"], r["channel"], r["unit"],
-                                 int(r["end_sample"]), _meta_start_ns(meta), meta))
-        return out
+        return [self._recording(r) for r in json.loads(buf.value.decode())["recordings"]]
+
+    def _recording(self, r: Mapping[str, Any]) -> Recording:
+        meta = r["metadata"]
+        return Recording(self.path, r["recording_id"], r["sample_rate_hz"], r["channel"], r["unit"],
+                         int(r["end_sample"]), _meta_start_ns(meta), meta)
 
     def recording(self, recording_id: str) -> Recording:
-        for r in self.recordings():
-            if r.recording_id == recording_id:
-                return r
-        raise NotFoundError(f"no recording {recording_id!r}")
+        """One recording, looked up by its id: the cost does not grow with the number of recordings (#716)."""
+        one = getattr(_lib(), "morlet_sqlite_recording_json", None)
+        if one is None:                    # an older library: list them all
+            for r in self.recordings():
+                if r.recording_id == recording_id:
+                    return r
+            raise NotFoundError(f"no recording {recording_id!r}")
+        try:
+            rid = _cstr("recording_id", recording_id)
+        except InvalidInputError:          # no stored recording has such an id, as the list would show
+            raise NotFoundError(f"no recording {recording_id!r}") from None
+        # one call when the object fits (the usual case); otherwise again with its size, until it fits, since
+        # another process may append between the calls and lengthen end_sample
+        n, cap = ctypes.c_size_t(0), 1024
+        while True:
+            buf = ctypes.create_string_buffer(cap)
+            _check(one(self._handle(), rid, buf, cap, ctypes.byref(n)))
+            if n.value < cap:
+                return self._recording(json.loads(buf.value.decode()))
+            cap = n.value + 64
 
     def ingest(self, recording_id: str, samples: Any, *, sample_rate_hz: float, channel: str, unit: str,
                start_time: datetime | int | None = None, metadata: Mapping[str, Any] | None = None,

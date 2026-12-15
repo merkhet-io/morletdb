@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Embedded reads no longer list every recording in the file (#716). `LocalStore.read`, `ingest` and `recording`
+  looked the recording up by fetching and parsing all recordings, so a read cost grew with the number of recordings
+  (about 20 ms per read with 2,000 recordings in a development measurement on an Apple M5 Max). They now fetch the
+  one recording by its id: about 0.05 ms in the same file. New in Rust `Store::recording_json` and C
+  `morlet_sqlite_recording_json` (an addition to ABI 1; same JSON object as the recording's element of
+  `info_json`, -1 and "no recording ..." for an unknown id). With an older library the SDK falls back to the list.
+  No file format or migration change.
+
 - SQL 0.3.22 and embedded capture append guards (#710): complete and incomplete capture buffers cannot be
   extended through ordinary append APIs. Identical retries remain allowed. The SQL update installs guards on
   existing capture collections without rewriting samples; released migration scripts are unchanged. Trigger

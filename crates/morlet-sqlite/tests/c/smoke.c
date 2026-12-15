@@ -92,6 +92,14 @@ int main(int argc, char **argv) {
         fprintf(stderr, "retention: %s / %s\n", report, status);
         return 1;
     }
+    /* one recording by its id (#716): the object info_json lists; the deleted one is unknown */
+    char one[512];
+    check(morlet_sqlite_recording_json(s, "kept", one, sizeof one, &len), "recording_json");
+    if (len >= sizeof one || strstr(status, one) == NULL || morlet_sqlite_recording_json(s, "old", one, sizeof one,
+                                                                                          &len) != -1) {
+        fprintf(stderr, "recording_json: %s / %s\n", one, status);
+        return 1;
+    }
     /* a triggered capture (#688): written once, an identical retry is a no-op, then listed */
     int32_t created = -1, flag = -1;
     check(morlet_sqlite_create_capture_series(s, "ax", "m", "triggered", "{}", 0, &created), "create_capture_series");

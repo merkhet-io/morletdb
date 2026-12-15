@@ -65,7 +65,8 @@ whose raw samples a memory level removed cannot be exported (they are no longer 
 
 Rust: `morlet_sqlite::Store`. C and every language that calls C (C++, Go, .NET, LabVIEW, Node): the shared
 library with `include/morlet_sqlite.h` (ABI 1: open, create, append, append with chunk lengths, read, stats,
-recordings as JSON, last error, and the storage guard's open, status and create-with-first-append); `tests/c/smoke.c` is a complete example.
+recordings as JSON, one recording as JSON by its id (`morlet_sqlite_recording_json`, an addition to ABI 1), last
+error, and the storage guard's open, status and create-with-first-append); `tests/c/smoke.c` is a complete example.
 
 ## Storage guard
 
