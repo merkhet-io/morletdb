@@ -41,7 +41,10 @@ def faster(a, b):
 
 
 def sample_counts():
-    """Samples per set, from the stage manifest (path in B10_STAGE)."""
+    """Samples per set, from the stage manifest (path in B10_STAGE), or results/sample_counts.json without it."""
+    if not os.environ.get("B10_STAGE"):
+        d = j("sample_counts.json")
+        return {"a": d["a"], "b": d["b"]}
     m = json.loads((Path(os.environ["B10_STAGE"]) / "manifest.json").read_text())
     a = sum(ch["samples"] for acq in m["set_a"]["acquisitions"] for ch in acq["channels"].values())
     return {"a": a, "b": sum(f["samples"] for f in m["set_b"]["files"])}
@@ -60,8 +63,13 @@ counts = sample_counts()
 def srv(st, prefix):
     rel = {r["name"]: r for r in st["relations"]}
     ch = rel[f"{prefix}_chunks"]
-    raw = ch["heap"] + ch["toast"]
-    meta = ch["indexes"] + rel[prefix]["heap"] + rel[prefix]["indexes"]
+    # msrv.py's `toast` is pg_total_relation_size of the TOAST table: only its heap holds samples
+    # (results/msrv_toast_indexes.json, measured on the settled database after the run)
+    ti = json.loads((R / "msrv_toast_indexes.json").read_text())[f"{prefix}_chunks"]
+    assert ti["toast_total"] == ch["toast"], "TOAST correction does not belong to this storage snapshot"
+    raw = ch["heap"] + ti["toast_heap"]
+    # the TOAST table's index and its free-space/visibility maps are metadata
+    meta = ch["indexes"] + (ch["toast"] - ti["toast_heap"]) + rel[prefix]["heap"] + rel[prefix]["indexes"]
     out = {"raw": raw, "meta": meta}
     if f"{prefix}_envelopes" in rel and rel[f"{prefix}_envelopes"]["heap"] > 8192:
         e = rel[f"{prefix}_envelopes"]
@@ -85,7 +93,7 @@ for set_, s_srv, s_emb, tmem in (("a", srv(sa, "a"), embs("a"), ta), ("b", srv(s
     n = counts[set_]
     canon = 8 * n
     p(f"### Set {set_.upper()} ({n:,} samples, canonical float64 {mb(canon)} MB)\n")
-    p("| Arm | Raw MB | Raw ratio to float64 | Metadata + indexes MB | Total MB |")
+    p("| Arm | Raw MB | Raw ratio to float64 | Metadata + indexes MB | Samples + metadata MB (no search structures) |")
     p("|---|---:|---:|---:|---:|")
     p(f"| M-srv | {mb(s_srv['raw'])} | {s_srv['raw'] / canon:.3f} | {mb(s_srv['meta'])} | {mb(s_srv['raw'] + s_srv['meta'])} |")
     p(f"| M-emb | {mb(s_emb['raw'])} | {s_emb['raw'] / canon:.3f} | {mb(s_emb['meta'])} | {mb(s_emb['file'])} |")

@@ -2,14 +2,14 @@
 
 ### Set A (101,586,735 samples, canonical float64 812.7 MB)
 
-| Arm | Raw MB | Raw ratio to float64 | Metadata + indexes MB | Total MB |
+| Arm | Raw MB | Raw ratio to float64 | Metadata + indexes MB | Samples + metadata MB (no search structures) |
 |---|---:|---:|---:|---:|
-| M-srv | 160.3 | 0.197 | 14.4 | 174.7 |
+| M-srv | 158.4 | 0.195 | 16.3 | 174.7 |
 | M-emb | 201.2 | 0.248 | 0.5 | 201.8 |
 | TDB-f best raw (L2, tile 262144, Zstd(19)) | 315.2 | 0.388 | 2.9 | 318.1 |
 | TDB-f best total (L1, tile 32768, Zstd(19)) | 315.3 | 0.388 | 0.1 | 315.4 |
 
-M-srv raw against TDB-f best raw: smaller (-49.1%). M-emb raw against TDB-f best raw: smaller (-36.2%).
+M-srv raw against TDB-f best raw: smaller (-49.7%). M-emb raw against TDB-f best raw: smaller (-36.2%).
 
 <details><summary>Every TDB-f member</summary>
 
@@ -50,14 +50,14 @@ M-srv raw against TDB-f best raw: smaller (-49.1%). M-emb raw against TDB-f best
 
 ### Set B (636,780,432 samples, canonical float64 5,094.2 MB)
 
-| Arm | Raw MB | Raw ratio to float64 | Metadata + indexes MB | Total MB |
+| Arm | Raw MB | Raw ratio to float64 | Metadata + indexes MB | Samples + metadata MB (no search structures) |
 |---|---:|---:|---:|---:|
-| M-srv | 886.2 | 0.174 | 39.3 | 925.5 |
+| M-srv | 875.5 | 0.172 | 50.1 | 925.5 |
 | M-emb | 916.3 | 0.180 | 1.6 | 917.9 |
 | TDB-f best raw (L2, tile 262144, Zstd(19)) | 1,165.2 | 0.229 | 8.2 | 1,173.5 |
 | TDB-f best total (L1, tile 32768, Zstd(19)) | 1,166.3 | 0.229 | 0.4 | 1,166.7 |
 
-M-srv raw against TDB-f best raw: smaller (-23.9%). M-emb raw against TDB-f best raw: smaller (-21.4%).
+M-srv raw against TDB-f best raw: smaller (-24.9%). M-emb raw against TDB-f best raw: smaller (-21.4%).
 
 <details><summary>Every TDB-f member</summary>
 
@@ -211,6 +211,6 @@ WAL after settling (not in totals): 1,057.0 MB.
 
 ## Expectations
 
-- **X1** (M-srv raw ≤ TDB-f best raw on Set B): met (886.2 MB against 1,165.2 MB).
+- **X1** (M-srv raw ≤ TDB-f best raw on Set B): met (875.5 MB against 1,165.2 MB).
 - **X2** (T-exact p95 within 2× M-exact p95 at every tier, filter and thread count): not met (24/27 cells).
 - **X3** (some T-ann and some M-probe member reach recall@10 ≥ 0.95 at T2/F0): not met (T-ann: no, M-probe: yes).

@@ -2,7 +2,7 @@
 """B10 arm M-emb (PROTOCOL.md): MorletDB's embedded edition (SDK 0.1.0b8 wheel, file format 2, durability FULL),
 run in the harness container. Storage and reads only.
 
-  python memb.py load | reads | r6 | storage
+  python memb.py load | reads | storage        (reads covers R1-R3 and R6)
 """
 import json
 import os
@@ -83,7 +83,7 @@ def reads():
     sa, st = morletdb.open(PATHS["a"], "full"), morletdb.open(PATHS["b"], "full")
     res = {"gate1_mismatches": gate1(sa, st), "host_start": c.host_load()}
 
-    def rd(rid, s, e):        # the SDK reads at most 32,768 samples per call
+    def rd(rid, s, e):        # split at 32,768 samples: a mistaken limit (the SDK's is 16,777,216); see RESULTS.md
         return np.concatenate([sa.read(rid, a, min(a + 32768, e)).samples for a in range(s, e, 32768)])
     for name, spec in c.read_plan(ma["acquisitions"]).items():
         times = []

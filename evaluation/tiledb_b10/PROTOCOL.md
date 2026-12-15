@@ -304,3 +304,12 @@ TDB-i, which was descriptive and decided nothing, is not run. Consequence for th
 into M-srv and M-emb with `sample_quantum` = 100/32768 as declared at freeze. The quantum is a compression hint
 only (docs/file-format.md), gate 1 passed for every file, and MorletDB's Set B storage is reported as measured
 with that non-matching hint.
+
+**D6 (recorded 2026-12-15 after review, implementation detail found in the code).** TileDB-Vector-Search's Vamana
+query requires `l_search` ≥ `k`, so `retr.py` queried with `l_search = max(L, K′)`. The declared members L ∈ {50,
+200} therefore searched with lists of 100/300/1,000 and 200/300/1,000 for K′ 100/300/1,000; they differ only at
+K′ = 100. Results are kept as measured and labelled by the declared L; RESULTS.md states this. Two further harness
+mistakes found in review are reported in RESULTS.md without changing what was measured: M-emb's reads were split
+at 32,768 samples (R2 and R3 pay the embedded lookup cost several times), and the chunk table's TOAST index was
+counted as raw storage (corrected from a measurement on the settled database). The superseded D4 outputs stay
+local, as D4 says.

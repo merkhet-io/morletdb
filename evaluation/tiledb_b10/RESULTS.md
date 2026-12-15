@@ -17,17 +17,22 @@ rule (a difference of at least 10%, in both p50 and p95 for latencies).
 
 | | Set A (101.6 M samples) | Set B (636.8 M samples) |
 |---|---:|---:|
-| M-srv raw, ratio to float64 | 0.197 | 0.174 |
+| M-srv raw, ratio to float64 | 0.195 | 0.172 |
 | M-emb raw | 0.248 | 0.180 |
 | TDB-f best raw (L2, tile 262,144, Zstd 19) | 0.388 | 0.229 |
-| M-srv raw against TDB-f best | −49% | −24% |
+| M-srv raw against TDB-f best | −50% | −25% |
 
-- X1 is **met**: on Set B, M-srv's raw storage (886 MB) is below TDB-f's best (1,165 MB). The codec gap B2
-  measured holds at database level. The gap is the codec: TileDB's generic filters (shuffle, delta, XOR, Zstd)
-  against Grizzbit. No TDB-f member, of 30 per set, came within 10% of either MorletDB arm.
+- X1 is **met**: on Set B, M-srv's raw storage (876 MB) is below TDB-f's best (1,165 MB). The codec gap B2
+  measured holds at database level: TileDB's generic filters (the tested set: Zstd alone or after byte shuffle,
+  bit shuffle or XOR) against Grizzbit. No TDB-f member, of 30 per set, came within 10% of either MorletDB arm.
+- **Correction (2026-12-15, after review):** M-srv's raw figures first counted the whole TOAST relation of the
+  chunk table, including the TOAST table's own index and maps (0.197 and 0.174, 886 MB). Measured on the settled
+  database, those are 1.9 MB (Set A) and 10.7 MB (Set B) of metadata, now counted as metadata
+  (`results/msrv_toast_indexes.json`). Totals are unchanged; the raw ratios move to 0.195 and 0.172.
 - MorletDB's Set B figures were measured with a `sample_quantum` hint that does not match the data (D5); the hint
   affects compression only, so this can only understate MorletDB.
-- Totals with metadata: M-srv carries 14 MB (Set A) and 39 MB (Set B) of PostgreSQL indexes and recording rows;
+- Samples plus metadata (search structures excluded, they follow below): M-srv carries 16 MB (Set A) and 50 MB
+  (Set B) of PostgreSQL indexes, TOAST overhead and recording rows;
   TileDB's metadata is under 1% in its best layouts. MorletDB is still smaller in total.
 - Search structures at T2: MorletDB's envelope table (306 MB) is larger than TileDB's compressed envelope array
   (229 MB, DoubleDelta + Zstd 19), because PostgreSQL stores envelopes uncompressed in the heap. MorletDB's probe
@@ -49,18 +54,28 @@ p50 / p95 in ms:
 - M-emb is slower than everything, by a fixed cost per call that grows with the number of recordings in the file (about 13 ms with Set A's 868, about 29 ms with Set B's 2,480). The cause is a MorletDB SDK defect
   (DEFECTS.md M3): every embedded read lists and parses all recordings in the file. With it fixed, M-emb's reads
   would be dominated by decoding; that is not measured here, and no claim about M-emb read speed is made.
+- **Correction (2026-12-15, after review):** the M-emb harness (`memb.py`) split every read into calls of at most
+  32,768 samples, on the mistaken belief that this was the SDK's limit (it is 16,777,216). R1 is one call, but R2
+  is four calls and each R3 interval two, so M-emb's R2 and R3 pay M3's per-call cost four and six times. Its R2 and
+  R3 figures therefore overstate even the defective SDK's cost; they are kept as measured.
 
 ### 3. Retrieval
 
-**Exhaustive, same envelopes and scorer.** Per thread, the two cost the same: T-exact on 1 thread matches M-exact at
-T0 (95 against 100 ms p50, F0), and T-exact on 3 threads matches M-exact at T2 (692 against 665 ms). M-exact ran
-with two parallel workers (checked on the server: three processes), which explains the only X2 misses: T-exact on
+**Exhaustive, same envelopes and scorer.** Matched for parallelism, the two cost about the same: T-exact on 1 thread
+matches M-exact at T0 (95 against 100 ms p50, F0), and T-exact on 3 threads matches M-exact at T2 (692 against
+665 ms), where M-exact ran with two parallel workers (checked on the server at T2: three processes; M-exact's
+worker count at T0 was not checked). That parallelism explains the only X2 misses: T-exact on
 1 thread at T2 is 2.2-2.7× M-exact's p95 (F0, F1, F2). X2 is **not met** as written (24 of 27 cells), and the
 difference is attributed to thread count, not to storage access or the process boundary. With 8 threads T-exact is
 faster than M-exact at every tier with F0 and F1.
 
-MorletDB's default screened search (M-screen), still exact, is the fastest exhaustive arm at T1 and T2: at T2/F0
-166 ms p50 against 452 ms for T-exact on 8 threads.
+MorletDB's default screened search (M-screen), still exact, is the fastest exhaustive arm at T2 with every filter
+(F0: 166 ms p50 against 452 ms for T-exact on 8 threads) and at T1/F0. At T0, and at T1/F1, T-exact on 8 threads
+is faster; at T1/F2 neither is (M-screen's p50 is lower, its p95 higher).
+
+**Vamana's L (deviation D6):** TileDB-Vector-Search requires a search list at least as long as the number of
+results, so the harness queried with `l_search = max(L, K′)`. The members labelled L=50 and L=200 therefore
+searched with lists of 100/300/1,000 and 200/300/1,000 for K′ 100/300/1,000; only K′ = 100 differs between them.
 
 **At matched recall** (fastest member reaching recall@10 ≥ 0.95, and ≥ 0.99): MorletDB is faster than TileDB in
 14 of 18 tier × filter × level cells, TileDB is faster in 2 (T0/F1, both levels: T-exact on 8 threads 8.5 ms p95
@@ -72,7 +87,8 @@ TileDB's member is T-exact in every cell: no T-ann member reached recall@10 0.95
 **Approximate indexes.** X3 is **not met**: at T2/F0, M-probe reaches 0.944 (per_probe 50) and 0.985 (200), and the
 best T-ann member reaches 0.542. This is a statement about the stage-1 design fixed in the protocol, not about
 TileDB-Vector-Search: an untimed brute-force L2 search gives exactly the same recall (0.386 / 0.462 / 0.542 for
-K′ 100 / 300 / 1,000; DEFECTS.md C2), so the indexes found the exact L2 neighbours. Zero-lag L2 is a poor proxy for
+K′ 100 / 300 / 1,000; DEFECTS.md C2), so after re-ranking the indexes do as well as exact L2 (candidate IDs were
+not compared one by one). Zero-lag L2 is a poor proxy for
 MorletDB's lag-tolerant distance; MorletDB's probe search indexes several lags per window, and T-ann does not. A
 T-ann that indexed lag-shifted probes was not in the declared set and was not run.
 
@@ -99,15 +115,16 @@ Details and reproductions are in DEFECTS.md.
   and 10.3 s and 67.6 s for M-emb. Its smallest members (Zstd 19) take minutes, so this is a speed-for-size trade
   that MorletDB does not offer.
 - **Envelope storage.** TileDB's compressed envelope array is 25% smaller than MorletDB's envelope table.
-- **Exhaustive retrieval on many threads.** T-exact on 8 threads is faster than M-exact (three processes) at every
-  tier with F0 and F1; the screened M-screen is faster than both.
+- **Exhaustive retrieval on many threads.** T-exact on 8 threads is faster than M-exact (three processes at T2) at
+  every tier with F0 and F1, and faster than the screened M-screen at T0 and at T1/F1; M-screen is faster than
+  both at T2.
 - **T0/F1 at matched recall.** T-exact on 8 threads is faster than MorletDB's best member.
 - **Index build.** IVF_FLAT builds in 7.8 s at T2. MorletDB's comparable cost is spread over envelope builds with
   probes enabled (594 s for T2's new windows, see M2) and cannot be separated in this run.
 
 ## What this means for positioning
 
-- On this workload MorletDB is smaller (24-49% raw), reads faster from the server, and answers exact similarity
+- On this workload MorletDB is smaller (25-50% raw), reads faster from the server, and answers exact similarity
   search faster at matched recall in most cells, with exactly the same results as an exhaustive TileDB scan.
 - TileDB's strengths here are write throughput, compact generic arrays and a flexible thread budget, not retrieval
   quality: with the same zero-lag vectors its ANN indexes are exact, but zero-lag L2 cannot reach the lag-tolerant
@@ -121,3 +138,14 @@ Details and reproductions are in DEFECTS.md.
 One machine, one client, warm cache, local disk; one run of each build. The Docker VM's own load average read
 about 9 throughout (unrelated containers; about 0.6 of 12 cores in use), while the macOS host was below 2 at every
 stage start; both are in the result files. Set B is one dataset (Paderborn vibration_1). TDB-i was not run (D5).
+
+Notes added after review (2026-12-15), none of which changes a result:
+- The `host_start` fields in the result files are the Docker VM's load average (read inside the container); the
+  protocol's host condition (macOS load below 2) is checked by `run_b10.sh` and logged in `results/run.log`.
+- The energetic queries use RMS about the window mean, as R2's implementation does (`retrieval_scaling/bench.py`);
+  "raw RMS" in both protocols means RMS of the raw samples rather than of envelopes.
+- The read plan draws interval starts with an exclusive upper bound, so the last possible start of an acquisition
+  is never drawn; it changes no interval's validity.
+- The correctness gates are recorded, not enforced by the harness: a failed gate would not have stopped the run.
+  Every gate passed (`msrv_reads_a.json`, `msrv_gate1_b.json`, `memb_reads.json`, `tdb_f_*.json`,
+  `retr_exact_*.json`), so no timing comes from data that failed a gate.

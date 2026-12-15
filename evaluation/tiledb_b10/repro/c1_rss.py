@@ -5,6 +5,8 @@ from pathlib import Path
 import numpy as np, tiledb
 
 mode, cycles, narr, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+if mode not in ("shared", "freshctx") or cycles < 1 or narr < 1 or n < 4 or n % 4:
+    sys.exit("usage: c1_rss.py shared|freshctx CYCLES NARRAYS NCELLS (NCELLS a positive multiple of 4)")
 root = Path("/work/c1")
 libc = ctypes.CDLL("libc.so.6")
 

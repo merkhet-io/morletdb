@@ -3,6 +3,8 @@ import ctypes, gc, shutil, sys, time
 from pathlib import Path
 import numpy as np, tiledb
 op, cycles, narr, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+if op not in ("open", "read", "write", "settle") or cycles < 1 or narr < 1 or n < 4096:
+    sys.exit("usage: c1_ops.py open|read|write|settle CYCLES NARRAYS NCELLS (NCELLS at least 4096)")
 root = Path("/work/c1"); libc = ctypes.CDLL("libc.so.6")
 def rss():
     for l in open("/proc/self/status"):

@@ -1,3 +1,4 @@
+# for OP in open read write settle: docker run --rm --cpus 8 --memory 16g -v <repro>:/c1:ro --tmpfs /work:size=4g b10-harness python /c1/c1_ops.py OP 5 400 262144
 === open
 op=open arrays=400 start 128 MiB
 cycle 1: 0.2 s  rss 129 MiB
