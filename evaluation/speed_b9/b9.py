@@ -311,7 +311,17 @@ def report(paths, out_json, out_md, label="b9"):
         for r in res:
             if (r["machine"], r["label"], r["input"], r["config"], r["op"]) == (machine, lab, name, cfg, op):
                 return r
-        return None
+        # B9.3/B9.2 (sections 12, 13): an input split into parts NAME.part1..3 is measured only if all three are,
+        # its speed per arm being the parts' samples over the sum of their times (aggregate)
+        parts = [f"{name}.part{i}" for i in (1, 2, 3)]
+        ag = aggregate(res, machine, lab, cfg, op, parts)
+        if ag is None:
+            return None
+        n = sum(r["samples"] for r in res if (r["machine"], r["label"], r["config"], r["op"]) == (machine, lab, cfg, op)
+                and r["input"] in parts)
+        return {"machine": machine, "label": lab, "input": name, "config": cfg, "op": op, "samples": n,
+                "baseline": ag["baseline"], "candidate": ag["candidate"], "ratio": ag["candidate"] / ag["baseline"],
+                "parts": parts}
 
     # H1
     md.append("### H1: Raspberry Pi 3B+, G21+6 decode, at least 1.30 on each of the 12 inputs\n")
