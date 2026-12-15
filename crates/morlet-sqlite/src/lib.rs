@@ -955,6 +955,16 @@ impl Store {
             items.join(",")
         ))
     }
+
+    /// One recording as JSON: the same object as its element of `info_json`'s `recordings`, found with one
+    /// indexed lookup whatever the number of recordings in the file (#716). An unknown id is
+    /// `Invalid("no recording ..")`, as for the other per-recording calls.
+    pub fn recording_json(&self, recording_id: &str) -> Result<String> {
+        match self.recording(recording_id)? {
+            Some(r) => Ok(r.to_json()),
+            None => invalid(format!("no recording {recording_id:?}")),
+        }
+    }
 }
 
 impl Store {

@@ -148,6 +148,85 @@ class LocalStoreTest(unittest.TestCase):
             morletdb.open(other)
 
 
+class _CountingLib:
+    """Stands in for the loaded library: counts the native calls, and can hide functions (an older library)."""
+
+    def __init__(self, lib, hide=()):
+        self.lib, self.hide, self.calls = lib, set(hide), {}
+
+    def __getattr__(self, name):
+        if name in self.hide:
+            raise AttributeError(name)
+        f = getattr(self.lib, name)
+
+        def call(*args):
+            self.calls[name] = self.calls.get(name, 0) + 1
+            return f(*args)
+        return call
+
+
+@unittest.skipIf(MISSING, f"morlet-sqlite library not available: {MISSING}")
+@unittest.skipUnless(not MISSING and hasattr(morletdb._local._lib(), "morlet_sqlite_recording_json"),
+                     "morlet-sqlite library without recording_json (#716)")
+class OneRecordingLookupTest(unittest.TestCase):
+    """#716: read, ingest and recording look one recording up by its id instead of listing every recording in the
+    file (morlet_sqlite_info_json), so their cost does not grow with the number of recordings."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "many.morlet"
+        self.real = morletdb._local._lib()
+
+    def tearDown(self):
+        morletdb._local._LIB = self.real
+        self.dir.cleanup()
+
+    def counting(self, hide=()):
+        morletdb._local._LIB = lib = _CountingLib(self.real, hide)
+        return lib
+
+    def fill(self, db):
+        start = datetime(2026, 3, 1, 8, 0, tzinfo=timezone.utc)
+        for i in range(20):
+            db.ingest(f"r{i:02d}", np.arange(i + 1, dtype=np.float64), sample_rate_hz=100 + i, channel="x",
+                      unit="g", start_time=start, metadata={"i": i})
+
+    def test_read_ingest_and_recording_do_not_list_all_recordings(self):
+        with morletdb.open(self.path) as db:
+            self.fill(db)
+            listed = {r.recording_id: r for r in db.recordings()}
+            lib = self.counting()
+            iv = db.read("r07", 2, 8)
+            self.assertEqual((iv.samples.tolist(), iv.recording), ([2., 3., 4., 5., 6., 7.], listed["r07"]))
+            self.assertEqual(db.recording("r13"), listed["r13"])
+            rec = db.ingest("new", [-0.0, 1.0], sample_rate_hz=5, channel="y", unit="V", metadata={"k": "v"})
+            self.assertEqual((rec.recording_id, rec.samples, rec.metadata), ("new", 2, {"k": "v"}))
+            big = db.ingest("big", [1.0], sample_rate_hz=1, channel="z", unit="", metadata={"note": "é" * 5000})
+            self.assertEqual(big.metadata["note"], "é" * 5000)       # larger than the first buffer
+            with self.assertRaisesRegex(morletdb.InvalidInputError, "past the end"):
+                db.read("r03", 0, 5)
+            for missing in ("missing", "r07\0x", "lone-\ud800", 7):
+                with self.assertRaises(morletdb.NotFoundError, msg=repr(missing)):
+                    db.recording(missing)
+            with self.assertRaises(morletdb.NotFoundError):
+                db.read("missing", 0, 1)
+            self.assertEqual(lib.calls.get("morlet_sqlite_info_json", 0), 0, lib.calls)
+            self.assertGreaterEqual(lib.calls.get("morlet_sqlite_recording_json", 0), 4, lib.calls)
+            morletdb._local._LIB = self.real
+            self.assertEqual(db.recording("new"), {r.recording_id: r for r in db.recordings()}["new"])
+
+    def test_an_older_library_falls_back_to_the_list(self):
+        with morletdb.open(self.path) as db:
+            self.fill(db)
+            listed = {r.recording_id: r for r in db.recordings()}
+            lib = self.counting(hide={"morlet_sqlite_recording_json"})
+            self.assertEqual(db.read("r07", 2, 8).recording, listed["r07"])
+            self.assertEqual(db.recording("r13"), listed["r13"])
+            with self.assertRaises(morletdb.NotFoundError):
+                db.recording("missing")
+            self.assertGreaterEqual(lib.calls.get("morlet_sqlite_info_json", 0), 2, lib.calls)
+
+
 @unittest.skipIf(MISSING, f"morlet-sqlite library not available: {MISSING}")
 @unittest.skipUnless(GUARD, "this morlet-sqlite library has no storage guard (#689)")
 @unittest.skipUnless(os.name == "posix", "the storage guard is Unix only")

@@ -245,6 +245,92 @@ fn foreign_files_are_refused() {
         .contains("not a MorletDB file"));
 }
 
+/// #716: one recording is looked up by its id, as the same JSON object `info_json` lists for it; an unknown id is
+/// refused with "no recording", through Rust and through the C interface's buffer convention.
+#[test]
+fn one_recording_as_json_matches_info_json() {
+    let path = tmp("recording-json");
+    let mut s = Store::open(&path).unwrap();
+    s.create_recording("a", 1000.0, "x", "V", 0.5, "{\"k\":1}")
+        .unwrap();
+    s.create_recording("b \"quoted\" \u{e9}", 25600.0, "y", "m/s^2", 1.0, "{}")
+        .unwrap();
+    s.create_recording("c", 1.0, "z", "", 1.0, "{\"start_ns\":0}")
+        .unwrap();
+    s.append("a", 0, &[1.0, -0.0, 2.5], 2).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&s.info_json().unwrap()).unwrap();
+    let listed = info["recordings"].as_array().unwrap();
+    assert_eq!(listed.len(), 3);
+    let raw = s.info_json().unwrap();
+    for item in listed {
+        let id = item["recording_id"].as_str().unwrap();
+        let one = s.recording_json(id).unwrap();
+        assert!(raw.contains(&one), "{one} is not an element of {raw}");
+        assert_eq!(
+            &serde_json::from_str::<serde_json::Value>(&one).unwrap(),
+            item
+        );
+    }
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&s.recording_json("a").unwrap()).unwrap()
+            ["end_sample"],
+        3
+    );
+    for unknown in ["missing", "", "A"] {
+        let e = s.recording_json(unknown).unwrap_err();
+        assert!(
+            matches!(e, morlet_sqlite::Error::Invalid(_))
+                && e.to_string().starts_with("no recording"),
+            "{e}"
+        );
+    }
+
+    // the C interface: size with a NULL buffer, then fetch; a short buffer is left untouched
+    use morlet_sqlite::ffi::{morlet_sqlite_last_error, morlet_sqlite_recording_json};
+    let h: *mut Store = &mut s;
+    let id = std::ffi::CString::new("b \"quoted\" \u{e9}").unwrap();
+    let mut n = 0usize;
+    let rc =
+        unsafe { morlet_sqlite_recording_json(h, id.as_ptr(), std::ptr::null_mut(), 0, &mut n) };
+    assert_eq!(rc, 0);
+    let mut short = vec![7u8; n];
+    let rc = unsafe { morlet_sqlite_recording_json(h, id.as_ptr(), short.as_mut_ptr(), n, &mut n) };
+    assert_eq!((rc, short.iter().all(|&b| b == 7)), (0, true));
+    let mut buf = vec![0u8; n + 1];
+    let rc =
+        unsafe { morlet_sqlite_recording_json(h, id.as_ptr(), buf.as_mut_ptr(), n + 1, &mut n) };
+    assert_eq!(rc, 0);
+    assert_eq!(
+        std::str::from_utf8(&buf[..n]).unwrap(),
+        s.recording_json("b \"quoted\" \u{e9}").unwrap()
+    );
+    assert_eq!(buf[n], 0);
+    let missing = std::ffi::CString::new("missing").unwrap();
+    let rc = unsafe {
+        morlet_sqlite_recording_json(h, missing.as_ptr(), buf.as_mut_ptr(), n + 1, &mut n)
+    };
+    let mut msg = vec![0u8; 256];
+    let len = unsafe { morlet_sqlite_last_error(msg.as_mut_ptr(), msg.len()) };
+    assert_eq!(rc, -1);
+    assert!(std::str::from_utf8(&msg[..len])
+        .unwrap()
+        .starts_with("no recording \"missing\""));
+    let rc = unsafe {
+        morlet_sqlite_recording_json(h, std::ptr::null(), buf.as_mut_ptr(), n + 1, &mut n)
+    };
+    assert_eq!(rc, -1);
+    let rc = unsafe {
+        morlet_sqlite_recording_json(
+            h,
+            id.as_ptr(),
+            buf.as_mut_ptr(),
+            n + 1,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, -1);
+}
+
 /// Study B6: file format 1 never contains a version-5 (Grizzbit 2.1) chunk. The writer keeps Grizzbit 1 even for
 /// samples whose version-5 chunk would be smaller, and a version-5 chunk put into a file is refused on read and by
 /// interval statistics.

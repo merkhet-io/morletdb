@@ -62,6 +62,10 @@ int32_t morlet_sqlite_stats(morlet_sqlite_store *store, const char *recording_id
                             double *out);
 /* The recordings as JSON; *out_len gets the length. If *out_len >= cap, call again with a larger buffer. */
 int32_t morlet_sqlite_info_json(morlet_sqlite_store *store, char *buf, size_t cap, size_t *out_len);
+/* One recording as JSON, the object info_json lists for it, found without listing the others (#716); -1 and
+ * "no recording ..." for an unknown id; same buffer convention. An addition to ABI 1. */
+int32_t morlet_sqlite_recording_json(morlet_sqlite_store *store, const char *recording_id, char *buf, size_t cap,
+                                     size_t *out_len);
 /* {"free_bytes","total_bytes","reserve_bytes","file_bytes","wal_bytes","reusable_bytes","state"} as JSON, state
  * "ok", "warning" (less than twice the reserve free) or "refusing" (less than the reserve free); reusable_bytes are
  * free pages inside the file, which new writes reuse first; same buffer convention. */

@@ -370,6 +370,30 @@ pub unsafe extern "C" fn morlet_sqlite_info_json(
     })
 }
 
+/// One recording as JSON (`Store::recording_json`: the object `morlet_sqlite_info_json` lists for it) into `buf`,
+/// with the convention of `morlet_sqlite_info_json`; -1 and "no recording ..." for an unknown id (#716).
+///
+/// # Safety
+/// `h` is a live handle; `recording_id` is a NUL-terminated string; `buf` is NULL or writable for `cap` bytes;
+/// `out_len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn morlet_sqlite_recording_json(
+    h: *mut Store,
+    recording_id: *const c_char,
+    buf: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+) -> i32 {
+    run(|| {
+        let s = store(h)?.recording_json(text(recording_id, "recording_id")?)?;
+        if out_len.is_null() {
+            return Err(Error::Invalid("out_len must not be NULL".into()));
+        }
+        *out_len = copy_out(&s, buf, cap);
+        Ok(())
+    })
+}
+
 /// The storage guard's status (`Store::storage_status_json`: free, total, reserve, file and WAL bytes, state) into
 /// `buf`, with the convention of `morlet_sqlite_info_json`.
 ///
