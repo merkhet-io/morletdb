@@ -2,7 +2,7 @@
 
 Defects found while running B10 (PROTOCOL.md, question 4), in either system. Each entry has the system and
 version, what happens, a minimal reproduction, and its status. MorletDB defects become MorletDB issues. TileDB
-defects are filed upstream only after the owner reviews them.
+defects are filed upstream only after the owner reviews them (done 2026-12-15).
 
 ## D1. TileDB-Vector-Search: the source build links the x86_64 TileDB core on Linux aarch64
 
@@ -19,21 +19,27 @@ defects are filed upstream only after the owner reviews them.
   setuptools-scm, numpy and `tiledb==0.36.1` installed: `pip wheel --no-build-isolation --no-deps
   tiledb-vector-search==0.16.0`.
 - **Workaround used:** `TILEDB_PATH` pointing at TileDB's linux-arm64 2.30.0 release, and `BUILD_TESTS=OFF`.
-- **Status:** found 2026-12-06 before any data was loaded. Not filed; awaiting the owner's review.
+- **Status:** found 2026-12-06 before any data was loaded. Filed upstream after the owner's review (2026-12-15):
+  TileDB-Inc/TileDB-Vector-Search#598 (still present on `main`).
+
+## D2. TileDB-Py: memory held by the default context grows with every array operation (confirmed)
+
+- **System:** TileDB-Py 0.36.1, core 2.30.0, Linux aarch64 container (the B10 harness image).
+- **Observed in B10:** TDB-f on Set B ran its members one after another in one process. After 9 members the
+  container was killed for memory (exit 137); at least about 7 GiB was held across members, although every array
+  was closed and its directory deleted. The long process was also slower (R6 p50 about 46 ms against 20 ms). Worked
+  around with one process per member (deviation D4).
+- **Confirmed 2026-12-15 with minimal scripts** (`repro/`, outputs beside them, not timed results):
+  - write → consolidate → vacuum → read → delete of 200 arrays (1 M float64 each) per cycle: with the default
+    context RSS grows about 44 MB per cycle (0.22 → 0.52 GiB over 8 cycles) and `malloc_trim(0)` returns none of
+    it; with a fresh `tiledb.Ctx()` per cycle it stays at 0.20–0.22 GiB;
+  - one operation repeated over the same 400 arrays: about 3 KB per open, 10 KB per write, 16 KB per 4,096-cell
+    read and 33 KB per write + consolidate + vacuum, linear over 5 cycles with no plateau.
+  So the memory is owned by the context, not by Python objects or the allocator. Which component holds it was not
+  determined.
+- **Status:** filed upstream after the owner's review: TileDB-Inc/TileDB-Py#2317.
 
 ## Candidates under investigation (not findings yet)
-
-### C1. TileDB-Py: memory held across write, consolidate, vacuum and read cycles in one process
-
-- **System:** TileDB-Py 0.36.1, core 2.30.0, Linux aarch64 container limited to 16 GiB.
-- **Observed:** TDB-f on Set B ran its members one after another in one process. After 9 members the container
-  was killed for memory (exit 137). One member alone peaks at 9.2 GiB, so at least about 7 GiB was held across
-  members, although every array was closed and its directory deleted. The long process was also slower than a fresh
-  one for the same kind of work (R6 p50 about 46 ms against 20 ms).
-- **Not yet ruled out:** Python allocator fragmentation, TileDB's context caches (one default context for the whole
-  process), or arrays the harness kept open. Next step: a minimal script that repeats one member's cycle and prints
-  RSS after each, with and without a fresh `tiledb.Ctx` per member.
-- **Status:** found 2026-12-07 (deviation D4). Candidate only.
 
 ### M1. MorletDB: probe search with a selective filter is much slower than exact search
 
@@ -44,7 +50,7 @@ defects are filed upstream only after the owner reviews them.
   arm (36 ms).
 - **Likely cause (unconfirmed):** the HNSW probe scan filters after the index scan, so a selective filter makes it
   walk far into the graph. Choosing exact search when the filter is selective would avoid it.
-- **Status:** found 2026-12-07. Becomes a MorletDB issue after the owner's review of B10.
+- **Status:** found 2026-12-07. Filed as #717.
 
 ### M2. MorletDB: envelope builds slow down by about 11 times once probe search is enabled
 
@@ -52,7 +58,7 @@ defects are filed upstream only after the owner reviews them.
   61,565 in 99 s (620/s) and T2 231,236 in 594 s (390/s) after it was enabled at T0.
 - **Likely cause (unconfirmed):** each new envelope also inserts probe vectors into the HNSW index. To confirm, build
   T1's windows on a copy with probe search disabled.
-- **Status:** found 2026-12-07. Candidate only.
+- **Status:** found 2026-12-07. Candidate only; filed as #718 to confirm.
 
 ### C2. TileDB-Vector-Search: recall does not change with VAMANA's L or IVF's nprobe beyond 32 (closed: not a defect)
 
@@ -78,4 +84,4 @@ defects are filed upstream only after the owner reviews them.
   `read(rid, 0, 64)`; it grows linearly with the recording count.
 - **Fix direction:** look up one recording natively (or cache recordings by ID, invalidated on ingest) instead of
   listing all of them on every read; `stats` and other per-recording calls should be checked for the same pattern.
-- **Status:** found and confirmed 2026-12-07. Becomes a MorletDB issue after the owner's review of B10.
+- **Status:** found and confirmed 2026-12-07. Filed as #716.
