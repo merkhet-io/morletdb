@@ -349,14 +349,18 @@ SELECT * FROM morlet_search_envelope_probes('signals', 'pump-7', 81920, 86016);
   - If at most `exact_threshold` windows are eligible (default 5,000), the exact search
     runs instead.
   - The exact search also runs when the filter is selective (#717). The index applies the
-    filter after its scan, so when E of the N indexed windows are eligible, each probe walks
-    about `per_probe` × N / E index entries, while the exact search scores E windows. The
-    router chooses the exact search when E² ≤ 4 × probes × `per_probe` × N (N from the
-    planner's estimate for the probe table; the factor 4 is the cost of one index entry
-    relative to one exactly scored window in a development measurement). With 13 probes,
-    `per_probe` 50 and 300,000 indexed windows, that is up to about 28,000 eligible windows.
-    Counting stops at that bound, so routing costs at most that many index entries.
-    `exact_threshold` 0 forces the probe path.
+    filter after its scan. When E of the N indexed windows are eligible, each probe walks
+    about min(N, ef × N / E) index entries, with ef = max(`per_probe`, 100) (the
+    `hnsw.ef_search` the probe path sets), while the exact search scores E windows. The
+    router chooses the exact search when E² ≤ 3 × probes × ef × N, but never for more than
+    `max_candidates` windows. The factor 3 is the cost of one index entry relative to one
+    exactly scored window in a development measurement. N is the planner's estimate for the
+    probe table; without one (`reltuples` ≤ 0) only `exact_threshold` applies. E counts
+    envelope rows, so the estimate assumes the probe table is caught up (`probe_backlog`
+    0). With 13 probes, `per_probe` 50 and 300,000 indexed windows, the bound is about
+    34,000 eligible windows.
+  - Routing reads at most that many rows of the envelope table's index, before any probe
+    scan. `exact_threshold` 0 forces the probe path.
   - Otherwise each probe scans only eligible recordings, using pgvector's iterative index
     scan.
   - Results never include windows outside the filter or hidden by row-level security.

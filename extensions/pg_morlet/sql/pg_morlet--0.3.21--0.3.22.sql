@@ -121,16 +121,18 @@ BEGIN
   lags:=ARRAY(SELECT generate_series(-lag,lag,probe_step));
   IF lags[cardinality(lags)]<>lag THEN lags:=lags||lag; END IF;
   -- Routing (#717). The probe index filters after its scan, so under a filter that admits E of the N
-  -- indexed windows each probe walks about per_probe*N/E entries, while the exact path scores the E
-  -- windows. The exact path is chosen when E <= exact_threshold, or when E^2 <= 4*probes*per_probe*N:
-  -- the factor 4 is the cost of one index entry relative to one exactly scored window, measured on
-  -- development data (about 12 us against 3 us). exact_threshold 0 forces the probe path.
+  -- indexed windows each probe walks about min(N, ef*N/E) entries (ef = hnsw.ef_search below,
+  -- greatest(per_probe,100)), while the exact path scores the E windows. The exact path is chosen when
+  -- E <= route_cap: exact_threshold, raised to sqrt(3*probes*ef*N) but not above max_candidates. The
+  -- factor 3 is the cost of one index entry relative to one exactly scored window, measured on
+  -- development data (about 11.5 us against 3.5 us). N is the planner's estimate for the probe table;
+  -- without one (reltuples <= 0) only exact_threshold applies. exact_threshold 0 forces the probe path.
   route_cap:=exact_threshold;
   IF exact_threshold>0 THEN
     SELECT c.reltuples INTO total_windows FROM pg_class c WHERE c.oid=probes;
     IF total_windows>0 THEN
       route_cap:=greatest(exact_threshold::bigint,least(max_candidates::bigint,
-        floor(sqrt(4*cardinality(lags)::float8*per_probe*total_windows))::bigint));
+        floor(sqrt(3*cardinality(lags)::float8*greatest(per_probe,100)*total_windows))::bigint));
     END IF;
   END IF;
   from_ns:=public.morlet_time_ns(time_from);

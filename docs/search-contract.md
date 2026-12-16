@@ -11,7 +11,7 @@ follow from the implementation, or have been measured in an evaluation but have 
 | `morlet_search_similar(collection, recording, start, end, ...)` | the probe path below when probe search is enabled for the window size, otherwise the exhaustive path | exact |
 | `morlet_search_envelope_interval(collection, recording, start, end, ...)` | every eligible stored window (exhaustive) | exact |
 | `morlet_search_envelopes(collection, samples, rate, channel, unit, ...)` | every eligible stored window (exhaustive) | exact |
-| `morlet_search_envelope_probes(collection, recording, start, end, ...)` | routed: exhaustive when at most `exact_threshold` windows are eligible or the filter is selective (eligible² ≤ 4 × probes × `per_probe` × indexed windows; #717), otherwise the union of shifted inner-product probes (lags −L…L at step `probe_step`: 13 at 4096-sample windows, 7 at 2048) × `per_probe` from the HNSW index | exact for every returned row |
+| `morlet_search_envelope_probes(collection, recording, start, end, ...)` | routed: exhaustive when at most `exact_threshold` windows are eligible or the filter is selective (see Routing below; #717), otherwise the union of shifted inner-product probes (lags −L…L at step `probe_step`: 13 at 4096-sample windows, 7 at 2048) × `per_probe` from the HNSW index | exact for every returned row |
 
 The probe path is **approximate in which windows it considers**, never in the distances it
 reports. Its recall@10 against the exhaustive search was 0.977–1.0 at five filter levels on
@@ -173,11 +173,13 @@ a `scope` ([MCP](mcp.md#not-found-versus-not-searched)).
   probe function is `VOLATILE` (it sets index parameters for the call) and runs several statements;
   under READ COMMITTED, windows committed while it runs may be seen by some of them and not others.
   Use REPEATABLE READ for a single snapshot.
-- **Routing.** The router counts eligible windows and sends small galleries and selective filters to
-  the exact path: at most `exact_threshold` windows, or at most √(4 × probes × `per_probe` × N) windows
-  with N the planner's row estimate for the probe table (#717). Counting stops above that bound.
-  `exact_threshold` 0 forces the probe path. Windows committed between that count and the exact scan
-  are included, not rejected.
+- **Routing.** The router counts eligible envelope windows and sends small galleries and selective
+  filters to the exact path (#717). The bound is `exact_threshold`, raised to
+  √(3 × probes × max(`per_probe`, 100) × N) but not above `max_candidates`, where N is the planner's
+  row estimate (`reltuples`) for the probe table. Without an estimate (`reltuples` ≤ 0, for example a
+  table never analyzed since it was emptied) only `exact_threshold` applies. Counting stops above the
+  bound. `exact_threshold` 0 forces the probe path. Windows committed between that count and the
+  exact scan are included, not rejected.
 
 ## Not guaranteed
 
