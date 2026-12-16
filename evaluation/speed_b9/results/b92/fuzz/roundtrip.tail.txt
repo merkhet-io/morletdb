@@ -1,0 +1,25 @@
+"\007\000\000\000" # Uses: 88
+"@\000\000\000" # Uses: 96
+"+\005\000\000\000\000\000\000" # Uses: 74
+".\000\000\000\000\000\000\000" # Uses: 72
+"\001\014" # Uses: 14
+###### End of recommended dictionary. ######
+Done 2518927 runs in 7601 second(s)
+     7601.60 real      3232.40 user       244.41 sys
+          1546174464  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              121485  page reclaims
+                  40  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 323  signals received
+                 113  voluntary context switches
+             5187829  involuntary context switches
+           156733935  instructions retired
+            74179818  cycles elapsed
+             2179432  peak memory footprint

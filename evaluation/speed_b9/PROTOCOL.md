@@ -687,3 +687,25 @@ section decides.
 - **What a pass means for #394:** if B9.2's H1–H4 all hold, #394's done criteria are met by `b73f1b8`, and the
   PR can be merged after its branch is updated from main, provided the merge leaves `crates/grizzbit/src`
   byte-identical to tree `9bde6e37…` apart from changes main made in the meantime that the build record lists.
+
+## 14. Build record of amendment B9.2 (gate 8)
+
+Written 2026-12-16T08:58:27Z by `run_b92.sh`, before any benchmark input was read by a timed run. Details: `results/b92/build.json`.
+
+- **Candidate** `b73f1b8478876b7ebfe8a035eb84bbc730cc90e0` (grizzbit/src `9bde6e37aad809a0ca3259a2b807e8cc6e46e502`), **baseline** `9361aba718855f62dd24f81be1cf6834db93b693`, harness `b9codec` of `8517ef1183cead4330bf5d5a7a4a56864eb018c2`.
+- **Binaries (SHA-256):**
+  - linux-amd64 baseline: `435d06e1e246d69e0314efe452a74e2e6a25ce52642f0010dca37d37c2890689` (B9's build reproduced)
+  - linux-amd64 candidate: `79a5f159a90e1f6581cf49b15d8c415a96d93ed31173d37fb2669939967a064c`
+  - linux-amd64-musl baseline: `7436fcd779e2f406aedc62663aff9903c3f7ca5135fd850189baa2d8f3ccdc8a` (**differs from B9's** `53a711f6dd7b…`)
+  - linux-amd64-musl candidate: `b53f9fd3bee2209cd298b180e2d45ef788b6488797f26cc2b604fa0fdc67a587`
+  - linux-arm64 baseline: `4aa06ac8a11cb8d77cea289bdaf70138596e388454a23cae9a717f495a673a13` (B9's build reproduced)
+  - linux-arm64 candidate: `b6630a57a1ec2ec5f59bcd165f4c7e2109e1ecdd9757a4b6b867ec64039fe6f1`
+  - macos-arm64 baseline: `0368d275a32d6fb2b3c5efd796e72ecf38bdba5ff3a79d06d02369d6e5318c4d` (**differs from B9's** `a2cd414f54e2…`)
+  - macos-arm64 candidate: `ff34f673d4facb50ef37b5e0d2c6884d58d2460157e37db20802d663d3393acb`
+- **Gate 2:** passed (tests, clippy `-D warnings`, fmt on macOS/arm64; grizzbit's tests under linux/amd64 in `results/b92/gate2_x86.txt`).
+- **Gate 3 (fuzzing):** `decode_sealed` 2.033 CPU-h over 2 completed rounds, `decode_v5` 2.034 CPU-h over 2 completed rounds, `decode_v6` 2.033 CPU-h over 2 completed rounds, `roundtrip` 2.033 CPU-h over 2 completed rounds; no crash, timeout, OOM or leak. libFuzzer wrote 45 slow-unit files while the Mac was heavily loaded (load average up to about 17 from other work); replayed alone each decodes in at most a few ms (`results/b92/fuzz/slow_units_replayed.txt`), so they are not findings. Round 1 got about 0.97 CPU-hours per target in 2.1 hours of wall time for the same reason, so rounds continued the corpora until each target had at least 2 CPU-hours (section 5 counts completed runs). Round 2 was interrupted: the Mac, on battery with its lid closed, slept (pmset log, 12:13-13:00 CET), every fuzzer froze at once and libFuzzer reported timeouts after about 1,015 s; replayed alone, each of those inputs decodes in at most 16 ms (`results/b92/fuzz/timeouts_replayed.txt`). Interrupted rounds are listed and do not count.
+- **Gate 4 (Kani):** Complete - 20 successfully verified harnesses, 0 failures, 20 total..
+- **Gate 7:** development hashes equal across both arms on macOS/arm64 and linux/arm64 (14 inputs).
+- **Gate 1 (CI)** runs on the pushed amendment commit; its runs are listed in `results/b92/ci_runs.txt`.
+- **Harness changes after the freeze (no criterion, input or rule changed):** `pi_steps.sh` takes the binary and test directories from `B9_BIN`/`B9_PITEST` (defaults unchanged); `b9.py report` aggregates an input split into three parts as section 12 prescribes (checked: it reproduces B9.3's 1.8061 for `b3-phase_current_1`); `run_b92.sh` and `pi_b92.sh` drive B9.2.
+- **Implementation details fixed here:** the Pi's speed steps run in B6's order in four runner calls (the six B9 inputs, `b3-vibration_1` at ≤ 50.0 °C, the two phase-current inputs' six parts at ≤ 50.0 °C, `b3-force`/`b3-speed`/`b3-torque`); the candidate's Pi test binaries are debug builds of `cargo test -p grizzbit` in rust:1.99.0-bookworm (linux/arm64).
