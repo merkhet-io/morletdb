@@ -3201,6 +3201,66 @@ SET LOCAL ROLE xm_reader"#,
         );
     }
 
+    // #717: the index filters after its scan, so a selective filter makes each probe walk far; such
+    // filters go to the exact search even above exact_threshold. With per_probe 1 the probe path (3 probes
+    // at 512-sample windows) returns at most 3 windows, which tells the two paths apart. Covers the three
+    // routing counts: metadata filter, time bounds and whole-recording exclusions.
+    #[pg_test]
+    fn probe_search_routes_selective_filters_to_exact_search() {
+        serialize_shared_ddl();
+        if !pgvector_available() {
+            return; // pgvector is optional; CI's pgvector job runs this
+        }
+        Spi::run(r#"
+            CREATE EXTENSION IF NOT EXISTS vector;
+            SELECT morlet_create_stream_collection('public','rprobe');
+            SELECT morlet_enable_envelopes('rprobe');
+            SELECT morlet_start_recording('rprobe','p'||k,100,'z','counts',jsonb_build_object('pick',k=2,
+              'start','2026-03-01T00:00:00Z'::timestamptz+make_interval(days=>k)),512,256,'none','none')
+              FROM generate_series(1,20) k;
+            SELECT morlet_append_chunk('rprobe','p'||k,c*8192,ARRAY(SELECT round(100*sin(i/(7.0+k))+20*sin(i/3.1))::float8
+              FROM generate_series(c*8192,c*8192+8191) i)) FROM generate_series(1,20) k, generate_series(0,1) c ORDER BY k,c;
+            SELECT morlet_build_envelopes('rprobe','p'||k,512,256) FROM generate_series(1,20) k;
+            SELECT morlet_enable_envelope_probes('rprobe',512);
+        "#).unwrap();
+        // 1,260 windows, 63 per recording. The bound is sqrt(3*3*100*1260) = 1,064 (ef_search 100):
+        // 63 or 126 eligible windows go to the exact search, all 1,260 stay on the probes.
+        let count = |args: &str, threshold: i32| {
+            Spi::get_one::<i64>(&format!(
+                "SELECT count(*) FROM morlet_probe_search('rprobe','p1',512,1024,{}",
+                args.replace("{t}", &threshold.to_string())
+            ))
+            .unwrap()
+            .unwrap()
+        };
+        let all = "'{}',10,0.075,true,true,1,5,{t})";
+        let pick = r#"'{"pick":true}',10,0.075,true,true,1,5,{t})"#;
+        let day2 = "'{}',10,0.075,true,true,1,5,{t},'2026-03-03T00:00:00Z','2026-03-03T01:00:00Z') WHERE recording_id='p2'";
+        let excl = "'{}',10,0.075,true,true,1,5,{t},NULL,NULL,false,1000000,ARRAY(SELECT 'p'||k FROM generate_series(3,20) k),
+            array_fill(0::bigint,ARRAY[18]),array_fill(9223372036854775807::bigint,ARRAY[18])) WHERE recording_id IN ('p1','p2')";
+        for args in [all, pick, day2, excl] {
+            assert!(
+                count(args, 0) <= 3,
+                "exact_threshold 0 forces the probe path: {args}"
+            );
+        }
+        assert!(count(all, 1) <= 3, "a broad filter stays on the probe path");
+        for args in [pick, day2, excl] {
+            assert_eq!(
+                count(args, 1),
+                10,
+                "a selective filter goes to the exact search: {args}"
+            );
+        }
+        let rows = |f: &str| {
+            format!("SELECT string_agg(recording_id||':'||start_sample||':'||distance,',' ORDER BY distance,recording_id,start_sample) FROM {f}")
+        };
+        assert_eq!(
+            Spi::get_one::<String>(&rows(r#"morlet_search_envelope_probes('rprobe','p1',512,1024,'{"pick":true}',10,0.075,true,true,1,5,1)"#)).unwrap(),
+            Spi::get_one::<String>(&rows(r#"morlet_search_envelope_interval('rprobe','p1',512,1024,'{"pick":true}',10)"#)).unwrap()
+        );
+    }
+
     // Runs with and without pgvector installed: the vector extension is never created in this
     // database outside a test's own (rolled back) transaction.
     #[pg_test(error = "probe search needs the pgvector extension (CREATE EXTENSION vector)")]

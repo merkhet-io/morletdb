@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Probe search no longer slows down under selective filters (#717). The HNSW index applies a metadata or time
+  filter after its scan, so a filter that admits few windows made every probe walk far into the graph (B10:
+  766-1,021 ms where exact search took 12 ms). `morlet_search_envelope_probes`, `morlet_search_similar` and the
+  other routed searches now also send a query to the exact search when eligible² ≤ 3 × probes × max(`per_probe`,
+  100) × indexed windows (capped at `max_candidates`; with no planner estimate for the probe table only
+  `exact_threshold` applies, as before); results on that path are exact. In a development measurement on
+  synthetic data (238,080 windows), filters admitting 1/30 and 1/20 of the windows went from 268 and 118 ms to 34
+  and 50 ms, while unfiltered and broad searches stayed on the index. `exact_threshold` 0 still forces the probe
+  path. Part of SQL 0.3.22 (the update script replaces `morlet_probe_search`; no data change).
+
 - Embedded reads no longer list every recording in the file (#716). `LocalStore.read`, `ingest` and `recording`
   looked the recording up by fetching and parsing all recordings, so a read cost grew with the number of recordings
   (about 20 ms per read with 2,000 recordings in a development measurement on an Apple M5 Max). They now fetch the

@@ -2091,6 +2091,7 @@ DECLARE source record; env regclass; probes regclass; vschema text; q float8[]; 
   got_starts bigint[]; ef text; its text; eligible text[]; eligible_windows bigint; hit record; picked_ids text[]:=ARRAY[]::text[]; picked_starts bigint[]:=ARRAY[]::bigint[];
   picked_ends bigint[]:=ARRAY[]::bigint[]; picked integer:=0; idx integer; blocked boolean;
   from_ns numeric; to_ns numeric; b_lo bigint[]; b_hi bigint[]; bounded boolean; whole text[]; xclause text:='';
+  route_cap bigint; total_windows float8;
 BEGIN
   IF collection IS NULL OR source_recording_id IS NULL OR interval_start IS NULL OR interval_end IS NULL
     OR metadata_filter IS NULL OR top_k IS NULL OR max_lag_fraction IS NULL OR exclude_source IS NULL
@@ -2110,6 +2111,25 @@ BEGIN
     RAISE EXCEPTION 'probe search is not enabled for window_size % (morlet_enable_envelope_probes)',width;
   END IF;
   SELECT e.extnamespace::regnamespace::text INTO vschema FROM pg_extension e WHERE e.extname='vector';
+  q:=public.morlet_envelope(source.samples);
+  lag:=floor(max_lag_fraction*cardinality(q));
+  lags:=ARRAY(SELECT generate_series(-lag,lag,probe_step));
+  IF lags[cardinality(lags)]<>lag THEN lags:=lags||lag; END IF;
+  -- Routing (#717). The probe index filters after its scan, so under a filter that admits E of the N
+  -- indexed windows each probe walks about min(N, ef*N/E) entries (ef = hnsw.ef_search below,
+  -- greatest(per_probe,100)), while the exact path scores the E windows. The exact path is chosen when
+  -- E <= route_cap: exact_threshold, raised to sqrt(3*probes*ef*N) but not above max_candidates. The
+  -- factor 3 is the cost of one index entry relative to one exactly scored window, measured on
+  -- development data (about 11.5 us against 3.5 us). N is the planner's estimate for the probe table;
+  -- without one (reltuples <= 0) only exact_threshold applies. exact_threshold 0 forces the probe path.
+  route_cap:=exact_threshold;
+  IF exact_threshold>0 THEN
+    SELECT c.reltuples INTO total_windows FROM pg_class c WHERE c.oid=probes;
+    IF total_windows>0 THEN
+      route_cap:=greatest(exact_threshold::bigint,least(max_candidates::bigint,
+        floor(sqrt(3*cardinality(lags)::float8*greatest(per_probe,100)*total_windows))::bigint));
+    END IF;
+  END IF;
   from_ns:=public.morlet_time_ns(time_from);
   to_ns:=public.morlet_time_ns(time_to);
   IF before_only THEN
@@ -2124,14 +2144,14 @@ BEGIN
         width,from_ns,to_ns) b;
     EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM %s e JOIN unnest($1::text[],$4::bigint[],$5::bigint[]) b(rid,lo,hi)
         ON b.rid=e.recording_id AND e.start_sample BETWEEN b.lo AND b.hi WHERE e.window_size=$2 LIMIT $3) x',env)
-      INTO eligible_windows USING eligible,width,exact_threshold::bigint+1,b_lo,b_hi;
+      INTO eligible_windows USING eligible,width,route_cap+1,b_lo,b_hi;
   ELSE
     EXECUTE format('SELECT array_agg(r.recording_id) FROM %s r WHERE r.sample_rate_hz=$1 AND r.channel=$2 AND r.unit=$3
       AND r.metadata @> $4',collection) INTO eligible USING source.sample_rate_hz,source.channel,source.unit,metadata_filter;
     eligible:=coalesce(eligible,ARRAY[]::text[]);
-    -- Counting stops after exact_threshold+1 windows, so routing costs at most that many index entries.
+    -- Counting stops after route_cap+1 windows, so routing costs at most that many index entries.
     EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM %s e WHERE e.recording_id=ANY($1) AND e.window_size=$2 LIMIT $3) x',env)
-      INTO eligible_windows USING eligible,width,exact_threshold::bigint+1;
+      INTO eligible_windows USING eligible,width,route_cap+1;
   END IF;
   IF exclude_ids IS NOT NULL THEN
     -- Excluded ranges (#384): recordings excluded whole leave the eligible set, so the index scans and the
@@ -2146,16 +2166,16 @@ BEGIN
       IF bounded THEN
         EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM %s e JOIN unnest($1::text[],$4::bigint[],$5::bigint[]) b(rid,lo,hi)
             ON b.rid=e.recording_id AND e.start_sample BETWEEN b.lo AND b.hi WHERE e.window_size=$2 LIMIT $3) x',env)
-          INTO eligible_windows USING eligible,width,exact_threshold::bigint+1,b_lo,b_hi;
+          INTO eligible_windows USING eligible,width,route_cap+1,b_lo,b_hi;
       ELSE
         EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM %s e WHERE e.recording_id=ANY($1) AND e.window_size=$2 LIMIT $3) x',env)
-          INTO eligible_windows USING eligible,width,exact_threshold::bigint+1;
+          INTO eligible_windows USING eligible,width,route_cap+1;
       END IF;
     END IF;
     xclause:=' AND NOT public.morlet_in_ranges(%1$s,%2$s,%2$s+%3$s,$%4$s,$%5$s,$%6$s)';
   END IF;
-  IF eligible_windows<=exact_threshold THEN
-    -- Small gallery: exact search under the caller's budget (#226), the same contract as the exact path:
+  IF eligible_windows<=route_cap THEN
+    -- Small or selective gallery: exact search under the caller's budget (#226), the same contract as the exact path:
     -- more eligible windows than max_candidates is an error, never a silent prefix.
     RETURN QUERY SELECT * FROM public.morlet_envelope_ranked(collection,source.samples,source.sample_rate_hz,
       source.channel,source.unit,metadata_filter,top_k,max_lag_fraction,suppress_overlaps,max_candidates,
@@ -2163,10 +2183,6 @@ BEGIN
       exclude_ids,exclude_starts,exclude_ends);
     RETURN;
   END IF;
-  q:=public.morlet_envelope(source.samples);
-  lag:=floor(max_lag_fraction*cardinality(q));
-  lags:=ARRAY(SELECT generate_series(-lag,lag,probe_step));
-  IF lags[cardinality(lags)]<>lag THEN lags:=lags||lag; END IF;
   -- Probe search scores at most per_probe candidates per probe exactly; that is its share of the budget (#226).
   IF cardinality(lags)::bigint*per_probe>max_candidates THEN
     RAISE EXCEPTION 'probe search scores up to % candidate windows (% probes x per_probe %), more than max_candidates (%)',
@@ -2224,8 +2240,9 @@ BEGIN
 END $$;
 
 -- Query by a stored interval, like morlet_search_envelope_interval. Routing (evaluation
--- SS3): when at most exact_threshold windows are eligible, the exact search runs instead.
--- Otherwise candidates come from shifted probes at lags -L, -L+probe_step, ..., L
+-- SS3, #717): when at most exact_threshold windows are eligible, or the filter is so selective that
+-- the index walk would cost more than exact scoring (see morlet_probe_search), the exact search runs
+-- instead. Otherwise candidates come from shifted probes at lags -L, -L+probe_step, ..., L
 -- (L = floor(max_lag_fraction*n)), per_probe each from the index, each probe scan restricted
 -- to eligible recordings (iterative scan); their union is re-ranked by the exact scorer with
 -- the same eligibility, exclusion, ordering and overlap suppression.

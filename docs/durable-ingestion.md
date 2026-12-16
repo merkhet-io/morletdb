@@ -347,8 +347,20 @@ SELECT * FROM morlet_search_envelope_probes('signals', 'pump-7', 81920, 86016);
   4096-sample windows with stride 2048. That is in addition to the envelope table.
 - **Filters and routing:** the eligible recordings are determined first.
   - If at most `exact_threshold` windows are eligible (default 5,000), the exact search
-    runs instead. Counting stops at the threshold, so routing costs at most that many
-    index entries.
+    runs instead.
+  - The exact search also runs when the filter is selective (#717). The index applies the
+    filter after its scan. When E of the N indexed windows are eligible, each probe walks
+    about min(N, ef × N / E) index entries, with ef = max(`per_probe`, 100) (the
+    `hnsw.ef_search` the probe path sets), while the exact search scores E windows. The
+    router chooses the exact search when E² ≤ 3 × probes × ef × N, but never for more than
+    `max_candidates` windows. The factor 3 is the cost of one index entry relative to one
+    exactly scored window in a development measurement. N is the planner's estimate for the
+    probe table; without one (`reltuples` ≤ 0) only `exact_threshold` applies. E counts
+    envelope rows, so the estimate assumes the probe table is caught up (`probe_backlog`
+    0). With 13 probes, `per_probe` 50 and 300,000 indexed windows, the bound is about
+    34,000 eligible windows.
+  - Routing reads at most that many rows of the envelope table's index, before any probe
+    scan. `exact_threshold` 0 forces the probe path.
   - Otherwise each probe scans only eligible recordings, using pgvector's iterative index
     scan.
   - Results never include windows outside the filter or hidden by row-level security.
