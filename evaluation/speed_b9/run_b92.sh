@@ -306,6 +306,22 @@ if need inputs; then
   done_ inputs
 fi
 
+# ---- 6.C on the M5 Max: nothing else may build, test or fuzz meanwhile
+if need macspeed; then
+  while pgrep -x cargo > /dev/null || pgrep -x rustc > /dev/null || pgrep -f "cargo-fuzz|cargo-kani" > /dev/null; do
+    log "waiting: a build, test or fuzz process is running"; sleep 300; done
+  # the 2-hour budget starts with the step: start it only on AC power with the 5-minute load below 3
+  until pmset -g batt | grep -q "AC Power" && [ "$(sysctl -n vm.loadavg | awk '{print ($3 < 3)}')" = 1 ]; do
+    [ -f "$ST/macwait.logged" ] || { log "waiting for AC power and a 5-minute load below 3 before 6.C"; touch "$ST/macwait.logged"; }
+    sleep 120; done
+  log "6.C M5 Max speed: 12 blocks"
+  python3 -I "$H/b9.py" mac-speed "$R/mac_speed.jsonl" "$R/machine/mac" \
+    A=$BIN/macos-arm64/baseline/b9codec B=$BIN/macos-arm64/candidate/b9codec --label b92 \
+    --deadline "$(deadline macspeed 7200)" $(specs "$B/b9-work/inputs" $TWELVE) >> "$LOG" 2>&1 \
+    || stop "6.C stopped (round-trip mismatch or hash difference; see results/b92/mac_speed.jsonl)"
+  done_ macspeed
+fi
+
 # ---- to the Pi
 if need copypi; then
   ssh $PI 'mkdir -p ~/b9/inputs ~/b9/bin92/baseline ~/b9/bin92/candidate ~/b9/pitest92' || stop "Pi unreachable"
@@ -320,18 +336,6 @@ if need copypi; then
   scp -q "$B/inputs.sha256" $PI:b9/inputs.sha256
   ssh $PI 'cd ~/b9 && sha256sum -c inputs.sha256' >> "$LOG" 2>&1 || stop "input SHA-256 mismatch on the Pi"
   done_ copypi
-fi
-
-# ---- 6.C on the M5 Max: nothing else may build, test or fuzz meanwhile
-if need macspeed; then
-  while pgrep -x cargo > /dev/null || pgrep -x rustc > /dev/null || pgrep -f "cargo-fuzz|cargo-kani" > /dev/null; do
-    log "waiting: a build, test or fuzz process is running"; sleep 300; done
-  log "6.C M5 Max speed: 12 blocks"
-  python3 -I "$H/b9.py" mac-speed "$R/mac_speed.jsonl" "$R/machine/mac" \
-    A=$BIN/macos-arm64/baseline/b9codec B=$BIN/macos-arm64/candidate/b9codec --label b92 \
-    --deadline "$(deadline macspeed 7200)" $(specs "$B/b9-work/inputs" $TWELVE) >> "$LOG" 2>&1 \
-    || stop "6.C stopped (round-trip mismatch or hash difference; see results/b92/mac_speed.jsonl)"
-  done_ macspeed
 fi
 
 # ---- the Pi detached; Docker hashes here meanwhile
