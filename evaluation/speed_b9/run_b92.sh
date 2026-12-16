@@ -156,13 +156,30 @@ print(json.dumps({t: (r["cpu_hours_completed"], len(r["findings"]), len(r["slow_
 sys.exit(2 if any(r["findings"] for r in res.values()) else (1 if short else 0))
 PYEOF
   }
+  # a timeout-* file is replayed alone with the same 20 s limit: if it does not reproduce (the Mac slept or stalled
+  # during the run: every process froze together), it is moved aside and recorded; if it reproduces, it stays a finding
+  replay_timeouts() {
+    for t in decode_sealed decode_v5 decode_v6 roundtrip; do
+      bin=$(ls -t fuzz/target/*/release/$t | head -1)
+      for f in "$F/artifacts-$t"/timeout-*; do
+        [ -f "$f" ] || continue
+        if out=$("$bin" -timeout=20 -runs=1 "$f" 2>&1); then
+          mkdir -p "$F/not_reproduced-$t"; mv "$f" "$F/not_reproduced-$t/"
+          echo "$t $(basename "$f") not reproduced: $(echo "$out" | grep -o 'Executed .* in [0-9]* ms' | sed "s|$F/||")" >> "$R/fuzz/timeouts_replayed.txt"
+        else
+          echo "$t $(basename "$f") REPRODUCED" >> "$R/fuzz/timeouts_replayed.txt"
+        fi
+      done
+    done
+  }
   # round 1 was written as <target>.err/.exit/.start/.end; later rounds as <target>.rN.*
   while :; do
+    replay_timeouts
     fuzz_summary >> "$LOG" 2>&1; rc=$?
     [ $rc -eq 2 ] && stop "gate 3: a fuzz target found a crash, timeout, OOM or leak (see results/b92/fuzz)"
     [ $rc -eq 0 ] && break
     n=2; while [ -f "$F/decode_sealed.r$n.err" ]; do n=$((n+1)); done
-    [ $n -gt 4 ] && stop "gate 3: under 2 CPU-hours after 3 rounds"
+    [ $n -gt 6 ] && stop "gate 3: under 2 CPU-hours after 5 rounds"
     log "gate 3: round $n (continuing the corpora)"
     for t in decode_sealed decode_v5 decode_v6 roundtrip; do
       ml=64; mx=65536; [ $t = roundtrip ] && ml=256 && mx=300000
@@ -243,7 +260,10 @@ lines += ["- **Gate 2:** " + ("passed" if "test exit 0" in g2 else "see results/
           " slow-unit files while the Mac was heavily loaded (load average up to about 17 from other work); replayed alone each "
           "decodes in at most a few ms (`results/b92/fuzz/slow_units_replayed.txt`), so they are not findings. Round 1 got "
           "about 0.97 CPU-hours per target in 2.1 hours of wall time for the same reason, so rounds continued the corpora "
-          "until each target had at least 2 CPU-hours (section 5 counts completed runs).",
+          "until each target had at least 2 CPU-hours (section 5 counts completed runs). Round 2 was interrupted: the Mac, on "
+          "battery with its lid closed, slept (pmset log, 12:13-13:00 CET), every fuzzer froze at once and libFuzzer reported "
+          "timeouts after about 1,015 s; replayed alone, each of those inputs decodes in at most 16 ms "
+          "(`results/b92/fuzz/timeouts_replayed.txt`). Interrupted rounds are listed and do not count.",
           "- **Gate 4 (Kani):** " + next((l for l in kani.splitlines() if l.startswith("Complete")), "see kani.txt") + ".",
           f"- **Gate 7:** development hashes equal across both arms on macOS/arm64 and linux/arm64 ({gate7['inputs']} inputs).",
           "- **Gate 1 (CI)** runs on the pushed amendment commit; its runs are listed in `results/b92/ci_runs.txt`.",
