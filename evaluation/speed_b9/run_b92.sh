@@ -26,8 +26,9 @@ PI=${B9_PI:-$(cat "$B/pi_host")}   # the Pi (user@host), kept out of the reposit
 LOG=$B/run_b92.log
 ST=$B/state
 BIN=$B/build/bin
-DATA=${MORLET_DATA:-$W/../../data}
-PY=${B9_PY:-$W/../../.venv-b3/bin/python}
+MAIN=$(cd "$(git -C "$W" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the main checkout (data, venv)
+DATA=${MORLET_DATA:-$MAIN/data}
+PY=${B9_PY:-$MAIN/.venv-b3/bin/python}
 CAND=b73f1b8; BASE=9361aba; HC=8517ef1
 IMAGE=rust@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6   # rust:1.99.0-bookworm
 mkdir -p "$ST" "$R"
