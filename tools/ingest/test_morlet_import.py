@@ -461,5 +461,73 @@ class Tdms(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no importable waveform channel"):
             mi.recordings(f, opts())
 
+
+class Build(unittest.TestCase):
+    class Conn:
+        """Records statements; morlet_build_envelopes builds 3 windows, then none."""
+        def __init__(self, enabled, race=False):
+            self.enabled, self.race, self.calls, self.left, self.rolled_back = enabled, race, [], {}, False
+            self.inserts = []
+
+        def execute(self, sql, args=()):
+            self.calls.append(sql.split("(")[0].split()[-1])
+            row = (1,)
+            if sql.startswith("INSERT INTO"):
+                self.inserts.append((sql, args))
+                return mock.Mock(rowcount=2)
+            if "morlet_enable_envelope_probes" in sql and self.race:
+                raise RuntimeError("probe search is already enabled for window_size 4096")
+            if "morlet_envelope_relation" in sql:
+                row = ("public.s_probes_4096", "public.s_envelopes", "public")
+            elif "morlet_envelope_probe_relation" in sql:
+                row = (not self.enabled,)
+            elif "morlet_build_envelopes" in sql:
+                row = (self.left.setdefault(args[1], 3),)
+                self.left[args[1]] = 0
+            return mock.Mock(fetchone=mock.Mock(return_value=row))
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            self.rolled_back = True
+
+    def test_probe_search_is_enabled_after_the_builds(self):
+        """#718: enabling probe search first made every build maintain the HNSW index window by window (7-11 times
+        slower); enabling it afterwards builds the index in bulk. A collection that has it already is left as is."""
+        conn = self.Conn(enabled=False)
+        self.assertEqual(mi.build(conn, "public.s", ["a", "b"], 4096, True), {"a": 3, "b": 3})
+        builds = [i for i, c in enumerate(conn.calls) if c == "morlet_build_envelopes"]
+        self.assertEqual(len(builds), 4)
+        self.assertEqual(conn.calls[-1], "morlet_enable_envelope_probes")
+        self.assertGreater(len(conn.calls) - 1, builds[-1])
+        conn = self.Conn(enabled=True)
+        mi.build(conn, "public.s", ["a"], 4096, True)
+        self.assertNotIn("morlet_enable_envelope_probes", conn.calls)
+        conn = self.Conn(enabled=False)
+        mi.build(conn, "public.s", ["a"], 4096, False)
+        self.assertNotIn("morlet_enable_envelope_probes", conn.calls)
+        self.assertNotIn("morlet_envelope_probe_relation", conn.calls)
+
+    def test_probe_search_enabled_meanwhile_fills_the_missing_rows(self):
+        """Review of #718: another session enabled probe search during the builds. That is not an error, but a build
+        that started before it (window-by-window path) wrote no probe rows: the importer adds its recordings' missing
+        rows. Any other failure of the enable is raised."""
+        conn = self.Conn(enabled=False, race=True)
+        self.assertEqual(mi.build(conn, "public.s", ["a", "b"], 4096, True), {"a": 3, "b": 3})
+        self.assertTrue(conn.rolled_back)
+        self.assertEqual(len(conn.inserts), 1)
+        sql, args = conn.inserts[0]
+        self.assertIn("INSERT INTO public.s_probes_4096", sql)
+        self.assertIn("FROM public.s_envelopes e", sql)
+        self.assertIn("NOT EXISTS", sql)
+        self.assertEqual(args, (["a", "b"], 4096))
+        conn = self.Conn(enabled=False)
+        conn.execute = mock.Mock(side_effect=lambda sql, args=(): (_ for _ in ()).throw(RuntimeError("permission denied"))
+                                 if "morlet_enable_envelope_probes" in sql else self.Conn.execute(conn, sql, args))
+        with self.assertRaisesRegex(RuntimeError, "permission denied"):
+            mi.build(conn, "public.s", ["a"], 4096, True)
+
+
 if __name__ == "__main__":
     unittest.main()

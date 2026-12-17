@@ -787,18 +787,18 @@ def widen_time_anchors(conn, collection, recording_id, batch, rows):
 
 
 def build(conn, collection, ids, window, probes):
+    """Build envelopes for ids; with probes, probe search too. When probe search is not yet enabled, it is enabled
+    after the envelopes are built, so its index is built in bulk: maintaining it one window at a time made builds
+    several times slower (#718). On a collection that already has it, each build adds its windows' probe rows."""
     built = {}
+    enable_after = False
     if probes:
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
         if not has_vector:
             raise ValueError("--probes needs pgvector (CREATE EXTENSION vector)")
-        try:
-            conn.execute("SELECT morlet_enable_envelope_probes(%s::regclass, %s)", (collection, window))
-            conn.commit()
-        except Exception as exc:                 # already enabled: keep going
-            conn.rollback()
-            if "already enabled" not in str(exc):
-                raise
+        enable_after = conn.execute("SELECT morlet_envelope_probe_relation(%s::regclass, %s) IS NULL",
+                                    (collection, window)).fetchone()[0]
+        conn.commit()
     for rid in ids:
         total = 0
         while True:
@@ -809,7 +809,34 @@ def build(conn, collection, ids, window, probes):
             if n == 0:
                 break
         built[rid] = total
+    if enable_after:
+        try:
+            conn.execute("SELECT morlet_enable_envelope_probes(%s::regclass, %s)", (collection, window))
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            if "already enabled" not in str(exc):
+                raise
+            fill_probe_backlog(conn, collection, ids, window)
     return built
+
+
+def fill_probe_backlog(conn, collection, ids, window):
+    """Probe search was enabled by another session during the builds. A build that started before its enable and
+    took the window-by-window path (episodic memory) wrote no probe rows, so add the missing rows of these
+    recordings, with the statement morlet_build_envelopes uses (docs/runbooks.md). Returns the number added."""
+    probes, envelopes, vschema = conn.execute(
+        "SELECT morlet_envelope_probe_relation(%s::regclass, %s)::text, morlet_envelope_relation(%s::regclass)::text, "
+        "(SELECT quote_ident(e.extnamespace::regnamespace::text) FROM pg_extension e WHERE e.extname = 'vector')",
+        (collection, window, collection)).fetchone()
+    n = conn.execute(
+        f"INSERT INTO {probes} SELECT e.recording_id, e.window_size, e.start_sample, "
+        f"morlet_envelope_decode(e.envelope)::{vschema}.halfvec FROM {envelopes} e "
+        f"WHERE e.recording_id = ANY(%s) AND e.window_size = %s AND NOT EXISTS (SELECT 1 FROM {probes} p "
+        f"WHERE p.recording_id = e.recording_id AND p.start_sample = e.start_sample) ON CONFLICT DO NOTHING",
+        (list(ids), window)).rowcount
+    conn.commit()
+    return n
 
 
 def first_search(opts, plan, built, has_similar=True):
