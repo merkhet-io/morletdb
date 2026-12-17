@@ -1580,6 +1580,13 @@ BEGIN
             FROM public.morlet_read_interval($4,$1,$3,$3+$2) i ON CONFLICT DO NOTHING',rel)
             USING recording_id,window_size,w,collection;
           done:=done+1;
+          -- As on the batch path: probe search may have been enabled while this insert waited for its lock (#722).
+          IF probes IS NULL THEN
+            probes:=public.morlet_envelope_probe_relation(collection,window_size);
+            IF probes IS NOT NULL THEN
+              SELECT e.extnamespace::regnamespace::text INTO vschema FROM pg_extension e WHERE e.extname='vector';
+            END IF;
+          END IF;
           IF probes IS NOT NULL THEN
             EXECUTE format('INSERT INTO %s SELECT recording_id,window_size,start_sample,public.morlet_envelope_decode(envelope)::%I.halfvec
               FROM %s WHERE recording_id=$1 AND window_size=$2 AND start_sample=$3 ON CONFLICT DO NOTHING',probes,vschema,rel)

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Envelope builds no longer leave windows without probe rows when probe search is enabled during the build on a
+  collection with episodic memory (#722). The window-by-window path, taken where an episode at level 1 or more
+  overlaps the batch, kept the "probe search off" it had read before waiting for the enable's lock, so those
+  windows stayed invisible to probe search (a lasting `probe_backlog`). It now looks again after the wait, as the
+  batch path already did. `probe_enable_race.sh` covers both paths; on SQL 0.3.21 the new case left a backlog of 13
+  windows. Existing backlogs are not filled by the update: `morlet_collection_status` shows them, and the
+  statement in docs/runbooks.md fills them. Part of SQL 0.3.22 (the update script replaces
+  `morlet_build_envelopes`; no data change).
+
 - `morlet_import.py --probes` enables probe search after building the envelopes instead of before (#718). Each
   window added to an existing HNSW index is inserted into the graph one at a time, which made envelope builds about
   5.5 times slower (B10 saw 7-11 times). The importer now builds the envelopes first and then the index in bulk.
