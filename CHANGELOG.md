@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Envelope builds no longer leave windows without probe rows when probe search is enabled during the build on a
+  collection with episodic memory (#722). The window-by-window path, taken where an episode at level 1 or more
+  overlaps the batch, kept the "probe search off" it had read before waiting for the enable's lock, so those
+  windows stayed invisible to probe search (a lasting `probe_backlog`). It now looks again after the wait, as the
+  batch path already did. `probe_enable_race.sh` covers both paths; on SQL 0.3.21 the new case left a backlog of 13
+  windows. Existing backlogs are not filled by the update: `morlet_collection_status` shows them, and the
+  statement in docs/runbooks.md fills them. Part of SQL 0.3.22 (the update script replaces
+  `morlet_build_envelopes`; no data change).
+
 - Probe search no longer slows down under selective filters (#717). The HNSW index applies a metadata or time
   filter after its scan, so a filter that admits few windows made every probe walk far into the graph (B10:
   766-1,021 ms where exact search took 12 ms). `morlet_search_envelope_probes`, `morlet_search_similar` and the
