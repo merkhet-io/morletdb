@@ -1,0 +1,44 @@
+$ date
+Mon Nov 16 14:55:22 CET 2026
+
+$ uptime
+14:55  up 19 days, 23:51, 19 users, load averages: 2.23 2.14 2.09
+
+$ pmset -g batt
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23134307)	100%; charged; 0:00 remaining present: true
+
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+$ docker ps --format '{{.Names}} {{.Status}}'
+cto-live-acc-relay-1 Up 4 hours
+cto-live-acc-1 Up 4 hours
+cto-live-gate-1 Up 4 hours
+iu4-db Up 4 days
+dec-prof Up 4 days
+morletdb-agent-demo-db-1 Up 3 days (healthy)
+langfuse-langfuse-web-1 Up 3 days
+langfuse-langfuse-worker-1 Up 3 days
+langfuse-langfuse-postgres-1 Up 3 days (healthy)
+langfuse-langfuse-redis-1 Up 9 days (healthy)
+langfuse-langfuse-clickhouse-1 Up 3 days (healthy)
+langfuse-langfuse-minio-1 Up 3 days
+
+$ top -l 2 -s 1 -n 12 -o cpu -stats pid,cpu,mem,command | tail -n 14
+
+PID    %CPU MEM    COMMAND         
+80284  51.2 32G    com.apple.Virtua
+410    17.3 2018M- WindowServer    
+88739  16.3 598M-  Slack Helper (Re
+80661  11.7 8032K+ top             
+0      9.2  67M+   kernel_task     
+88735  6.7  824M-  Slack Helper    
+88710  4.3  439M-  Slack           
+762    4.3  428M+  iTerm2          
+22992  2.0  465M   2.1.311         
+70338  1.1  1000M+ com.apple.WebKit
+476    1.0  25M    airportd        
+818    0.9  567M+  ControlCenter   

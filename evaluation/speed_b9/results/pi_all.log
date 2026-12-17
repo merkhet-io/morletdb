@@ -1,0 +1,19 @@
+2026-11-16T18:09:14Z pi_all start (deadline 2026-11-17T02:09:14Z)
+inputs/cx.bin: OK
+inputs/ims.bin: OK
+inputs/sleep.bin: OK
+inputs/ecg.bin: OK
+inputs/pad-c-b6.bin: OK
+inputs/pad-p-b6.bin: OK
+inputs/b3-vibration_1.bin: OK
+inputs/b3-phase_current_1.bin: OK
+inputs/b3-phase_current_2.bin: OK
+inputs/b3-force.bin: OK
+inputs/b3-speed.bin: OK
+inputs/b3-torque.bin: OK
+2026-11-16T18:09:54Z inputs verified
+2026-11-16T18:25:30Z hashes done
+2026-11-16T18:25:39Z tests done
+DONE done
+2026-11-16T23:30:03Z speed done
+2026-11-16T23:30:03Z pi_all done
