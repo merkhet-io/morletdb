@@ -723,14 +723,14 @@ def read_tsfile(path, opts):
                     b = rs.read_arrow_batch()
                     if b is None or b.num_rows == 0:
                         break
-                    total += b.num_rows * len(numeric)
-                    if total > max_points:
-                        raise ValueError(f"{path.name}: more than --max-points {max_points} points")
                     cols = b.to_pydict()
                     keys = list(zip(*[cols[t] for t in tags])) if tags else [()] * b.num_rows
                     for f, _ in numeric:
                         for k, t, v in zip(keys, cols["time"], cols[f]):
                             if v is not None:  # a null is a missing point
+                                total += 1
+                                if total > max_points:
+                                    raise ValueError(f"{path.name}: more than --max-points {max_points} points")
                                 tv = got.setdefault((k, f), ([], []))
                                 tv[0].append(t)
                                 tv[1].append(v)
@@ -751,10 +751,10 @@ def read_tsfile(path, opts):
                 rs = reader.query_timeseries(dev.path, [m], -2 ** 63, 2 ** 63 - 1)
                 try:
                     while rs.next():
-                        total += 1
-                        if total > max_points:
-                            raise ValueError(f"{path.name}: more than --max-points {max_points} points")
                         if not rs.is_null_by_index(2):
+                            total += 1
+                            if total > max_points:
+                                raise ValueError(f"{path.name}: more than --max-points {max_points} points")
                             t.append(rs.get_value_by_index(1))
                             v.append(rs.get_value_by_index(2))
                 finally:

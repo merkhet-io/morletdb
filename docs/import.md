@@ -151,8 +151,8 @@ the timestamp unit.
 - **Left out**, with the reason in the report: BOOLEAN, TEXT, STRING, BLOB, DATE and TIMESTAMP columns; series slower
   than `--min-rate` (trends, best left in IoTDB); series with NaN or infinite values (samples must be finite);
   two different values at one timestamp; integers beyond 2⁵³; values beyond ±1e9; fewer than two points; spans over
-  about 104 days. `--max-points` (default 10 million) bounds memory: a file with more points is refused whole, with
-  nothing imported, so split it or raise the limit.
+  about 104 days. `--max-points` (default 10 million) bounds memory: it counts the points kept (null fields are not
+  points), and a file with more is refused whole, with nothing imported, so split it or raise the limit.
 
 ### PostgreSQL tables and TimescaleDB hypertables
 

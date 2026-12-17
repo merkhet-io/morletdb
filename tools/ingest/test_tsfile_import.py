@@ -120,6 +120,10 @@ class TsFileImport(unittest.TestCase):
             mi.recordings(p, opts(precision=None))
         with self.assertRaisesRegex(ValueError, "more than --max-points 1000"):
             mi.recordings(p, opts(max_points=1000))
+        # 6,000 counts, 3,000 x and 4 temp points (2 per device) are kept; the null x and temp cells of the 6,000 rows do not count
+        self.assertEqual(len(mi.recordings(p, opts(max_points=9004))), 3)
+        with self.assertRaisesRegex(ValueError, "more than --max-points 9003"):
+            mi.recordings(p, opts(max_points=9003))
         for bad in (0, -1):
             with self.assertRaisesRegex(ValueError, "--max-points must be"):
                 mi.recordings(p, opts(max_points=bad))
