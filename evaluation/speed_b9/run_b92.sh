@@ -23,6 +23,8 @@ H=$W/evaluation/speed_b9
 R=$H/results/b92
 B=${B92_DIR:-/private/tmp/claude-502/-Users-zin-sophia-morletdb/b9124922-fe68-4e87-a54d-94a8303730c0/scratchpad/b92}
 PI=${B9_PI:-$(cat "$B/pi_host")}   # the Pi (user@host), kept out of the repository
+# Fail fast when the Pi is unreachable instead of hanging (a lost network hung pi_running for 12.5 h, 2026-12-17)
+SSHO="-o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o BatchMode=yes"
 LOG=$B/run_b92.log
 ST=$B/state
 BIN=$B/build/bin
@@ -324,23 +326,23 @@ fi
 
 # ---- to the Pi
 if need copypi; then
-  ssh $PI 'mkdir -p ~/b9/inputs ~/b9/bin92/baseline ~/b9/bin92/candidate ~/b9/pitest92' || stop "Pi unreachable"
-  scp -q $BIN/linux-arm64/baseline/b9codec $PI:b9/bin92/baseline/ && scp -q $BIN/linux-arm64/candidate/b9codec $PI:b9/bin92/candidate/ \
-    && scp -q "$H/b9pi.py" "$H/b9blocks.py" "$H/pi_steps.sh" "$H/pi_b92.sh" "$H/split_input.py" $PI:b9/ \
-    && scp -q -r "$B/pitest92/bins" "$B/pitest92/src" $PI:b9/pitest92/ || stop "copy to the Pi failed"
+  ssh $SSHO $PI 'mkdir -p ~/b9/inputs ~/b9/bin92/baseline ~/b9/bin92/candidate ~/b9/pitest92' || stop "Pi unreachable"
+  scp -q $SSHO $BIN/linux-arm64/baseline/b9codec $PI:b9/bin92/baseline/ && scp -q $SSHO $BIN/linux-arm64/candidate/b9codec $PI:b9/bin92/candidate/ \
+    && scp -q $SSHO "$H/b9pi.py" "$H/b9blocks.py" "$H/pi_steps.sh" "$H/pi_b92.sh" "$H/split_input.py" $PI:b9/ \
+    && scp -q $SSHO -r "$B/pitest92/bins" "$B/pitest92/src" $PI:b9/pitest92/ || stop "copy to the Pi failed"
   : > "$B/inputs.sha256"
   for n in $TWELVE; do
-    ssh $PI "test -f ~/b9/inputs/$n.bin" || scp -q "$B/b9-work/inputs/$n.bin" $PI:b9/inputs/ || stop "copy of $n to the Pi failed"
+    ssh $SSHO $PI "test -f ~/b9/inputs/$n.bin" || scp -q $SSHO "$B/b9-work/inputs/$n.bin" $PI:b9/inputs/ || stop "copy of $n to the Pi failed"
     python3 -I -c "import json; d={r['input']:r for r in json.load(open('$R/inputs.json'))['inputs']}; print(d['$n']['b6_chunk_file_sha256']+'  inputs/$n.bin')" >> "$B/inputs.sha256"
   done
-  scp -q "$B/inputs.sha256" $PI:b9/inputs.sha256
-  ssh $PI 'cd ~/b9 && sha256sum -c inputs.sha256' >> "$LOG" 2>&1 || stop "input SHA-256 mismatch on the Pi"
+  scp -q $SSHO "$B/inputs.sha256" $PI:b9/inputs.sha256
+  ssh $SSHO $PI 'cd ~/b9 && sha256sum -c inputs.sha256' >> "$LOG" 2>&1 || stop "input SHA-256 mismatch on the Pi"
   done_ copypi
 fi
 
 # ---- the Pi detached; Docker hashes here meanwhile
-pi_running() { ssh $PI 'pgrep -f "[s]h pi_b92.sh|[b]9pi.py speed" > /dev/null'; }
-pi_launch() { ssh $PI 'cd ~/b9 && nohup sh pi_b92.sh > /dev/null 2>&1 &' && log "pi_b92.sh launched on the Pi"; }
+pi_running() { ssh $SSHO $PI 'pgrep -f "[s]h pi_b92.sh|[b]9pi.py speed" > /dev/null'; }
+pi_launch() { ssh $SSHO $PI 'cd ~/b9 && nohup sh pi_b92.sh > /dev/null 2>&1 &' && log "pi_b92.sh launched on the Pi"; }
 if need pilaunch; then
   pi_running || pi_launch || stop "could not start the Pi steps"
   done_ pilaunch
@@ -357,13 +359,13 @@ done
 if need piwait; then
   log "waiting for the Pi"
   while :; do
-    if ssh $PI 'test -f ~/b9/state-b92/STOP' 2>/dev/null; then
-      scp -q $PI:b9/pi_b92.log "$R/pi_b92.log"; stop "Pi: $(ssh $PI 'cat ~/b9/state-b92/STOP')"
+    if ssh $SSHO $PI 'test -f ~/b9/state-b92/STOP' 2>/dev/null; then
+      scp -q $SSHO $PI:b9/pi_b92.log "$R/pi_b92.log"; stop "Pi: $(ssh $SSHO $PI 'cat ~/b9/state-b92/STOP')"
     fi
-    ssh $PI 'test -f ~/b9/state-b92/all.done' 2>/dev/null && break
+    ssh $SSHO $PI 'test -f ~/b9/state-b92/all.done' 2>/dev/null && break
     if ! pi_running 2>/dev/null; then
       sleep 20
-      ssh $PI 'test -f ~/b9/state-b92/all.done || test -f ~/b9/state-b92/STOP' 2>/dev/null || { log "Pi steps not running: relaunching"; pi_launch; }
+      ssh $SSHO $PI 'test -f ~/b9/state-b92/all.done || test -f ~/b9/state-b92/STOP' 2>/dev/null || { log "Pi steps not running: relaunching"; pi_launch; }
     fi
     sleep 300
   done
@@ -371,12 +373,12 @@ if need piwait; then
 fi
 if need pifetch; then
   mkdir -p "$R/pi_sampler" "$R/machine/pi"
-  scp -q $PI:b9/pi_speed_b92.jsonl "$R/pi_speed.jsonl" && scp -q $PI:b9/pi_hashes_b92.jsonl "$R/pi_hashes.jsonl" \
-    && scp -q $PI:b9/pi_tests_b92.log "$R/pi_tests.log" && scp -q $PI:b9/pi_b92.log "$R/pi_b92.log" \
-    && scp -q $PI:b9/b92_parts.txt "$R/b92_parts.txt" \
-    && scp -q -r "$PI:b9/pi_sampler_b92/." "$R/pi_sampler/" && scp -q -r "$PI:b9/machine/." "$R/machine/pi/" \
+  scp -q $SSHO $PI:b9/pi_speed_b92.jsonl "$R/pi_speed.jsonl" && scp -q $SSHO $PI:b9/pi_hashes_b92.jsonl "$R/pi_hashes.jsonl" \
+    && scp -q $SSHO $PI:b9/pi_tests_b92.log "$R/pi_tests.log" && scp -q $SSHO $PI:b9/pi_b92.log "$R/pi_b92.log" \
+    && scp -q $SSHO $PI:b9/b92_parts.txt "$R/b92_parts.txt" \
+    && scp -q $SSHO -r "$PI:b9/pi_sampler_b92/." "$R/pi_sampler/" && scp -q $SSHO -r "$PI:b9/machine/." "$R/machine/pi/" \
     || stop "fetching the Pi's records failed"
-  ssh $PI 'rm -rf ~/b9/inputs/b92' && log "B9.2 parts deleted from the Pi"
+  ssh $SSHO $PI 'rm -rf ~/b9/inputs/b92' && log "B9.2 parts deleted from the Pi"
   done_ pifetch
 fi
 if need platforms; then
