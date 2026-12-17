@@ -836,10 +836,12 @@ rule; `b3-vibration_1` under B9.1's; the other nine under B9's, as section 13 de
    reproduced (`results/b92/fuzz/timeouts_replayed.txt`). Driver fixes `4474713` and `ecfcba7`. Each target then
    completed 2.03 CPU-hours with no finding.
 3. **The Pi launch's ssh never returned.** The Pi steps started at 21:39 UTC on 2026-12-16 and finished at 07:35
-   UTC on 2026-12-17, within their 48-hour budget. The ssh that launched them kept the detached job's stdin and
-   returned only when the network dropped at 10:13 UTC; the driver read that as "could not start the Pi steps" and
-   stopped. The relaunch at 15:20 UTC found the Pi steps complete (nothing repeated). Fixes `2718dc7` (ssh/scp
-   time out) and `2b982b1` (stdin detached). Pi figures unaffected.
+   UTC on 2026-12-17, within their 48-hour budget. The ssh that launched them never returned: `cd ~/b9 && nohup ... &`
+   backgrounds the whole list as a subshell whose output still goes to ssh. It failed only when the network dropped
+   at 10:13 UTC; the driver read that as "could not start the Pi steps" and stopped. The relaunch at 15:20 UTC found
+   the Pi steps complete (nothing repeated). Fixes `2718dc7` (ssh/scp time out) and, after `2b982b1` (stdin
+   detached) proved not to be the cause, the launch command itself (reproduced: the old form hangs, the new one
+   returns in under a second). Pi figures unaffected.
 4. **The driver was stopped during the untimed H3(a) macOS hash step** because its script was edited while it ran
    (`sh` reads the script as it goes); it was restarted from the committed script and the step started over (it
    removes its output first). No timed step was affected.
