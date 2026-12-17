@@ -51,7 +51,7 @@ What becomes a recording, and how it is stored:
 | TDMS (npTDMS) | numeric waveform channel (with `wf_increment`) | scaled (physical) values as npTDMS computes them from the file's scaling; `--tdms-values raw` for the stored values | 1 (values stored exactly either way) | the channel's `unit_string` |
 | MorletDB exchange (Parquet) | recording | the exported samples, checked against the file's SHA-256 per recording | as exported | as exported |
 | InfluxDB line protocol (`.lp`) | numeric series (measurement, tag set, field) at `--min-rate` (default 100 Hz) or faster | the values as InfluxDB stores them (float64; integers up to 2⁵³) | 10⁻ᵈ for the most decimal places d of a float series, 1 for integers | `--unit` |
-| Apache TsFile (`.tsfile`, tree or table model) | numeric series (table, tag values and field; or device and measurement) at `--min-rate` or faster | INT32 and INT64 as counts (up to 2⁵³), FLOAT and DOUBLE exactly | 1 (values stored exactly) | `counts` for integers, else `--unit` |
+| Apache TsFile (`.tsfile`, tree or table model) | numeric series (table, tag values and field; or device and measurement) at `--min-rate` or faster | INT32 and INT64 as counts (up to 2⁵³), FLOAT and DOUBLE exactly | 1 (values stored exactly) | `--unit` if given, else `counts` for integers and `unknown` for floats |
 
 The quantum is what lets the codec store calibrated values as integers. It decodes every sample bit for
 bit either way, but with the right quantum, EDF and seismic data take a fraction of their float64 size
@@ -151,7 +151,8 @@ the timestamp unit.
 - **Left out**, with the reason in the report: BOOLEAN, TEXT, STRING, BLOB, DATE and TIMESTAMP columns; series slower
   than `--min-rate` (trends, best left in IoTDB); series with NaN or infinite values (samples must be finite);
   two different values at one timestamp; integers beyond 2⁵³; values beyond ±1e9; fewer than two points; spans over
-  about 104 days. `--max-points` bounds memory.
+  about 104 days. `--max-points` (default 10 million) bounds memory: a file with more points is refused whole, with
+  nothing imported, so split it or raise the limit.
 
 ### PostgreSQL tables and TimescaleDB hypertables
 

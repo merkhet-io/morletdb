@@ -98,7 +98,7 @@ class TsFileImport(unittest.TestCase):
             self.assertEqual((r.metadata["model"], r.metadata["table"], r.metadata["data_type"]),
                              ("table", "plc", "INT32"))
             self.assertEqual(r.metadata["timestamp_precision"], "us")
-            self.assertTrue(r.metadata["encoding"])
+            self.assertEqual((r.metadata["encoding"], r.metadata["compression"]), ("TS_2DIFF", "LZ4"))
             # every original timestamp is within the reported uncertainty of the anchor mapping
             self.assertEqual(r.times_ns, [t * 1000 for t in self.times])
             self.assertGreaterEqual(r.metadata["time_axis"]["blocks"], 2)       # the 50 ms gap breaks the line
@@ -106,6 +106,7 @@ class TsFileImport(unittest.TestCase):
                 at, u = mapped(r.anchors, n, r.rate)
                 self.assertLessEqual(abs(tn - at), u, n)
         x = by[("a", "x")]
+        self.assertEqual(len(x.samples), len(self.x))
         self.assertTrue(all(bits(a) == bits(b) for a, b in zip(self.x, x.samples)))
         self.assertEqual(x.unit, "unknown")
         reasons = {s["series"]: s["reason"] for s in mi.SKIPPED[str(self.tmp / "plc.tsfile")]}
@@ -113,9 +114,15 @@ class TsFileImport(unittest.TestCase):
         self.assertTrue(any("below --min-rate" in why for name, why in reasons.items() if name.endswith(".temp")))
         self.assertNotEqual(by[("a", "counts")].recording_id, by[("b", "counts")].recording_id)
 
-    def test_precision_is_required(self):
+    def test_precision_is_required_and_max_points_is_kept(self):
+        p = self.table_file()
         with self.assertRaisesRegex(ValueError, "--precision"):
-            mi.recordings(self.table_file(), opts(precision=None))
+            mi.recordings(p, opts(precision=None))
+        with self.assertRaisesRegex(ValueError, "more than --max-points 1000"):
+            mi.recordings(p, opts(max_points=1000))
+        for bad in (0, -1):
+            with self.assertRaisesRegex(ValueError, "--max-points must be"):
+                mi.recordings(p, opts(max_points=bad))
 
     def tree_file(self, series):
         """Tree model, millisecond timestamps at 1 kHz: series is [(measurement, type, encoding, values)]."""
@@ -147,6 +154,7 @@ class TsFileImport(unittest.TestCase):
         recs = {r.metadata["measurement"]: r for r in mi.recordings(p, opts(precision="ms"))}
         self.assertEqual(sorted(recs), ["f", "r", "v"])
         v = recs["v"]
+        self.assertEqual(len(v.samples), len(exact))
         self.assertTrue(all(bits(a) == bits(b) for a, b in zip(exact, v.samples)))       # -0.0 and subnormal too
         self.assertEqual((v.metadata["model"], v.metadata["device"], v.metadata["encoding"]),
                          ("tree", "root.plc.d1", "GORILLA"))
@@ -154,6 +162,7 @@ class TsFileImport(unittest.TestCase):
         self.assertNotIn("encoding_note", v.metadata)
         self.assertIn("TS_2DIFF", recs["r"].metadata["encoding_note"])
         f = recs["f"]
+        self.assertEqual(len(f.samples), 502)
         self.assertTrue(all(bits(np.float32(a)) == bits(b) for a, b in zip(exact[:502], f.samples)))
         reasons = {s["series"]: s["reason"] for s in mi.SKIPPED[str(p)]}
         self.assertIn("NaN", reasons["root.plc.d1.n"])

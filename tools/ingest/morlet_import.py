@@ -687,7 +687,10 @@ def read_tsfile(path, opts):
     min_rate = 100.0 if min_rate is None else min_rate
     if not (math.isfinite(min_rate) and min_rate >= 0):
         raise ValueError("--min-rate must be a finite number of Hz, zero or more")
-    max_points = getattr(opts, "max_points", None) or 10_000_000
+    max_points = getattr(opts, "max_points", None)
+    max_points = 10_000_000 if max_points is None else max_points
+    if max_points < 1:
+        raise ValueError("--max-points must be 1 or more")
     skipped = []
     SKIPPED[str(path)] = skipped               # reset: the file is read once for the plan and once for the import
     series = []                                # (segments, model, measurement, data type, times, values)

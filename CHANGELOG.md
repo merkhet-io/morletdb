@@ -5,8 +5,9 @@
 - `morlet_import.py` imports Apache TsFile, the file format of Apache IoTDB (#724), tree and table model, through the
   optional `tsfile` package (`tools/ingest/requirements-tsfile.txt`). Each numeric series at `--min-rate` or faster
   becomes a recording; its timestamps become time anchors, as for line protocol. Integers are stored as counts and
-  floats bit for bit; the column's encoding is kept in the metadata, with a note where TsFile's own encoding is
-  lossy for floats or known to be faulty. `--precision` is required for TsFile, which does not record its timestamp
+  floats bit for bit; series with NaN or infinite values and integers beyond 2^53 are refused and reported, not
+  stored. The column's encoding is kept in the metadata, with a note where TsFile's own encoding is lossy for floats
+  or known to be faulty. `--precision` is required for TsFile, which does not record its timestamp
   unit; for line protocol it still defaults to `ns`. Testing the format found three upstream defects, reported as
   apache/tsfile#1253 (CAMEL corrupts a page after a NaN), #1254 and #1255.
 
