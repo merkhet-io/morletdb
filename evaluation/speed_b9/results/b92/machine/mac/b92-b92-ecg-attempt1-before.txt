@@ -1,0 +1,41 @@
+$ date
+Wed Dec 16 22:06:27 CET 2026
+
+$ uptime
+22:06  up 50 days,  7:02, 27 users, load averages: 8.46 7.65 5.80
+
+$ pmset -g batt
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23134307)	100%; charged; 0:00 remaining present: true
+
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+$ docker ps --format '{{.Names}} {{.Status}}'
+iu4-db Up 4 weeks
+dec-prof Up 4 weeks
+morletdb-agent-demo-db-1 Up 4 weeks (healthy)
+langfuse-langfuse-web-1 Up 4 weeks
+langfuse-langfuse-worker-1 Up 4 weeks
+langfuse-langfuse-postgres-1 Up 4 weeks (healthy)
+langfuse-langfuse-redis-1 Up 5 weeks (healthy)
+langfuse-langfuse-clickhouse-1 Up 4 weeks (healthy)
+langfuse-langfuse-minio-1 Up 4 weeks
+
+$ top -l 2 -s 1 -n 12 -o cpu -stats pid,cpu,mem,command | tail -n 14
+
+PID    %CPU MEM   COMMAND         
+0      28.3 78M-  kernel_task     
+87562  26.3 28M+  XprotectService 
+80284  13.5 32G   com.apple.Virtua
+39868  7.6  10M+  top             
+491    6.9  47M   syspolicyd      
+762    4.6  837M- iTerm2          
+8996   3.1  2352K sysmond         
+380    1.5  18M   opendirectoryd  
+2655   1.1  1387M 2.1.311         
+342    1.0  17M+  fseventsd       
+52105  0.8  400M  2.1.318         
+337    0.7  11M+  logd            
