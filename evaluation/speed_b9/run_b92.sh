@@ -342,7 +342,9 @@ fi
 
 # ---- the Pi detached; Docker hashes here meanwhile
 pi_running() { ssh $SSHO $PI 'pgrep -f "[s]h pi_b92.sh|[b]9pi.py speed" > /dev/null'; }
-pi_launch() { ssh $SSHO $PI 'cd ~/b9 && nohup sh pi_b92.sh > /dev/null 2>&1 &' && log "pi_b92.sh launched on the Pi"; }
+# -n and < /dev/null: the detached job must not hold ssh's stdin, or ssh never returns (2026-12-16: hung until the
+# network dropped 12.5 h later, while the Pi job itself ran and finished)
+pi_launch() { ssh -n $SSHO $PI 'cd ~/b9 && nohup sh pi_b92.sh > /dev/null 2>&1 < /dev/null &' && log "pi_b92.sh launched on the Pi"; }
 if need pilaunch; then
   pi_running || pi_launch || stop "could not start the Pi steps"
   done_ pilaunch
