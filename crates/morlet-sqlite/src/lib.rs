@@ -107,6 +107,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub mod captures;
 #[cfg(all(test, unix))]
 mod captures_tests;
+mod checkpoint;
+#[cfg(test)]
+mod checkpoint_tests;
 pub mod ffi;
 mod guard;
 #[cfg(all(test, unix))]
@@ -157,6 +160,9 @@ pub struct Recording {
 
 #[derive(Debug)]
 pub struct Store {
+    // Dropped before `conn` (fields drop in order), so the append connection is the last one and its close
+    // still checkpoints the WAL into the file.
+    checkpointer: Option<checkpoint::Checkpointer>,
     conn: Connection,
     reserve: guard::Reserve,
     space: guard::SpaceProbe,
@@ -209,6 +215,7 @@ impl Store {
         )?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let mut store = Store {
+            checkpointer: None,
             conn,
             reserve,
             space: guard::statvfs_space,
@@ -216,7 +223,22 @@ impl Store {
             last_report: String::new(),
         };
         store.format = store.init(options.file_format)?;
+        store.start_checkpointer(path, checkpoint::WAL_BYTES)?;
         Ok(store)
+    }
+
+    /// WAL checkpoints off the append path (#705): a thread with its own connection checkpoints once the WAL
+    /// passes `wal_bytes`; the append connection's automatic checkpoint becomes a 64 MiB safety net, and the WAL
+    /// is truncated when it restarts so that its size shows what is waiting. Without a file to share, SQLite's
+    /// own automatic checkpoint stays as it was.
+    fn start_checkpointer(&mut self, path: &Path, wal_bytes: u64) -> Result<()> {
+        self.checkpointer = checkpoint::Checkpointer::start(path, wal_bytes);
+        if self.checkpointer.is_some() {
+            self.conn
+                .pragma_update(None, "wal_autocheckpoint", checkpoint::SAFETY_NET_PAGES)?;
+            self.conn.pragma_update(None, "journal_size_limit", 0)?;
+        }
+        Ok(())
     }
 
     /// Creates a new file in `create_format`, or checks an existing one; returns the file's format.
