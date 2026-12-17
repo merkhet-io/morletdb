@@ -62,6 +62,10 @@ this page are from PostgreSQL 17.
 - Call `morlet_build_envelopes` in the append transaction to make windows searchable at
   commit (see the [search contract](search-contract.md)). It builds in batches of up to 256
   windows, each raw chunk decoded once.
+- With probe search enabled, each build also inserts its windows into the HNSW index one at
+  a time: about 5.5 times slower per window in a development measurement on synthetic data,
+  more as the index grows (see [probe search](durable-ingestion.md#probe-search-opt-in-needs-pgvector)).
+  Enable probe search after a bulk import, and drop and re-enable it around a large backfill.
 - An **external worker** that writes envelopes directly (CW1) does not write probe rows:
   `morlet_collection_status` then shows a `probe_backlog`. Fill it with the same statement
   `morlet_build_envelopes` uses, or rebuild probe rows for the affected recordings.

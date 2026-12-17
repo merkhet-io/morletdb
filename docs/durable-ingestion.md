@@ -343,6 +343,30 @@ SELECT * FROM morlet_search_envelope_probes('signals', 'pump-7', 81920, 86016);
   Calling it in the append transaction makes a window searchable when it commits.
   Rows follow their envelopes: deleting an envelope or a recording deletes them.
   `DROP TABLE signals_probes_4096` disables probe search.
+- **Cost of keeping the index current (#718):** each new window is inserted into the
+  HNSW graph one at a time. In the development measurement below, that made
+  `morlet_build_envelopes` about 5.5 times slower per window and wrote about ten times
+  the WAL (22.6 KB instead of 2.4 KB per window) than with no probe index; with larger
+  indexes the B10 evaluation measured 7 to 11 times. Building the index in bulk is much cheaper. So:
+  - Enable probe search **after** the initial import, not before
+    (`morlet_import.py --probes` does this).
+  - Before a large backfill into a collection that has probe search,
+    `DROP TABLE signals_probes_4096`, build the envelopes, then call
+    `morlet_enable_envelope_probes` again (with a raised `maintenance_work_mem`, see
+    above). Probe rows are derived from the envelopes, so nothing is lost. Meanwhile
+    `morlet_search_similar` uses exact search, which refuses more than `max_candidates`
+    eligible windows.
+  - Steady-state ingestion (a few windows per build) can keep the index current.
+
+  Development measurement (synthetic data, 119,040 windows of 4096 samples, PostgreSQL
+  18, pgvector 0.8.7, `shared_buffers` 2 GB): builds ran at about 810 windows/s with
+  probe search enabled and about 4,360/s without. At the same index size, dropping only
+  the HNSW index brought them back to about 4,000/s. Enabling probe search on the
+  finished collection took 30 s with `maintenance_work_mem` 64 MB and 11 s with 1 GB,
+  against about 120 s of extra build time on the incremental path. The B10 evaluation
+  ([`evaluation/tiledb_b10`](../evaluation/tiledb_b10/RESULTS.md), defect M2, which this
+  measurement explains) saw the rate fall further as the index grew: 620/s at 61,565
+  windows and 390/s at 231,236, against about 4,400/s before probe search was enabled.
 - **Storage:** the copy and its index take about 1.0–1.4× the raw chunk table at
   4096-sample windows with stride 2048. That is in addition to the envelope table.
 - **Filters and routing:** the eligible recordings are determined first.

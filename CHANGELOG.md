@@ -11,6 +11,15 @@
   statement in docs/runbooks.md fills them. Part of SQL 0.3.22 (the update script replaces
   `morlet_build_envelopes`; no data change).
 
+- `morlet_import.py --probes` enables probe search after building the envelopes instead of before (#718). Each
+  window added to an existing HNSW index is inserted into the graph one at a time, which made envelope builds about
+  5.5 times slower (B10 saw 7-11 times). The importer now builds the envelopes first and then the index in bulk.
+  On a collection that already has probe search, builds keep its index current, as before. Development measurement
+  (synthetic data, 119,040 windows of 4096 samples, PostgreSQL 18, pgvector 0.8.7): builds ran at about 810
+  windows/s with probe search enabled and about 4,360/s without; enabling it afterwards took 30 s with the default
+  `maintenance_work_mem` of 64 MB and 11 s with 1 GB. The probe search documentation now gives this cost and how
+  to handle large backfills. No SQL change.
+
 - Probe search no longer slows down under selective filters (#717). The HNSW index applies a metadata or time
   filter after its scan, so a filter that admits few windows made every probe walk far into the graph (B10:
   766-1,021 ms where exact search took 12 ms). `morlet_search_envelope_probes`, `morlet_search_similar` and the
