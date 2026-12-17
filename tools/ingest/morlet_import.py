@@ -787,18 +787,18 @@ def widen_time_anchors(conn, collection, recording_id, batch, rows):
 
 
 def build(conn, collection, ids, window, probes):
+    """Build envelopes for ids; with probes, probe search too. When probe search is not yet enabled, it is enabled
+    after the envelopes are built, so its index is built in bulk: maintaining it one window at a time made builds
+    7-11 times slower (#718). On a collection that already has it, each build adds its windows' probe rows."""
     built = {}
+    enable_after = False
     if probes:
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
         if not has_vector:
             raise ValueError("--probes needs pgvector (CREATE EXTENSION vector)")
-        try:
-            conn.execute("SELECT morlet_enable_envelope_probes(%s::regclass, %s)", (collection, window))
-            conn.commit()
-        except Exception as exc:                 # already enabled: keep going
-            conn.rollback()
-            if "already enabled" not in str(exc):
-                raise
+        enable_after = conn.execute("SELECT morlet_envelope_probe_relation(%s::regclass, %s) IS NULL",
+                                    (collection, window)).fetchone()[0]
+        conn.commit()
     for rid in ids:
         total = 0
         while True:
@@ -809,6 +809,14 @@ def build(conn, collection, ids, window, probes):
             if n == 0:
                 break
         built[rid] = total
+    if enable_after:
+        try:
+            conn.execute("SELECT morlet_enable_envelope_probes(%s::regclass, %s)", (collection, window))
+            conn.commit()
+        except Exception as exc:                 # enabled meanwhile by another session: builds kept it current
+            conn.rollback()
+            if "already enabled" not in str(exc):
+                raise
     return built
 
 

@@ -461,5 +461,46 @@ class Tdms(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no importable waveform channel"):
             mi.recordings(f, opts())
 
+
+class Build(unittest.TestCase):
+    class Conn:
+        """Records statements; morlet_build_envelopes builds 3 windows, then none."""
+        def __init__(self, enabled):
+            self.enabled, self.calls, self.left = enabled, [], {}
+
+        def execute(self, sql, args=()):
+            self.calls.append(sql.split("(")[0].split()[-1])
+            row = (1,)
+            if "morlet_envelope_probe_relation" in sql:
+                row = (not self.enabled,)
+            elif "morlet_build_envelopes" in sql:
+                row = (self.left.setdefault(args[1], 3),)
+                self.left[args[1]] = 0
+            return mock.Mock(fetchone=mock.Mock(return_value=row))
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    def test_probe_search_is_enabled_after_the_builds(self):
+        """#718: enabling probe search first made every build maintain the HNSW index window by window (7-11 times
+        slower); enabling it afterwards builds the index in bulk. A collection that has it already is left as is."""
+        conn = self.Conn(enabled=False)
+        self.assertEqual(mi.build(conn, "public.s", ["a", "b"], 4096, True), {"a": 3, "b": 3})
+        builds = [i for i, c in enumerate(conn.calls) if c == "morlet_build_envelopes"]
+        self.assertEqual(len(builds), 4)
+        self.assertEqual(conn.calls[-1], "morlet_enable_envelope_probes")
+        self.assertGreater(len(conn.calls) - 1, builds[-1])
+        conn = self.Conn(enabled=True)
+        mi.build(conn, "public.s", ["a"], 4096, True)
+        self.assertNotIn("morlet_enable_envelope_probes", conn.calls)
+        conn = self.Conn(enabled=False)
+        mi.build(conn, "public.s", ["a"], 4096, False)
+        self.assertNotIn("morlet_enable_envelope_probes", conn.calls)
+        self.assertNotIn("morlet_envelope_probe_relation", conn.calls)
+
+
 if __name__ == "__main__":
     unittest.main()
