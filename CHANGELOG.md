@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `morlet_import.py` imports Apache TsFile, the file format of Apache IoTDB (#724), tree and table model, through the
+  optional `tsfile` package (`tools/ingest/requirements-tsfile.txt`). Each numeric series at `--min-rate` or faster
+  becomes a recording; its timestamps become time anchors, as for line protocol. Integers are stored as counts and
+  floats bit for bit; the column's encoding is kept in the metadata, with a note where TsFile's own encoding is
+  lossy for floats or known to be faulty. `--precision` is required for TsFile, which does not record its timestamp
+  unit; for line protocol it still defaults to `ns`. Testing the format found three upstream defects, reported as
+  apache/tsfile#1253 (CAMEL corrupts a page after a NaN), #1254 and #1255.
+
 - Envelope builds no longer leave windows without probe rows when probe search is enabled during the build on a
   collection with episodic memory (#722). The window-by-window path, taken where an episode at level 1 or more
   overlaps the batch, kept the "probe search off" it had read before waiting for the enable's lock, so those

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Import WAV, EDF/EDF+, miniSEED, CSV, TDMS or InfluxDB line-protocol files into a MorletDB collection and make
-them searchable.
+"""Import WAV, EDF/EDF+, miniSEED, CSV, TDMS, InfluxDB line-protocol or Apache TsFile files into a MorletDB
+collection and make them searchable.
 
   export DATABASE_URL=postgresql://localhost/mydb
   python tools/ingest/morlet_import.py recordings/*.wav --collection public.signals --create
@@ -33,7 +33,8 @@ from parquet_import import Config, ImportFailure, import_files  # noqa: E402
 import influx_lp  # noqa: E402
 
 SUFFIXES = {".wav": "wav", ".edf": "edf", ".bdf": None, ".mseed": "mseed", ".miniseed": "mseed",
-            ".msd": "mseed", ".csv": "csv", ".parquet": "exchange", ".tdms": "tdms", ".lp": "influx"}
+            ".msd": "mseed", ".csv": "csv", ".parquet": "exchange", ".tdms": "tdms", ".lp": "influx",
+            ".tsfile": "tsfile"}
 SKIPPED = {}    # file path -> [{series, reason}]: series a reader left out on purpose, added to the report
 
 
@@ -656,15 +657,182 @@ def read_influx(path, opts):
         raise ValueError(f"{path.name}: no points")
     return out
 
+TSFILE_NUMERIC = ("INT32", "INT64", "FLOAT", "DOUBLE")
+TSFILE_LOSSY_FLOAT = ("TS_2DIFF", "RLE")          # FLOAT/DOUBLE kept to max_point_number decimals (default 2)
+
+
+def read_tsfile(path, opts):
+    """Apache TsFile, the file format of Apache IoTDB (#724), tree or table model, through the `tsfile` package.
+
+    Every numeric series (table model: table, tag values and field; tree model: device and measurement) sampled at
+    --min-rate or faster becomes a recording; slower series are trends and stay where they are; BOOLEAN, TEXT,
+    STRING, BLOB, DATE and TIMESTAMP columns are not samples. TsFile stores a timestamp per point but not its unit,
+    so --precision is required. As for line protocol: points in time order, a repeated timestamp with the same value
+    dropped and with another value refused, the rate from the timestamps, jitter, gaps and clock steps as time
+    anchors with the timestamp unit as their uncertainty. A null is a missing point, not a sample. Values are stored
+    as read: integers as counts (quantum 1; beyond 2^53 refused), FLOAT and DOUBLE exactly as float64; NaN and
+    infinities cannot be samples, so such series are refused. Each column's encoding goes into the provenance, with a
+    note where it is lossy for floats (TS_2DIFF, RLE) or known to corrupt them (CAMEL with NaN, apache/tsfile#1253):
+    the file is imported as it is, never rounded or repaired. Each refusal is reported, not hidden."""
+    try:
+        import tsfile as tsf
+    except ImportError as exc:
+        raise ValueError("TsFile needs the tsfile package: python -m pip install -r tools/ingest/requirements-tsfile.txt") from exc
+    precision = getattr(opts, "precision", None)
+    if precision is None:
+        raise ValueError(f"{path.name}: a TsFile does not record the unit of its timestamps; pass --precision "
+                         "ms, us, ns or s (IoTDB writes ms unless configured otherwise)")
+    resolution = influx_lp.PRECISION_NS[precision]
+    min_rate = getattr(opts, "min_rate", None)
+    min_rate = 100.0 if min_rate is None else min_rate
+    if not (math.isfinite(min_rate) and min_rate >= 0):
+        raise ValueError("--min-rate must be a finite number of Hz, zero or more")
+    max_points = getattr(opts, "max_points", None) or 10_000_000
+    skipped = []
+    SKIPPED[str(path)] = skipped               # reset: the file is read once for the plan and once for the import
+    series = []                                # (segments, model, measurement, data type, times, values)
+    total = 0
+    reader = tsf.TsFileReader(str(path))
+    try:
+        schemas = reader.get_all_timeseries_schemas()
+        tables = reader.get_all_table_schemas()
+        devices = reader.get_all_devices()
+        codec = {}                             # (segments, measurement) -> (encoding, compression)
+        for dev in devices:
+            ds = schemas.get(dev.path)
+            for ts in (ds.get_timeseries_list() if ds else []):
+                codec[(tuple(dev.segments), ts.get_timeseries_name())] = (
+                    ts.get_encoding_type().name, ts.get_compression_type().name)
+        for name, ts in sorted(tables.items()):
+            tags = [c.get_column_name() for c in ts.get_columns() if c.get_category() == tsf.ColumnCategory.TAG]
+            fields = [(c.get_column_name(), c.get_data_type().name) for c in ts.get_columns()
+                      if c.get_category() == tsf.ColumnCategory.FIELD]
+            numeric = [(f, d) for f, d in fields if d in TSFILE_NUMERIC]
+            for f, d in fields:
+                if d not in TSFILE_NUMERIC:
+                    skipped.append({"series": f"{name}.{f}", "reason": f"{d} values are not samples"})
+            if not numeric:
+                continue
+            got = {}
+            rs = reader.query_table(name, tags + [f for f, _ in numeric], batch_size=65536)
+            try:
+                while True:
+                    b = rs.read_arrow_batch()
+                    if b is None or b.num_rows == 0:
+                        break
+                    total += b.num_rows * len(numeric)
+                    if total > max_points:
+                        raise ValueError(f"{path.name}: more than --max-points {max_points} points")
+                    cols = b.to_pydict()
+                    keys = list(zip(*[cols[t] for t in tags])) if tags else [()] * b.num_rows
+                    for f, _ in numeric:
+                        for k, t, v in zip(keys, cols["time"], cols[f]):
+                            if v is not None:  # a null is a missing point
+                                tv = got.setdefault((k, f), ([], []))
+                                tv[0].append(t)
+                                tv[1].append(v)
+            finally:
+                rs.close()
+            for (k, f), (t, v) in sorted(got.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
+                d = dict(numeric)[f]
+                series.append(((name,) + tuple(k), "table", f, d, t, v, dict(zip(tags, k))))
+        for dev in devices:
+            if dev.table_name in tables:
+                continue
+            for ts in (schemas[dev.path].get_timeseries_list() if dev.path in schemas else []):
+                m, d = ts.get_timeseries_name(), ts.get_data_type().name
+                if d not in TSFILE_NUMERIC:
+                    skipped.append({"series": f"{dev.path}.{m}", "reason": f"{d} values are not samples"})
+                    continue
+                t, v = [], []
+                rs = reader.query_timeseries(dev.path, [m], -2 ** 63, 2 ** 63 - 1)
+                try:
+                    while rs.next():
+                        total += 1
+                        if total > max_points:
+                            raise ValueError(f"{path.name}: more than --max-points {max_points} points")
+                        if not rs.is_null_by_index(2):
+                            t.append(rs.get_value_by_index(1))
+                            v.append(rs.get_value_by_index(2))
+                finally:
+                    rs.close()
+                series.append((tuple(dev.segments), "tree", m, d, t, v, None))
+    finally:
+        reader.close()
+    out = []
+    for segments, model, m, d, times, values, tags in series:
+        name = ".".join("null" if x is None else str(x) for x in segments) + "." + m
+        canon = json.dumps([list(segments), m], ensure_ascii=False, separators=(",", ":"))
+        rid = f"{path.stem}.{name}~{hashlib.sha256(canon.encode()).hexdigest()[:12]}"
+        enc, comp = codec.get((tuple(segments), m), (None, None))
+        order = sorted(range(len(times)), key=lambda i: times[i])
+        t, v, bad = [], [], None
+        for i in order:
+            if t and times[i] == t[-1]:
+                if not same_value(values[i], v[-1]):
+                    bad = f"two values at timestamp {times[i]}"
+                    break
+                continue
+            t.append(times[i]); v.append(values[i])
+        integer = d in ("INT32", "INT64")
+        if bad is None and not integer and not all(math.isfinite(x) for x in v):
+            bad = f"{sum(1 for x in v if not math.isfinite(x))} NaN or infinite values (samples must be finite)"
+        if bad is None and integer and any(abs(x) > MAX_EXACT_INT for x in v):
+            bad = "an integer beyond 2^53 has no exact float64"
+        if bad is None and any(abs(x) > 1e9 for x in v):
+            bad = "values beyond +/-1e9 (the importer's limit)"
+        if bad is None and len(t) < 2:
+            bad = "fewer than two points"
+        if bad is None and any(abs(x) * resolution >= 2 ** 63 for x in (t[0], t[-1])):
+            bad = f"timestamps beyond the int64 nanosecond range at --precision {precision}"
+        if bad is None:
+            t = [x * resolution for x in t]
+            if t[-1] - t[0] >= 2 ** 53:
+                bad = "spans more than about 104 days (2^53 ns); split the file"
+        if bad:
+            skipped.append({"series": name, "reason": bad})
+            continue
+        rate = influx_rate(t)
+        if rate < min_rate:
+            skipped.append({"series": name, "reason": f"about {rate:.4g} Hz, below --min-rate {min_rate:g} Hz: a trend, "
+                            "best left in IoTDB"})
+            continue
+        anchors = time_anchors(t, rate)
+        anchors = [(n, tn, u, br) for (n, tn, br), u in zip(anchors, anchor_uncertainties(t, rate, anchors, resolution))]
+        rel = (np.asarray(t, dtype=np.int64) - t[0]).astype(np.float64) / 1e9
+        offset = rel - np.arange(len(t)) / rate
+        axis = {"rate_source": "median spacing of the timestamps", "max_offset_s": float(np.max(np.abs(offset))),
+                "max_offset_samples": round(float(np.max(np.abs(offset))) * rate, 2),
+                "anchors": len(anchors), "blocks": 1 + sum(1 for a in anchors if a[3]), "resolution_ns": resolution}
+        meta = {"source": path.name, "format": "tsfile", "model": model, "measurement": m, "data_type": d,
+                "encoding": enc, "compression": comp, "timestamp_precision": precision, "start_ns": t[0],
+                "start": (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=t[0] // 1000))
+                .isoformat().replace("+00:00", "Z"), "time_axis": axis}
+        if model == "table":
+            meta.update(table=segments[0], tags=tags)
+        else:
+            meta.update(device=".".join(str(x) for x in segments))
+        if not integer and enc in TSFILE_LOSSY_FLOAT:
+            meta["encoding_note"] = (f"{enc} stores {d} values to a fixed number of decimals (max_point_number, "
+                                     "default 2): the file may already differ from what was measured")
+        elif d == "DOUBLE" and enc == "CAMEL":
+            meta["encoding_note"] = ("CAMEL in tsfile 2.5.1 decodes a page wrongly after a NaN that is not its first "
+                                     "value (apache/tsfile#1253); values cannot be checked here")
+        out.append(Recording(rid, rate, m, opts.unit or ("counts" if integer else "unknown"), 1.0,
+                             np.array(v, dtype=np.float64), meta, [], anchors, t))
+    if not out and not skipped:
+        raise ValueError(f"{path.name}: no series")
+    return out
+
 
 READERS = {"influx": read_influx, "wav": read_wav, "edf": read_edf, "mseed": read_mseed, "csv": read_csv, "exchange": read_exchange,
-           "tdms": read_tdms}
+           "tdms": read_tdms, "tsfile": read_tsfile}
 
 
 def recordings(path, opts):
     fmt = opts.format or SUFFIXES.get(path.suffix.lower())
     if fmt not in READERS:
-        raise ValueError(f"{path.name}: unknown format (use --format wav|edf|mseed|csv|tdms|exchange|influx)")
+        raise ValueError(f"{path.name}: unknown format (use --format wav|edf|mseed|csv|tdms|exchange|influx|tsfile)")
     recs = READERS[fmt](path, opts)
     for r in recs:
         if not (math.isfinite(r.rate) and r.rate > 0):
@@ -874,12 +1042,13 @@ def main(argv=None):
     p.add_argument("--context-columns", help="CSV: comma-separated controller columns (e.g. program,block) stored "
                    "as context on every signal of the file, not as recordings")
     p.add_argument("--unit", help="override the unit")
-    p.add_argument("--precision", choices=sorted(influx_lp.PRECISION_NS), default="ns",
-                   help="influx: unit of the line-protocol timestamps (default ns, as exports write them)")
+    p.add_argument("--precision", choices=sorted(influx_lp.PRECISION_NS),
+                   help="influx: unit of the line-protocol timestamps (default ns, as exports write them); tsfile: "
+                   "unit of the file's timestamps (required: the file does not record it)")
     p.add_argument("--min-rate", type=float, default=100.0,
-                   help="influx: series sampled slower than this (Hz) are trends and are left out (default 100)")
+                   help="influx, tsfile: series sampled slower than this (Hz) are trends and are left out (default 100)")
     p.add_argument("--max-points", type=int, default=10_000_000,
-                   help="influx: refuse files with more points than this (default 10 million, about 1 GB of memory)")
+                   help="influx, tsfile: refuse files with more points than this (default 10 million, about 1 GB of memory)")
     p.add_argument("--tdms-values", choices=["scaled", "raw"], default="scaled",
                    help="TDMS: store scaled (physical) values or the raw stored values")
     p.add_argument("--prefix", default="", help="prefix for recording identifiers")

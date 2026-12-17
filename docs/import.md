@@ -34,6 +34,7 @@ python tools/ingest/morlet_import.py plant_export.csv --time-column time --conte
 python tools/ingest/morlet_import.py bench/*.tdms --collection public.bench --create
 python tools/ingest/morlet_import.py export.parquet --collection public.copy --create   # exchange file
 python tools/ingest/morlet_import.py influx-export.lp --collection public.plant --create  # InfluxDB line protocol
+python tools/ingest/morlet_import.py plc.tsfile --precision ms --collection public.plc --create  # Apache TsFile
 ```
 
 `--dry-run` reads and validates the files without a database and prints what would be imported.
@@ -50,6 +51,7 @@ What becomes a recording, and how it is stored:
 | TDMS (npTDMS) | numeric waveform channel (with `wf_increment`) | scaled (physical) values as npTDMS computes them from the file's scaling; `--tdms-values raw` for the stored values | 1 (values stored exactly either way) | the channel's `unit_string` |
 | MorletDB exchange (Parquet) | recording | the exported samples, checked against the file's SHA-256 per recording | as exported | as exported |
 | InfluxDB line protocol (`.lp`) | numeric series (measurement, tag set, field) at `--min-rate` (default 100 Hz) or faster | the values as InfluxDB stores them (float64; integers up to 2⁵³) | 10⁻ᵈ for the most decimal places d of a float series, 1 for integers | `--unit` |
+| Apache TsFile (`.tsfile`, tree or table model) | numeric series (table, tag values and field; or device and measurement) at `--min-rate` or faster | INT32 and INT64 as counts (up to 2⁵³), FLOAT and DOUBLE exactly | 1 (values stored exactly) | `counts` for integers, else `--unit` |
 
 The quantum is what lets the codec store calibrated values as integers. It decodes every sample bit for
 bit either way, but with the right quantum, EDF and seismic data take a fraction of their float64 size
@@ -126,6 +128,30 @@ report (see [MorletDB for InfluxDB users](influxdb.md)):
 ```sh
 DATABASE_URL='host=localhost port=54329 dbname=trial user=morlet' python tools/ingest/morlet_trial.py influx-export.lp
 ```
+
+### Apache TsFile
+
+For files of [Apache TsFile](https://tsfile.apache.org), the file format of Apache IoTDB, in the tree model
+(`root.plant.device.sensor`) or the table model (table, tag columns, field columns). Needs the `tsfile` package:
+`python -m pip install -r tools/ingest/requirements-tsfile.txt` (prebuilt for Linux x86-64 and aarch64, macOS and
+Windows). Each numeric series becomes one recording `<file stem>.<table or device>.<tags>.<field>~<hash>`; metadata
+keeps the model, the table and tags or the device, the measurement, its data type, encoding and compression, and
+the timestamp unit.
+
+- **The timestamp unit is required** (`--precision ms|us|ns|s`): a TsFile does not record it. IoTDB writes
+  milliseconds unless it is configured otherwise.
+- **Time** is handled as for line protocol: points in time order, a repeated timestamp with the same value dropped,
+  the rate from the longest run of regular steps, and the real timestamps as [time anchors](clock-drift.md) with the
+  timestamp unit as part of their uncertainty. A null field is a missing point, not a sample.
+- **Values are imported as the file holds them**, never rounded or repaired. Integers are counts. FLOAT and DOUBLE
+  are stored bit for bit, including `-0.0`. TsFile's TS_2DIFF and RLE encodings keep floats only to a fixed number
+  of decimals (default 2), and its CAMEL encoding in tsfile 2.5.1 decodes a page wrongly after a NaN that is not
+  its first value ([apache/tsfile#1253](https://github.com/apache/tsfile/issues/1253)). Such series get an
+  `encoding_note` in their metadata, because the file may already differ from what was measured.
+- **Left out**, with the reason in the report: BOOLEAN, TEXT, STRING, BLOB, DATE and TIMESTAMP columns; series slower
+  than `--min-rate` (trends, best left in IoTDB); series with NaN or infinite values (samples must be finite);
+  two different values at one timestamp; integers beyond 2⁵³; values beyond ±1e9; fewer than two points; spans over
+  about 104 days. `--max-points` bounds memory.
 
 ### PostgreSQL tables and TimescaleDB hypertables
 
