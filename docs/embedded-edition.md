@@ -220,8 +220,9 @@ On a device with slow storage, such as a Raspberry Pi on its SD card, appends do
 - Once the file approaches the device's RAM size, stalls of ten seconds and more are common, and throughput drops
   several-fold.
 
-The storage receives several times more bytes than the file grows by, which also matters for flash wear. Nothing is
-lost: every acknowledged append is stored, and the guarantees above hold.
+The storage receives several times more bytes than the file grows by, which also matters for flash wear. The stalls
+lose nothing and the guarantees above hold unchanged: with the default `synchronous=FULL` an acknowledged append
+survives a power loss; with `durability="normal"` the newest appends may be lost on a power loss, as with any file.
 
 **Development measurement** (not a frozen study; #705). Raspberry Pi 3B+ with 1 GB RAM, SD card, 5,000 triggered
 captures with `durability="normal"`:
