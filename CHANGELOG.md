@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.4.0-beta.11
+
+**The eleventh beta: correctness fixes for probe search and captures, and TsFile import.** SQL version 0.3.22, with
+an update script from 0.3.21: run `ALTER EXTENSION pg_morlet UPDATE` after installing. The update replaces
+`morlet_probe_search` and `morlet_build_envelopes` and installs append guards on existing capture collections; it
+rewrites no data, but installing the guards takes a table lock that blocks ingestion briefly, so run it away from
+active ingestion. Python SDK 0.1.0b9 (embedded reads by recording id). The chunk format, the embedded file formats
+and the codec are unchanged. An upgrade from 0.4.0-beta.10 was checked end to end: stored samples, searches, time
+mapping, coverage and captures read the same before and after.
+
+Known limit, unchanged: on slow storage such as a Raspberry Pi's SD card, embedded appends stall during SQLite
+checkpoints, more often as the file approaches the device's memory (#705); the embedded edition docs now say how to
+size and retain files until it is fixed.
+
 - MCP `locate_time` maps all recordings with time anchors in a fixed number of queries (part of #546). Before, it
   called `morlet_utc_to_sample` once per anchored recording, and `morlet_sample_utc` up to twice more for each, so
   a lookup over many anchored recordings meant many round trips; now the times, the bounds of the samples

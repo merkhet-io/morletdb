@@ -11,7 +11,7 @@ MorletDB is a PostgreSQL extension, so most of these are PostgreSQL's own proced
 If a step here and a drill, or the software, disagree, that is a bug; please report it.
 
 Names used below: the database `morlet`, the user `morlet`, a collection `line`. Replace them with your own. The data
-volume is mounted at `/var/lib/postgresql`, as in the release image from 0.4.0-beta.10 (PostgreSQL 18 keeps the data
+volume is mounted at `/var/lib/postgresql`, as in the release image from 0.4.0-beta.11 (PostgreSQL 18 keeps the data
 directory in `18/docker` below it; a `-pg17` image or an earlier release mounts `/var/lib/postgresql/data`). `steward.py` is
 `python tools/steward/steward.py` from a checkout (`pip install -r tools/steward/requirements.txt`) or
 `python steward.py` inside the steward's sidecar container.
