@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Docs: the embedded edition documents a known limitation (#705). On slow storage, such as a Raspberry Pi's SD card,
+  appends stall for seconds during SQLite checkpoints, more often as the file approaches the device's RAM size.
+  The docs give a development measurement and how to size and retain files until it is fixed. No code change.
+
 - MCP `locate_time` maps all recordings with time anchors in a fixed number of queries (part of #546). Before, it
   called `morlet_utc_to_sample` once per anchored recording, and `morlet_sample_utc` up to twice more for each, so
   a lookup over many anchored recordings meant many round trips; now the times, the bounds of the samples
