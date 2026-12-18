@@ -1,6 +1,6 @@
 # Releases
 
-The current package identifier is in VERSION (`0.4.0-beta.10`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
+The current package identifier is in VERSION (`0.4.0-beta.11`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
 a leading v; GHCR image tags do not.
 - **Up to 0.1.0-alpha.3:** releases report SQL extension version 0.1.0, with no
   upgrade scripts between them.
@@ -68,6 +68,17 @@ a leading v; GHCR image tags do not.
     the steward no longer stops verifying on slow boxes (#532) and finds envelope grids by index (#531); the SeedLink
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
+- **0.4.0-beta.11:** SQL version 0.3.22 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces three functions,
+  adds two and installs capture append guards, which takes a brief table lock: run it away from active ingestion);
+  Python SDK 0.1.0b9. The chunk format, the embedded file formats and the codec are unchanged.
+  - **Fixes:** probe search with selective filters goes to the exact search (#717); envelope builds leave no probe
+    backlog when probe search is enabled during a build on a collection with episodic memory (#722); capture buffers
+    cannot be extended through ordinary appends (#710); embedded retention refuses JSON numbers that would round
+    (#709); embedded reads look a recording up by id instead of listing all (#716).
+  - **Import and MCP:** Apache TsFile import, tree and table model (#724); the importer enables probe search after
+    building envelopes (#718); MCP `locate_time` batches its anchored mapping queries (part of #546).
+  - **Known limit:** embedded appends stall on slow storage such as an SD card (#705), now documented with a sizing
+    and retention rule ([embedded edition](embedded-edition.md)).
 - **0.4.0-beta.10:** SQL version 0.3.21 (run `ALTER EXTENSION pg_morlet UPDATE`; the update adds functions, replaces
   some, and rewrites every stream collection's recordings table once to add `end_sample`, under an exclusive lock: plan it
   for a quiet moment on large collections); Python SDK 0.1.0b8. The

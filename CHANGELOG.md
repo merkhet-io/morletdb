@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.11
+
+**The eleventh beta: correctness fixes for probe search and captures, and TsFile import.** SQL version 0.3.22, with
+an update script from 0.3.21: run `ALTER EXTENSION pg_morlet UPDATE` after installing. The update replaces
+`morlet_probe_search`, `morlet_build_envelopes` and `morlet_enable_captures`, adds the capture append guard and its
+installer, and installs the guard on existing capture collections; it
+rewrites no data, but installing the guards takes a table lock that blocks ingestion briefly, so run it away from
+active ingestion. Python SDK 0.1.0b9 (embedded reads by recording id). The chunk format, the embedded file formats
+and the codec are unchanged. An upgrade from the 0.4.0-beta.10 PostgreSQL 18 image was checked end to end: stored samples,
+searches, time mapping, coverage and captures read the same before and after (PostgreSQL 17 and fresh installs
+are covered by the CI upgrade tests).
+
+Known limit, unchanged: on slow storage such as a Raspberry Pi's SD card, embedded appends stall during SQLite
+checkpoints, more often as the file approaches the device's memory (#705); the embedded edition docs now say how to
+size and retain files until it is fixed.
 
 - Docs: the embedded edition documents a known limitation (#705). On slow storage, such as a Raspberry Pi's SD card,
   appends stall for seconds during SQLite checkpoints, more often as the file approaches the device's RAM size.
