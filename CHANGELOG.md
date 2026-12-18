@@ -1,7 +1,5 @@
 # Changelog
 
-## Unreleased
-
 ## 0.4.0-beta.11
 
 **The eleventh beta: correctness fixes for probe search and captures, and TsFile import.** SQL version 0.3.22, with
