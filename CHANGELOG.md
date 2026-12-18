@@ -7,8 +7,9 @@ an update script from 0.3.21: run `ALTER EXTENSION pg_morlet UPDATE` after insta
 `morlet_probe_search` and `morlet_build_envelopes` and installs append guards on existing capture collections; it
 rewrites no data, but installing the guards takes a table lock that blocks ingestion briefly, so run it away from
 active ingestion. Python SDK 0.1.0b9 (embedded reads by recording id). The chunk format, the embedded file formats
-and the codec are unchanged. An upgrade from 0.4.0-beta.10 was checked end to end: stored samples, searches, time
-mapping, coverage and captures read the same before and after.
+and the codec are unchanged. An upgrade from the 0.4.0-beta.10 PostgreSQL 18 image was checked end to end: stored samples,
+searches, time mapping, coverage and captures read the same before and after (PostgreSQL 17 and fresh installs
+are covered by the CI upgrade tests).
 
 Known limit, unchanged: on slow storage such as a Raspberry Pi's SD card, embedded appends stall during SQLite
 checkpoints, more often as the file approaches the device's memory (#705); the embedded edition docs now say how to

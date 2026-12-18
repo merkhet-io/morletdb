@@ -35,7 +35,8 @@ For a new volume. A volume from 0.4.0-beta.9 or earlier holds PostgreSQL 17 data
 The image does not include pgvector, so [probe search](#optional-indexed-probe-search) needs a source
 installation or an image you build on top of it; exact and screened search work as they are. A newer image
 does not upgrade the SQL objects of an existing database: run `ALTER EXTENSION pg_morlet UPDATE` after
-switching images.
+switching images. The update to 0.4.0-beta.11 (SQL 0.3.22) installs append guards on existing capture collections
+under a brief table lock that blocks ingestion: run it away from active ingestion.
 
 **On Windows** (Docker Desktop with WSL2) the image runs as it does elsewhere. Two things differ:
 - A password file such as `.env` cannot be protected with `chmod 600` on NTFS; it has no effect there.

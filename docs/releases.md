@@ -68,9 +68,9 @@ a leading v; GHCR image tags do not.
     the steward no longer stops verifying on slow boxes (#532) and finds envelope grids by index (#531); the SeedLink
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
-- **0.4.0-beta.11:** SQL version 0.3.22 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces two functions
-  and installs capture append guards, which takes a brief table lock: run it away from active ingestion); Python SDK
-  0.1.0b9. The chunk format, the embedded file formats and the codec are unchanged.
+- **0.4.0-beta.11:** SQL version 0.3.22 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces three functions,
+  adds two and installs capture append guards, which takes a brief table lock: run it away from active ingestion);
+  Python SDK 0.1.0b9. The chunk format, the embedded file formats and the codec are unchanged.
   - **Fixes:** probe search with selective filters goes to the exact search (#717); envelope builds leave no probe
     backlog when probe search is enabled during a build on a collection with episodic memory (#722); capture buffers
     cannot be extended through ordinary appends (#710); embedded retention refuses JSON numbers that would round
