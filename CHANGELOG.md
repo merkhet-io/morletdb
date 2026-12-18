@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- MCP `locate_time` maps all recordings with time anchors in a fixed number of queries (part of #546). Before, it
+  called `morlet_utc_to_sample` once per anchored recording, and `morlet_sample_utc` up to twice more for each, so
+  a lookup over many anchored recordings meant many round trips; now the times, the bounds of the samples
+  returned and the spans of the recordings it misses are three batched queries. Results are unchanged. Each
+  recording's own mapping is still linear in its anchors; #546 stays open for that.
+
 - `morlet_import.py` imports Apache TsFile, the file format of Apache IoTDB (#724), tree and table model, through the
   optional `tsfile` package (`tools/ingest/requirements-tsfile.txt`). Each numeric series at `--min-rate` or faster
   becomes a recording; its timestamps become time anchors, as for line protocol. Integers are stored as counts and
