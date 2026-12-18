@@ -212,6 +212,34 @@ PostgreSQL. From C: `morlet_sqlite_create_capture_series`, `morlet_sqlite_append
   statistics equal pg_morlet's bit for bit (`crates/morlet-sqlite/tests/cross/cross_pg.py`: 293 chunks, 200
   intervals, 0 differences).
 
+## Known limitation: appends stall on slow storage (#705)
+
+On a device with slow storage, such as a Raspberry Pi on its SD card, appends do not take a steady time:
+- Most appends take tens of milliseconds, but some stall for seconds, when SQLite copies the write-ahead log into
+  the file (a checkpoint) inside an append.
+- Once the file approaches the device's RAM size, stalls of ten seconds and more are common, and throughput drops
+  several-fold.
+
+The storage receives several times more bytes than the file grows by, which also matters for flash wear. The stalls
+lose nothing and the guarantees above hold unchanged: with the default `synchronous=FULL` an acknowledged append
+survives a power loss; with `durability="normal"` the newest appends may be lost on a power loss, as with any file.
+
+**Development measurement** (not a frozen study; #705). Raspberry Pi 3B+ with 1 GB RAM, SD card, 5,000 triggered
+captures with `durability="normal"`:
+- p95 append time above 1 s from the first captures on;
+- about 0.6 captures/s once the file passed about 500 MB;
+- about 1 MB written to the card per 170 KB of file growth.
+
+Moving the checkpoint to a background thread cut the typical append to about 60 ms below about 460 MB, but changed
+nothing near RAM size, so it is not in this release.
+
+Until #705 is fixed, on such devices:
+- **Keep the file small with a retention policy** (above), for example `max_count` per capture series or `max_bytes`,
+  so that it stays well below the device's RAM.
+- **Do not rely on a bound for a single append's time.** Buffer in the caller, and expect occasional stalls of
+  seconds.
+- **Prefer storage that is faster than an SD card** (a USB SSD) for files that must grow large.
+
 ## File format
 
 Formats 1 and 2 are specified in [file-format.md](file-format.md):
