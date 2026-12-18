@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -378,6 +379,30 @@ class TimeAnchorsOnADatabase(unittest.TestCase):
 
     def match(self, utc):
         return {h["recording_id"]: h for h in m.locate_time("public.mcp_anchor", utc)["matches"]}
+
+    def test_mapping_queries_do_not_grow_with_the_recordings(self):
+        """#546 review: locate_time maps all anchored recordings in a fixed number of queries (the times of three
+        anchored recordings, the bounds of the samples actually returned, and the span of those it misses), not one
+        or three per recording."""
+        import psycopg
+        calls = []
+        real = psycopg.Connection.execute
+
+        def counting(conn, query, *a, **k):
+            q = str(query)
+            if ("morlet_utc_to_sample" in q or "morlet_sample_utc" in q) and "to_regproc" not in q:
+                calls.append(q)
+            return real(conn, query, *a, **k)
+        with mock.patch.object(psycopg.Connection, "execute", counting):
+            inside = m.locate_time("public.mcp_anchor", "2026-02-01T12:00:00.150500Z")   # in every recording
+            calls_inside = len(calls)
+            calls.clear()
+            outside = m.locate_time("public.mcp_anchor", "2026-02-01T13:00:00Z")          # after all of them
+        self.assertEqual(inside["matches"][0]["recording_id"], "blocks")
+        self.assertEqual(outside["matches"], [])
+        self.assertLessEqual(calls_inside, 2)
+        self.assertLessEqual(len(calls), 3)
+        self.assertEqual(outside["note"], "the time is after the last recording")
 
     def test_block_starts_are_exact(self):
         h = self.match("2026-02-01T12:00:00.113Z")

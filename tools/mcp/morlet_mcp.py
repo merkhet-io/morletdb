@@ -270,22 +270,45 @@ def utc_ns_of(text):
         + int(frac.ljust(9, "0") or 0)
 
 
-def locate_by_anchors(conn, collection, rid, rate, t_ns, end):
-    """locate_time for a recording with time anchors: the sample whose period contains t_ns, from the server's
-    exact mapping (morlet_utc_to_sample gives the first sample at or after t_ns per segment). None outside the
-    recording. After a backward clock step a time can lie in two blocks: every candidate is listed."""
-    rows = conn.execute("SELECT sample, utc_ns, ambiguous, gap, before_start, extrapolated, uncertainty_ns, "
-                        "assumes_linear_clock FROM morlet_utc_to_sample(%s::regclass, %s, %s)",
-                        (collection, rid, t_ns)).fetchall()
+def locate_by_anchors(conn, collection, recs, t_ns):
+    """locate_time for recordings with time anchors: per recording the sample whose period contains t_ns, from the
+    server's exact mapping (morlet_utc_to_sample gives the first sample at or after t_ns per segment); None outside
+    the recording. After a backward clock step a time can lie in two blocks: every candidate is listed. recs maps
+    recording_id -> (rate, end sample). One query for all recordings and one for the bounds of the samples actually
+    returned, however many recordings there are (#546)."""
+    rids = list(recs)
+    if not rids:
+        return {}
+    rows = {rid: [] for rid in rids}
+    for rid, *row in conn.execute(
+            "SELECT p.rid, s.sample, s.utc_ns, s.ambiguous, s.gap, s.before_start, s.extrapolated, s.uncertainty_ns, "
+            "s.assumes_linear_clock FROM unnest(%s::text[]) WITH ORDINALITY p(rid, k) "
+            "CROSS JOIN LATERAL morlet_utc_to_sample(%s::regclass, p.rid, %s) s ORDER BY p.k, s.sample",
+            (rids, collection, t_ns)).fetchall():
+        rows[rid].append(row)
+    # the period containing t is the last sample at or before it: where that is not the sample returned, its own
+    # bound and flags
+    need = [(rid, r[0] - 1) for rid in rids for r in rows[rid] if not r[4] and r[1] != t_ns and r[0] > 0]
+    own = {}
+    if need:
+        for rid, n, *v in conn.execute(
+                "SELECT p.rid, p.n, s.extrapolated, s.uncertainty_ns, s.assumes_linear_clock "
+                "FROM unnest(%s::text[], %s::bigint[]) p(rid, n) "
+                "CROSS JOIN LATERAL morlet_sample_utc(%s::regclass, p.rid, p.n) s",
+                ([r for r, _ in need], [n for _, n in need], collection)).fetchall():
+            own[(rid, n)] = tuple(v)
+    return {rid: _anchored_hit(rows[rid], own, rid, recs[rid][0], t_ns, recs[rid][1]) for rid in rids}
+
+
+def _anchored_hit(rows, own, rid, rate, t_ns, end):
+    """One recording's locate_time match from its morlet_utc_to_sample rows (see locate_by_anchors)."""
     found = []
     for sample, utc, _amb, gap, before, extrap, unc, linear in rows:
         if before:
             continue
         n = sample if utc == t_ns else sample - 1             # the period containing t: the last sample at or before it
-        if n != sample:                                      # the bound and flags of the sample actually returned
-            extrap, unc, linear = conn.execute(
-                "SELECT extrapolated, uncertainty_ns, assumes_linear_clock FROM morlet_sample_utc(%s::regclass,%s,%s)",
-                (collection, rid, n)).fetchone()
+        if n != sample and n >= 0:                           # the bound and flags of the sample actually returned
+            extrap, unc, linear = own[(rid, n)]
         if 0 <= n < end:
             found.append((n, gap, extrap, unc, linear, sample))
     if not found:
@@ -919,14 +942,19 @@ def locate_time(collection: str, utc_time: str, metadata_filter: str = "{}") -> 
                             f"WHERE metadata @> %s::jsonb", (json.dumps(flt),)).fetchall()
         anchored = anchored_recordings(conn, c)
         anchored_span = {}
-        for rid, rate, _meta, n in rows:
-            if rid in anchored:
-                anchored_hits[rid] = locate_by_anchors(conn, c, rid, rate, t_ns, n)
-                if anchored_hits[rid] is None and n:              # for the gap note: its first and end times
-                    first, end_ = (conn.execute("SELECT utc_ns FROM morlet_sample_utc(%s::regclass,%s,%s)",
-                                                (c, rid, k)).fetchone()[0] for k in (0, n))
-                    anchored_span[rid] = tuple(datetime(1970, 1, 1, tzinfo=timezone.utc)
-                                               + timedelta(microseconds=int(x) // 1000) for x in (first, end_))
+        anchored_hits = locate_by_anchors(conn, c, {rid: (rate, n) for rid, rate, _meta, n in rows if rid in anchored},
+                                          t_ns)
+        missed = [(rid, n) for rid, _rate, _meta, n in rows if rid in anchored and anchored_hits[rid] is None and n]
+        if missed:                                           # for the gap note: their first and end times, one query
+            span = {}
+            for rid, k, utc in conn.execute(
+                    "SELECT p.rid, p.k, s.utc_ns FROM unnest(%s::text[], %s::bigint[]) p(rid, k) "
+                    "CROSS JOIN LATERAL morlet_sample_utc(%s::regclass, p.rid, p.k) s",
+                    ([r for r, n in missed for _ in (0, 1)], [k for _, n in missed for k in (0, n)], c)).fetchall():
+                span[(rid, k)] = utc
+            for rid, n in missed:
+                anchored_span[rid] = tuple(datetime(1970, 1, 1, tzinfo=timezone.utc)
+                                           + timedelta(microseconds=int(span[(rid, k)]) // 1000) for k in (0, n))
     hits, before, after, timed = [], None, None, 0
     for rid, rate, meta, n in rows:
         if rid in anchored:
