@@ -228,7 +228,7 @@ impl Store {
     }
 
     /// WAL checkpoints off the append path (#705): a thread with its own connection checkpoints once the WAL
-    /// passes `wal_bytes`; the append connection's automatic checkpoint becomes a 64 MiB safety net, and the WAL
+    /// passes `wal_bytes`; the append connection's automatic checkpoint becomes a 256 MiB safety net, and the WAL
     /// is truncated when it restarts so that its size shows what is waiting. Without a file to share, SQLite's
     /// own automatic checkpoint stays as it was.
     fn start_checkpointer(&mut self, path: &Path, wal_bytes: u64) -> Result<()> {

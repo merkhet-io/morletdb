@@ -15,10 +15,12 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// Checkpoint once the WAL file is this large: SQLite's default of 1,000 pages of 4 KiB.
-pub(crate) const WAL_BYTES: u64 = 4 << 20;
-/// The append connection's own automatic checkpoint, in pages (64 MiB of 4 KiB pages): a safety net only.
-pub(crate) const SAFETY_NET_PAGES: i64 = 16384;
+/// Checkpoint once the WAL file is this large (about 8,000 pages of 4 KiB): fewer, larger checkpoints write a page
+/// that many appends change once instead of many times, which matters on an SD card (#705: a 40 MiB WAL tripled
+/// throughput there).
+pub(crate) const WAL_BYTES: u64 = 32 << 20;
+/// The append connection's own automatic checkpoint, in pages (256 MiB of 4 KiB pages): a safety net only.
+pub(crate) const SAFETY_NET_PAGES: i64 = 65536;
 /// How often the checkpointer looks at the WAL's size.
 const POLL: Duration = Duration::from_millis(200);
 
@@ -70,11 +72,16 @@ fn run(conn: Connection, wal: &Path, wal_bytes: u64, stop: &AtomicBool, done: &A
             break;
         }
         if std::fs::metadata(wal).is_ok_and(|m| m.len() >= wal_bytes) {
-            // PASSIVE never blocks a writer: it copies the frames no reader still needs. Busy or partial results
-            // are retried on the next poll.
+            // PASSIVE never blocks a writer: it copies the frames no reader still needs. Under continuous appends
+            // it rarely finishes before the next commit, so the WAL never restarts and keeps growing; RESTART then
+            // copies the few frames left, briefly holding off writers, and lets the next commit start the WAL from
+            // the beginning (truncated by journal_size_limit). Busy results are retried on the next poll.
             if conn
                 .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
                 .is_ok()
+                && conn
+                    .query_row("PRAGMA wal_checkpoint(RESTART)", [], |_| Ok(()))
+                    .is_ok()
             {
                 done.fetch_add(1, Ordering::Relaxed);
             }
