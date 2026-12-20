@@ -666,6 +666,7 @@ impl Store {
             ],
         )?;
         tx.commit()?;
+        self.after_append();
         Ok(true)
     }
 
@@ -876,7 +877,15 @@ impl Store {
             lengths,
         )?;
         tx.commit()?;
+        self.after_append();
         Ok(end)
+    }
+
+    /// After an append's commit: finishes a background checkpoint that has nearly caught up (#705).
+    fn after_append(&self) {
+        if let Some(ck) = &self.checkpointer {
+            ck.finish_on_writer(&self.conn);
+        }
     }
 
     /// The samples of `[a, b)`, bit for bit as appended.

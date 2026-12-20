@@ -96,3 +96,62 @@ fn closing_checkpoints_and_removes_the_wal() {
     let s = Store::open(&path).unwrap();
     assert_eq!(s.read("r", 0, 50_000).unwrap(), x);
 }
+
+fn wal_len(path: &std::path::Path) -> u64 {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    std::fs::metadata(PathBuf::from(wal)).map_or(0, |m| m.len())
+}
+
+/// #705, Pi run 1 and 2: under continuous appends a PASSIVE checkpoint from another connection never copied the
+/// last frames, so the WAL never started over; RESTART from that connection blocked writers and an append failed
+/// with "database is locked". Now the WAL starts over while appends run without a pause, and no append fails,
+/// also while another connection keeps reading.
+#[test]
+fn continuous_appends_restart_the_wal_without_blocking() {
+    let path = dir("continuous").join("r.morlet");
+    let mut s = Store::open(&path).unwrap();
+    s.checkpointer = None;
+    s.start_checkpointer(&path, 256 << 10).unwrap();
+    s.create_recording("r", 1000.0, "x", "V", 1.0, "{}")
+        .unwrap();
+    // a reader on its own connection, reading over and over while the appends run
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader = {
+        let (path, stop) = (path.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let r = Store::open(&path).unwrap();
+            let mut reads = 0u64;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                r.read("r", 0, 1000).ok();
+                reads += 1;
+            }
+            reads
+        })
+    };
+    let mut seed = 7050;
+    let (mut at, mut shrank, mut was, mut max_wal) = (0, 0, 0, 0);
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(4) {
+        let x = noise(8192, &mut seed);
+        at = s.append("r", at, &x, 4096).expect("no append fails");
+        let now = wal_len(&path);
+        if now < was {
+            shrank += 1;
+        }
+        (was, max_wal) = (now, max_wal.max(now));
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(reader.join().unwrap() > 0);
+    let ck = s.checkpointer.as_ref().unwrap();
+    assert!(
+        shrank > 0,
+        "the WAL started over during the appends (max {max_wal} bytes, {} background passes, {} finished on the writer)",
+        ck.checkpoints(),
+        ck.finished_on_writer()
+    );
+    // far below the 256 MiB safety net: the background checkpoint kept up
+    assert!(max_wal < 64 << 20, "WAL reached {max_wal} bytes");
+    let mut seed = 7050;
+    assert_eq!(s.read("r", 0, 8192).unwrap(), noise(8192, &mut seed));
+}

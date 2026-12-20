@@ -7,6 +7,16 @@
 //! never waits for one. The append connection keeps an automatic checkpoint only as a safety net, at
 //! [`SAFETY_NET_PAGES`], for a checkpointer that cannot keep up. Durability is unchanged: a checkpoint only copies
 //! committed WAL frames into the database file, and recovery replays the WAL either way.
+//!
+//! SQLite starts the WAL over only at a write transaction whose snapshot began with every frame already in the
+//! database file. Under continuous appends a checkpoint from another connection never achieves that, because the
+//! writer has always just committed new frames, so the WAL never started over and kept growing (#705, Pi run 1).
+//! RESTART from this thread forced it but held off writers while it copied and synced; on an SD card that
+//! outlasted the append connection's busy timeout and an append failed with "database is locked" (Pi run 2). So
+//! this thread never blocks a writer: once its PASSIVE has left at most [`CATCH_UP_FRAMES`] frames, it raises a
+//! flag, and the append connection, right after its next commit, copies the frames left itself
+//! ([`Checkpointer::finish_on_writer`]). The writer waits for nobody (it is the writer), the copy is short, and
+//! its next transaction starts the WAL over.
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -21,6 +31,8 @@ use std::time::Duration;
 pub(crate) const WAL_BYTES: u64 = 32 << 20;
 /// The append connection's own automatic checkpoint, in pages (256 MiB of 4 KiB pages): a safety net only.
 pub(crate) const SAFETY_NET_PAGES: i64 = 65536;
+/// Frames (pages) the background checkpoint may leave for the append connection to copy: 1 MiB of 4 KiB pages.
+pub(crate) const CATCH_UP_FRAMES: i64 = 256;
 /// How often the checkpointer looks at the WAL's size.
 const POLL: Duration = Duration::from_millis(200);
 
@@ -28,6 +40,10 @@ const POLL: Duration = Duration::from_millis(200);
 pub(crate) struct Checkpointer {
     stop: Arc<AtomicBool>,
     done: Arc<AtomicU64>,
+    /// Set when a background pass left only a few frames, for the append connection to copy.
+    ready: Arc<AtomicBool>,
+    /// Checkpoints the append connection finished (for tests and diagnostics).
+    finished: AtomicU64,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -46,16 +62,47 @@ impl Checkpointer {
         let wal = PathBuf::from(wal);
         let stop = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicU64::new(0));
-        let (s, d) = (stop.clone(), done.clone());
+        let ready = Arc::new(AtomicBool::new(false));
+        let (s, d, r) = (stop.clone(), done.clone(), ready.clone());
         let handle = std::thread::Builder::new()
             .name("morlet-checkpoint".into())
-            .spawn(move || run(conn, &wal, wal_bytes, &s, &d))
+            .spawn(move || run(conn, &wal, wal_bytes, &s, &d, &r))
             .ok()?;
         Some(Checkpointer {
             stop,
             done,
+            ready,
+            finished: AtomicU64::new(0),
             handle: Some(handle),
         })
+    }
+
+    /// Called on the append connection right after a commit: when the background pass has left only a few frames,
+    /// copies them (PASSIVE: it waits for no one, and no other writer can add frames meanwhile), so that the next
+    /// commit starts the WAL over. A busy or failed checkpoint is left for the next commit; it never fails the
+    /// append that has already committed.
+    pub(crate) fn finish_on_writer(&self, conn: &Connection) {
+        if !self.ready.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let r = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        });
+        if let Ok((0, log, copied)) = r {
+            if log == copied {
+                self.finished.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The number of checkpoints the append connection finished (for tests and diagnostics).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn finished_on_writer(&self) -> u64 {
+        self.finished.load(Ordering::Relaxed)
     }
 
     /// The number of checkpoints the thread has run (for tests and diagnostics).
@@ -65,27 +112,54 @@ impl Checkpointer {
     }
 }
 
-fn run(conn: Connection, wal: &Path, wal_bytes: u64, stop: &AtomicBool, done: &AtomicU64) {
+fn run(
+    conn: Connection,
+    wal: &Path,
+    wal_bytes: u64,
+    stop: &AtomicBool,
+    done: &AtomicU64,
+    ready: &AtomicBool,
+) {
+    let (mut again, mut last_copied) = (false, -1);
     while !stop.load(Ordering::Relaxed) {
-        std::thread::park_timeout(POLL);
+        // right after a pass that left many frames, go again at once: each pass copies what the appends added
+        // during the previous one, so the passes shrink until few frames are left
+        if !again {
+            std::thread::park_timeout(POLL);
+        }
+        again = false;
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        if std::fs::metadata(wal).is_ok_and(|m| m.len() >= wal_bytes) {
-            // PASSIVE never blocks a writer: it copies the frames no reader still needs. Under continuous appends
-            // it rarely finishes before the next commit, so the WAL never restarts and keeps growing; RESTART then
-            // copies the few frames left, briefly holding off writers, and lets the next commit start the WAL from
-            // the beginning (truncated by journal_size_limit). Busy results are retried on the next poll.
-            if conn
-                .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
-                .is_ok()
-                && conn
-                    .query_row("PRAGMA wal_checkpoint(RESTART)", [], |_| Ok(()))
-                    .is_ok()
-            {
-                done.fetch_add(1, Ordering::Relaxed);
-            }
+        if !std::fs::metadata(wal).is_ok_and(|m| m.len() >= wal_bytes) {
+            continue;
         }
+        // PASSIVE never blocks a writer. Returns (busy, frames in the WAL, frames now in the database file);
+        // a busy result (another checkpoint is running) is retried on the next poll
+        let Ok((busy, log, copied)) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        }) else {
+            continue;
+        };
+        if busy != 0 || log < 0 {
+            continue;
+        }
+        done.fetch_add(1, Ordering::Relaxed);
+        // Even with every frame copied the WAL does not start over by itself: SQLite restarts it only at a write
+        // transaction whose snapshot began with every frame already copied, and under continuous appends the
+        // writer has always just committed new frames. So the writer finishes the copy itself, after a commit.
+        if log - copied <= CATCH_UP_FRAMES {
+            ready.store(true, Ordering::Release);
+        } else {
+            // only while passes make progress: a reader holding an old snapshot stops the copy, and then the
+            // thread waits for the next poll instead of spinning
+            again = copied > last_copied;
+        }
+        last_copied = copied;
     }
 }
 
