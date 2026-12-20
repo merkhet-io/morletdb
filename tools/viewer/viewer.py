@@ -39,7 +39,7 @@ import numpy as np
 import assistant as assistant_mod
 import proxyauth
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 HERE = Path(__file__).resolve().parent
@@ -49,7 +49,12 @@ MAX_BUCKETS = 4000
 ENVELOPE_WINDOWS = (512, 1024, 2048, 4096, 8192, 16384, 32768)
 PUBLIC = ("name", "context", "envelopes", "acquisitions")
 SCORE_VALUES = ["duration_s", "std", "crest", "kurtosis"]   # evaluated default (C2, C3)
-LEVEL_VALUES = ["p75"]                                      # level signals such as current (C1)
+LEVEL_VALUES = ["p75"]
+SNAPSHOT_PATHS = ("/api/investigate", "/api/evidence")
+SEARCH_MAX_LAG_FRACTION = 0.075   # the SDK's default: an explanation must use its search's value
+INVESTIGATION_TOP_K = 10
+INVESTIGATION_TIMEOUT_MS = 15000  # inside the sessions' 20 s statement timeout
+MAX_CHUNKS = 20000                # chunk rows per side-by-side pane request                                      # level signals such as current (C1)
 SPECTRUM_SPAN = 1 << 22     # samples per spectrum or indicator request (the SQL functions' limit)
 SPECTROGRAM_SPAN = 1 << 26  # samples per spectrogram request
 WINDOWS = ("hann", "hamming", "blackman-harris", "flattop", "rectangular")
@@ -114,6 +119,116 @@ def snap_window(start: int, end: int, recording_end: int):
     return s, s + w
 
 
+class ApiError(ValueError):
+    """An error the page can tell apart by its code, for example sdk_unavailable or budget_exceeded."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def merge_ranges(rows, start: int, end: int):
+    """Stored raw-chunk ranges [a, b) clipped to [start, end) and merged where they touch."""
+    out = []
+    for a, b in sorted((max(int(a), start), min(int(b), end)) for a, b in rows):
+        if b <= a:
+            continue
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def gaps(available, start: int, end: int):
+    """The parts of [start, end) not covered by the sorted, merged ranges in ``available``."""
+    out, at = [], start
+    for a, b in available:
+        if a > at:
+            out.append([at, a])
+        at = max(at, b)
+    if at < end:
+        out.append([at, end])
+    return out
+
+
+def buckets_with_gaps(start: int, end: int, pieces, buckets: int):
+    """Per-bucket min and max over [start, end) from the stored pieces [(first sample, samples), ...]. A bucket without
+    a stored sample is None in both lists: unavailable samples are never filled or interpolated."""
+    n = end - start
+    buckets = max(1, min(buckets, n))
+    edges = np.linspace(0, n, buckets + 1).astype(int)
+    lo_src, hi_src = np.full(n, np.inf), np.full(n, -np.inf)
+    have = np.zeros(n, bool)
+    for a, x in pieces:
+        x = np.asarray(x, float)
+        lo_src[a - start:a - start + len(x)] = x
+        hi_src[a - start:a - start + len(x)] = x
+        have[a - start:a - start + len(x)] = True
+    count = np.add.reduceat(have.astype(np.int64), edges[:-1])
+    lo = np.minimum.reduceat(lo_src, edges[:-1])
+    hi = np.maximum.reduceat(hi_src, edges[:-1])
+    return (edges[:-1].tolist(), [float(v) if c else None for v, c in zip(lo, count)],
+            [float(v) if c else None for v, c in zip(hi, count)])
+
+
+def load_sdk():
+    """The Python SDK (sdk/python), whose investigation, explanation and evidence contracts the viewer presents, as the
+    MCP server does: the installed package, else this checkout's copy. Missing, it is an sdk_unavailable error."""
+    try:
+        import morletdb
+    except ImportError:
+        src = HERE.parent.parent / "sdk" / "python" / "src"
+        if not (src / "morletdb" / "__init__.py").is_file():
+            raise ApiError("sdk_unavailable", "investigations need the MorletDB Python SDK: "
+                           "python -m pip install ./sdk/python (from the repository root)") from None
+        sys.path.append(str(src))
+        import morletdb
+    for needed in ("investigate", "explain_match", "export_evidence"):
+        if not hasattr(morletdb.Client, needed):
+            raise ApiError("sdk_unavailable", f"the installed MorletDB SDK lacks Client.{needed}; install ./sdk/python")
+    return morletdb
+
+
+def sdk_client(morletdb, conn):
+    """An SDK client on this request's read-only connection; the SDK reads rows as tuples."""
+    conn.row_factory = tuple_row
+    return morletdb.Client(conn)
+
+
+def sdk_call(morletdb, fn):
+    """Runs an SDK call and gives its errors the codes the MCP server uses, so a limit or an unreadable interval is never
+    shown as an empty result."""
+    try:
+        return fn()
+    except morletdb.InvestigationLimitError as e:
+        raise ApiError("budget_exceeded", f"{e} (a limit, not a negative result)") from None
+    except morletdb.NotFoundError as e:
+        raise ApiError("evidence_unavailable", str(e)) from None
+    except morletdb.InvalidInputError as e:
+        raise ApiError("invalid_input", str(e)) from None
+    except morletdb.UnsupportedError as e:
+        raise ApiError("unsupported", str(e)) from None
+    except psycopg.errors.InsufficientPrivilege:
+        raise ApiError("access_denied", "this database role cannot read the requested evidence") from None
+    except psycopg.errors.QueryCanceled:
+        raise ApiError("budget_exceeded", "the statement timed out (a limit, not a negative result)") from None
+    except morletdb.MorletError as e:
+        raise ApiError("database_error", str(e)) from None
+
+
+def investigation_args(q: dict, arg, samples: int):
+    """The query window of an investigation, snapped like Find similar to a stored window size, and its options."""
+    window = snap_window(arg("start", int), arg("end", int), samples)
+    if window is None:
+        raise ValueError("select at least 512 samples")
+    seg = q.get("segment", [""])[0]
+    min_history = int(q.get("min_history", ["5"])[0])
+    if not 1 <= min_history <= 1000:
+        raise ValueError("min_history must be in 1..1000")
+    return window, (int(seg) if seg else None), min_history
+
+
 class Database:
     def __init__(self, dsn: str):
         self.dsn = dsn
@@ -162,6 +277,10 @@ def api(db: Database, path: str, q: dict):
         return cast(v)
 
     with db.connect() as conn:
+        if path in SNAPSHOT_PATHS:
+            # The SDK's investigation needs one read-only REPEATABLE READ snapshot from the first statement on (as in
+            # the MCP server): the collection check below then runs in it, and the SDK works in a savepoint.
+            conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         if path == "/api/collections":
             spectral = conn.execute("SELECT to_regprocedure('public.morlet_spectrum(regclass,text,bigint,bigint,"
                                     "integer,double precision,integer,double precision,text,text,text)') IS NOT NULL AS ok"
@@ -311,6 +430,37 @@ def api(db: Database, path: str, q: dict):
                                       "window" => %s, scaling => %s, max_columns => %s, max_bins => %s)""",
                                 (*common, columns, bins)).fetchall()
             return {"start": start, "end": end, "columns": rows}
+        if path in ("/api/investigate", "/api/evidence"):
+            window, seg, min_history = investigation_args(q, arg, meta["samples"])
+            morletdb = load_sdk()
+            client = sdk_client(morletdb, conn)
+            opts = dict(segment_id=seg, top_k=INVESTIGATION_TOP_K, max_lag_fraction=SEARCH_MAX_LAG_FRACTION,
+                        min_history=min_history, timeout_ms=INVESTIGATION_TIMEOUT_MS)
+            if path == "/api/investigate":
+                result = sdk_call(morletdb, lambda: client.investigate(name, rec, *window, coverage_ranges=False, **opts))
+                return {"window": list(window), "investigation": result.to_dict()}
+            # Reference-only (digests, no samples): the manifest and report bytes exactly as Client.export_evidence
+            # writes them, so that the two saved files pass morletdb.verify_evidence.
+            from morletdb._evidence import canonical
+            bundle = sdk_call(morletdb, lambda: client.export_evidence(name, rec, *window, include_samples=False, **opts))
+            return {"window": list(window), "manifest_sha256": bundle.manifest["manifest_sha256"],
+                    "manifest": canonical(bundle.manifest).decode("utf-8"), "report": bundle.html()}
+        if path == "/api/explain":
+            start, end = arg("start", int), arg("end", int)
+            morletdb = load_sdk()
+            query = morletdb.IntervalRef(name, rec, start, end)
+            match = morletdb.IntervalRef(name, arg("match"), arg("match_start", int),
+                                         arg("match_start", int) + end - start)
+            out = sdk_call(morletdb, lambda: sdk_client(morletdb, conn).explain_match(
+                query, match, max_lag_fraction=SEARCH_MAX_LAG_FRACTION, contribution_bins=32)).to_dict()
+            out.pop("query_envelope", None)
+            out.pop("stored_envelope", None)
+            return {"explanation": out}
+        if path == "/api/side":
+            return side(conn, coll, meta, arg("start", int), arg("end", int), q.get("segment", [""])[0])
+        if path == "/api/trace":
+            return trace(conn, coll, meta, arg("start", int), arg("end", int),
+                         min(arg("buckets", int, "1200"), MAX_BUCKETS))
         if path == "/api/similar":
             if not coll["envelopes"]:
                 raise ValueError("envelopes are not enabled for this collection (morlet_enable_envelopes)")
@@ -321,6 +471,92 @@ def api(db: Database, path: str, q: dict):
                                 (name, rec, *window)).fetchall()
             return {"window": window, "hits": hits}
     raise LookupError("unknown endpoint")
+
+
+def trace(conn, coll, meta, start: int, end: int, buckets: int):
+    """A pane of the side-by-side view: the stored raw samples of [start, end), or their min/max per bucket, with the
+    ranges whose raw chunks are not stored (compacted, never written or hidden from this role) reported as unavailable
+    instead of read, filled or interpolated."""
+    start, end = max(0, start), min(meta["samples"], end)
+    out = {"recording_id": meta["recording_id"], "start": start, "end": end, "available": [], "unavailable": []}
+    if end <= start:
+        return out
+    if end - start > MAX_SPAN:
+        raise ValueError(f"interval longer than {MAX_SPAN} samples; zoom in")
+    rel = conn.execute("SELECT chunks::text AS chunks, count_expr FROM public.morlet_stream_relations(%s::regclass)",
+                       (coll["name"],)).fetchone()
+    # Relation and count expression come from the server (as in the SDK's raw-sample count); values are parameters.
+    rows = conn.execute(f"""SELECT c.start_sample AS a, c.start_sample + {rel['count_expr']} AS b FROM {rel['chunks']} c
+                            WHERE c.recording_id = %s AND c.start_sample < %s AND c.start_sample + {rel['count_expr']} > %s
+                            ORDER BY c.start_sample LIMIT %s""",
+                        (meta["recording_id"], end, start, MAX_CHUNKS + 1)).fetchall()
+    if len(rows) > MAX_CHUNKS:
+        raise ValueError(f"more than {MAX_CHUNKS} chunks in this interval; zoom in")
+    available = merge_ranges([(r["a"], r["b"]) for r in rows], start, end)
+    out["available"], out["unavailable"] = available, gaps(available, start, end)
+    pieces = []
+    for a, b in available:
+        for s in range(a, b, READ_PIECE):
+            r = conn.execute("SELECT samples FROM morlet_read_interval(%s, %s, %s, %s)",
+                             (coll["name"], meta["recording_id"], s, min(s + READ_PIECE, b)), binary=True).fetchone()
+            pieces.append((s, np.asarray(r["samples"], float)))
+    if end - start <= buckets:
+        raw = [None] * (end - start)
+        for a, x in pieces:
+            raw[a - start:a - start + len(x)] = x.tolist()
+        out["raw"] = raw
+        return out
+    offsets, lo, hi = buckets_with_gaps(start, end, pieces, buckets)
+    out.update(offsets=[start + o for o in offsets], min=lo, max=hi)
+    return out
+
+
+def side(conn, coll, meta, start: int, end: int, segment: str):
+    """What the side-by-side view shows next to one interval: the recording's specification, the context segment around
+    it, its acquisition clock, its interpretation revision and the UTC time of its first and last sample with the
+    uncertainty the server reports. What the server or this role cannot provide is reported as unknown."""
+    if not 0 <= start < end <= meta["samples"]:
+        raise ValueError("the interval must lie inside the recording")
+    out = {"recording": meta, "start": start, "end": end, "context": None, "acquisition": None,
+           "interpretation_revision": None, "timing": {"status": "unknown", "reason": None, "first": None, "last": None}}
+    if coll["context"]:
+        cond, args = (("segment_id = %s", (int(segment),)) if segment else
+                      ("start_sample <= %s AND end_sample >= %s", (start, end)))
+        out["context"] = conn.execute(f"""SELECT segment_id, start_sample, end_sample, context, occurrence
+                                          FROM {coll['segments_rel']} WHERE recording_id = %s AND NOT stale AND {cond}
+                                          ORDER BY end_sample - start_sample LIMIT 1""",
+                                      (meta["recording_id"], *args)).fetchone()
+    if coll["acquisitions"]:
+        out["acquisition"] = conn.execute(f"""SELECT acquisition_id, role, clock_source, offset_ns, offset_uncertainty_ns
+                                              FROM {coll['channels_rel']} WHERE recording_id = %s""",
+                                          (meta["recording_id"],)).fetchone()
+
+    def has(signature):
+        return conn.execute("SELECT to_regprocedure(%s) IS NOT NULL AS ok", (signature,)).fetchone()["ok"]
+
+    if has("public.morlet_interpretation_revisions(regclass,text[])"):
+        try:
+            with conn.transaction():
+                r = conn.execute("SELECT revision FROM public.morlet_interpretation_revisions(%s::regclass, %s::text[])",
+                                 (coll["name"], [meta["recording_id"]])).fetchone()
+            out["interpretation_revision"] = r and r["revision"]
+        except psycopg.Error:
+            pass                                    # not readable by this role: unknown, never guessed
+    if not has("public.morlet_sample_utc(regclass,text,bigint,double precision)"):
+        out["timing"]["reason"] = "the server has no morlet_sample_utc (SQL 0.3.13 or later)"
+        return out
+    try:
+        with conn.transaction():
+            first, last = (conn.execute("SELECT utc_ns::text AS utc_ns, uncertainty_ns::text AS uncertainty_ns, basis, "
+                                        "assumes_linear_clock, extrapolated FROM public.morlet_sample_utc(%s::regclass, %s, %s)",
+                                        (coll["name"], meta["recording_id"], n)).fetchone() for n in (start, end - 1))
+        if first is None or last is None:
+            out["timing"]["reason"] = "the recording has no time axis (no start time and no time anchors)"
+        else:
+            out["timing"].update(status="available", first=first, last=last)
+    except psycopg.Error as e:
+        out["timing"]["reason"] = (e.diag.message_primary or str(e)).strip()
+    return out
 
 
 def write_label(db: Database, path: str, body: dict):
@@ -494,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
             body = api(self.db, path, parse_qs(url.query))
             code = 200
         except (LookupError, ValueError) as e:
-            body, code = {"error": str(e)}, 400
+            body, code = {"error": str(e), **({"code": e.code} if isinstance(e, ApiError) else {})}, 400
         except psycopg.Error as e:
             body, code = {"error": (e.diag.message_primary or str(e)).strip()}, 400
         self.send(code, json.dumps(body, default=str).encode(), "application/json")

@@ -140,7 +140,20 @@ tr.hit { cursor: pointer; } tr.hit:hover td { background: var(--wash); }
 #askForm { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--ring); }
 #askForm textarea { flex: 1; resize: none; height: 54px; font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 8px; }
 header .ai { background: rgba(255,255,255,0.10); color: var(--bar-ink); border-color: rgba(255,255,255,0.2); }
+.pairhead { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-bottom: 6px; }
+.pairhead h2 { margin: 0; } .pairhead .sp { flex: 1; }
+.pairhead label { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.pairgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
+.cap { font-size: 12px; color: var(--ink-2); margin-bottom: 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cap b { color: var(--ink); }
+.ctxtab td:nth-child(2), .ctxtab td:nth-child(3) { text-align: left; overflow-wrap: anywhere; max-width: 260px; }
+.ctxtab td:last-child { text-align: left; }
+.st-matched { color: var(--good); } .st-different { color: var(--serious); font-weight: 600; } .st-unknown { color: var(--muted); }
+.codes { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.codes code { font: 11px ui-monospace, monospace; border: 1px solid var(--ring); border-radius: 6px; padding: 1px 6px; }
+#pair ul { margin: 4px 0 6px 18px; padding: 0; font-size: 12px; color: var(--ink-2); }
 @media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .pairgrid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } aside { max-height: 240px; border-right: 0; border-bottom: 1px solid var(--ring); } .panels { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -229,6 +242,26 @@ header .ai { background: rgba(255,255,255,0.10); color: var(--bar-ink); border-c
       </div>
       <div data-pane="similar" hidden><div id="similarOut"><span class="empty">Drag over the waveform to select at least 512 samples, then “Find similar”.</span></div></div>
     </div>
+    <div class="card" id="pair" hidden>
+      <div class="pairhead"><h2 id="pairTitle">Side by side</h2><span class="sp"></span>
+        <label title="Shift the precedent's drawing by the scorer's winning lag; samples and coordinates stay as stored"><input type="checkbox" id="pairAlign" disabled style="padding:0"> align by scorer lag</label>
+        <button id="pairEvidence" hidden title="Download the investigation as an evidence bundle (manifest.json and report.html, digests only)">Export evidence</button>
+        <button id="pairClose">Close</button></div>
+      <div class="toolbar">
+        <button id="pairLeft" title="Pan left">◀</button><button id="pairRight" title="Pan right">▶</button>
+        <button id="pairIn" title="Zoom in (both)">+</button><button id="pairOut" title="Zoom out (both)">−</button>
+        <button id="pairReset" title="Show both intervals with some context">Reset</button><span id="pairRange" class="info"></span>
+      </div>
+      <div id="pairLag" class="note" style="margin:0 0 8px"></div>
+      <div class="pairgrid">
+        <div><div class="cap" id="capQ"></div><canvas id="paneQ" height="170" aria-label="Query interval"></canvas><div class="note" id="noteQ"></div></div>
+        <div><div class="cap" id="capP"></div><canvas id="paneP" height="170" aria-label="Precedent interval"></canvas><div class="note" id="noteP"></div></div>
+      </div>
+      <div class="split" style="margin-top:10px">
+        <div><h2>Context: query and precedent</h2><div id="pairCtx"></div></div>
+        <div class="side"><h2>Coverage and completeness</h2><div id="pairScope"></div><div id="pairExport" class="note"></div></div>
+      </div>
+    </div>
   </main>
 </div>
 <aside id="drawer" hidden aria-label="Assistant">
@@ -264,7 +297,7 @@ const API_BASE = document.querySelector('meta[name="morlet-base"]').content;
 async function get(path, params) {
   const r = await fetch(API_BASE + path + "?" + new URLSearchParams(params));
   const body = await r.json();
-  if (!r.ok) throw new Error(body.error || r.statusText);
+  if (!r.ok) { const e = new Error(body.error || r.statusText); e.code = body.code; throw e; }
   return body;
 }
 function fail(e) { const el = $("err"); el.textContent = e.message || String(e); el.style.display = "block"; setTimeout(() => el.style.display = "none", 6000); }
@@ -496,7 +529,7 @@ $("full").onclick = () => setView(0, 1 << 20);
 $("filter").oninput = renderRecs;
 $("recs").onclick = (ev) => { const el = ev.target.closest(".rec"); if (el) selectRecording(el.dataset.id).catch(fail); };
 $("coll").onchange = (ev) => selectCollection(ev.target.value).catch(fail);
-addEventListener("resize", () => { draw(); if (AN.spec) drawSpectrum(); if (AN.sgram) drawSpectrogram(); });
+addEventListener("resize", () => { draw(); if (AN.spec) drawSpectrum(); if (AN.sgram) drawSpectrogram(); if (PAIR.side.q) drawPair(); });
 
 // The leave-one-out quantile is coarse with few history segments: exceeding all of 7 happens by
 // chance one time in eight. Status badges therefore need at least MIN_CAL history segments.
@@ -519,11 +552,16 @@ function strip(hist, x) {
 }
 function neighborsTable(nb) {
   if (!nb.length) return "";
-  return `<h2 style="margin-top:12px">Similar ${$("bef").checked ? "earlier" : "other"} occurrences to look at</h2><table><thead><tr><th>occurrence</th><th>recording</th><th>start</th><th>distance</th><th>their labels</th></tr></thead><tbody>` +
-    nb.slice(0, 10).map((n) => `<tr class="hit" data-r="${esc(n.recording_id)}" data-s="${n.start_sample}" data-e="${n.end_sample}" data-id="${n.neighbor_segment_id}"><td>${esc(Object.values(n.occurrence).map(valText).join(" · ") || "—")}</td><td>${esc(n.recording_id)}</td><td>${fmtT(n.start_sample)}</td><td>${fmt(n.distance, 3)}</td><td>${n.labels.map((l) => esc(l.label)).join(", ") || "—"}</td></tr>`).join("") +
+  return `<h2 style="margin-top:12px">Similar ${$("bef").checked ? "earlier" : "other"} occurrences to look at</h2><table><thead><tr><th>occurrence</th><th>recording</th><th>start</th><th>distance</th><th>their labels</th><th></th></tr></thead><tbody>` +
+    nb.slice(0, 10).map((n, k) => `<tr class="hit" data-r="${esc(n.recording_id)}" data-s="${n.start_sample}" data-e="${n.end_sample}" data-id="${n.neighbor_segment_id}"><td>${esc(Object.values(n.occurrence).map(valText).join(" · ") || "—")}</td><td>${esc(n.recording_id)}</td><td>${fmtT(n.start_sample)}</td><td>${fmt(n.distance, 3)}</td><td>${n.labels.map((l) => esc(l.label)).join(", ") || "—"}</td><td><button data-pair="${k}" title="Open this occurrence next to the selected segment">Side by side</button></td></tr>`).join("") +
     `</tbody></table><div class="l" style="color:var(--muted);margin-top:6px">Similar in these values, not a diagnosis: their labels describe those occurrences, not this one. In C4 they named the event worse than the machine's last label, and close matches came mostly from the same machine.</div>`;
 }
 $("compare").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-pair]");
+  if (btn && st.cmp) { const n = st.cmp.neighbors[+btn.dataset.pair], seg = st.cmp.seg;
+    return openPair({ collection: st.coll.name, recording_id: st.rec.recording_id, start: seg.start_sample, end: seg.end_sample, segment: seg.segment_id },
+      { recording_id: n.recording_id, start: n.start_sample, end: n.end_sample, segment: n.neighbor_segment_id, kind: "neighbor",
+        labels: n.labels.map((l) => l.label), distance: n.distance }, { hist: st.cmp.summary }).catch(fail); }
   const tr = ev.target.closest("tr.hit"); if (!tr) return;
   const s0 = +tr.dataset.s, e0 = +tr.dataset.e, pad = Math.round((e0 - s0) * 0.25), id = +tr.dataset.id;
   try { await selectRecording(tr.dataset.r, [Math.max(0, s0 - pad), e0 + pad]);
@@ -537,6 +575,7 @@ async function compare(seg) {
       before_only: $("bef").checked ? "1" : "0", levels: $("lvl").checked ? "1" : "0" });
     const SCORED = new Set(r.score_values);
     const s = r.summary;
+    st.cmp = { seg, summary: s, neighbors: r.neighbors.slice(0, 10) };
     const maxDev = Math.max(0.05, ...r.values.map((v) => Math.abs(v.relative_deviation || 0)));
     $("compare").innerHTML =
       `<div class="tiles"><div class="tile"><div class="v">${s.score == null ? "—" : (100 * s.score).toFixed(1) + "%"}</div><div class="l">score: largest relative deviation${s.top_value ? " (" + esc(s.top_value) + ")" : ""}</div></div>` +
@@ -559,16 +598,258 @@ $("similar").onclick = async () => {
   if (!st.sel) return;
   showTab("similar");
   $("similarOut").innerHTML = '<span class="empty">Searching…</span>';
+  const p = { collection: st.coll.name, recording: st.rec.recording_id, start: st.sel[0], end: st.sel[1] };
+  // With a selected segment that holds the selection, the investigation also compares its context with history.
+  const seg = st.ctx && st.ctx.segments.find((x) => x.segment_id === st.seg);
+  if (seg && seg.start_sample <= st.sel[0] && st.sel[1] <= seg.end_sample) p.segment = seg.segment_id;
+  const head = (w) => `<div class="l" style="color:var(--muted);margin-bottom:6px">query window ${fmtT(w[0])} – ${fmtT(w[1])} · samples [${w[0].toLocaleString()}, ${w[1].toLocaleString()}) · ${(w[1] - w[0]).toLocaleString()} samples</div>`;
+  const pairBtn = (k) => `<td><button data-pair="${k}" title="Open this match next to the query">Side by side</button></td>`;
   try {
-    const r = await get("api/similar", { collection: st.coll.name, recording: st.rec.recording_id, start: st.sel[0], end: st.sel[1] });
-    $("similarOut").innerHTML = `<div class="l" style="color:var(--muted);margin-bottom:6px">query window ${fmtT(r.window[0])} – ${fmtT(r.window[1])} (${(r.window[1] - r.window[0]).toLocaleString()} samples)</div>` +
-      (r.hits.length ? `<table><thead><tr><th>recording</th><th>start</th><th>distance</th></tr></thead><tbody>` +
-        r.hits.map((h) => `<tr class="hit" data-r="${esc(h.recording_id)}" data-s="${h.start_sample}" data-e="${h.end_sample}"><td>${esc(h.recording_id)}</td><td>${h.start_sample.toLocaleString()}</td><td>${fmt(h.distance, 4)}</td></tr>`).join("") +
-        "</tbody></table>" : '<span class="empty">No comparable windows (same rate, channel, unit and window size, envelopes built).</span>');
-  } catch (e) { $("similarOut").innerHTML = `<span class="empty">${esc(e.message)}</span>`; }
+    const r = await get("api/investigate", p), inv = r.investigation, ms = inv.search.matches;
+    st.inv = { params: p, window: r.window, inv };
+    $("similarOut").innerHTML = head(r.window) + `<div class="codes">${inv.evidence_states.map((s) => `<code>${esc(s)}</code>`).join("")}</div>` +
+      (ms.length ? `<table><thead><tr><th>rank</th><th>recording</th><th>samples</th><th>distance</th><th></th></tr></thead><tbody>` +
+        ms.map((m, k) => `<tr class="hit" data-r="${esc(m.ref.recording_id)}" data-s="${m.ref.start_sample}" data-e="${m.ref.end_sample}"><td>${m.rank}</td><td>${esc(m.ref.recording_id)}</td><td>[${m.ref.start_sample.toLocaleString()}, ${m.ref.end_sample.toLocaleString()})</td><td>${fmt(m.distance, 4)}</td>${pairBtn(k)}</tr>`).join("") +
+        "</tbody></table>" : '<span class="empty">No match returned. This is not proof of absence: see the notes.</span>') +
+      `<ul class="note">${inv.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` +
+      `<div class="note">${esc(inv.search.mode)} search over ${inv.provenance.compatible_recordings} compatible recordings, one read-only snapshot (the SDK's <code>investigate</code>, as in the MCP server). A similar waveform is a comparison, not a diagnosis.</div>`;
+  } catch (e) {
+    if (e.code !== "sdk_unavailable") { $("similarOut").innerHTML = `<span class="empty">${esc(e.message)}</span>`; return; }
+    try {   // without the SDK: the plain envelope search, without coverage or evidence states
+      const r = await get("api/similar", p);
+      st.inv = { params: p, window: r.window, inv: null, hits: r.hits };
+      $("similarOut").innerHTML = head(r.window) + `<div class="note" style="margin-bottom:6px">${esc(e.message)}. Showing the plain search: no coverage or evidence states.</div>` +
+        (r.hits.length ? `<table><thead><tr><th>recording</th><th>start</th><th>distance</th><th></th></tr></thead><tbody>` +
+          r.hits.map((h, k) => `<tr class="hit" data-r="${esc(h.recording_id)}" data-s="${h.start_sample}" data-e="${h.end_sample}"><td>${esc(h.recording_id)}</td><td>${h.start_sample.toLocaleString()}</td><td>${fmt(h.distance, 4)}</td>${pairBtn(k)}</tr>`).join("") +
+          "</tbody></table>" : '<span class="empty">No comparable windows (same rate, channel, unit and window size, envelopes built).</span>');
+    } catch (e2) { $("similarOut").innerHTML = `<span class="empty">${esc(e2.message)}</span>`; }
+  }
 };
-$("similarOut").onclick = (ev) => { const tr = ev.target.closest("tr.hit"); if (!tr) return;
+$("similarOut").onclick = (ev) => {
+  const btn = ev.target.closest("button[data-pair]");
+  if (btn && st.inv) { const k = +btn.dataset.pair, w = st.inv.window, inv = st.inv.inv;
+    const ref = inv ? inv.search.matches[k].ref : { recording_id: st.inv.hits[k].recording_id, start_sample: st.inv.hits[k].start_sample, end_sample: st.inv.hits[k].end_sample };
+    return openPair({ collection: st.inv.params.collection, recording_id: st.inv.params.recording, start: w[0], end: w[1], segment: st.inv.params.segment },
+      { recording_id: ref.recording_id, start: ref.start_sample, end: ref.end_sample, kind: "match", rank: inv ? inv.search.matches[k].rank : k + 1,
+        distance: inv ? inv.search.matches[k].distance : st.inv.hits[k].distance }, { inv: inv && st.inv }).catch(fail); }
+  const tr = ev.target.closest("tr.hit"); if (!tr) return;
   const s = +tr.dataset.s, e = +tr.dataset.e, pad = (e - s); selectRecording(tr.dataset.r, [Math.max(0, s - pad), e + pad]).then(() => { st.sel = [s, e]; draw(); }).catch(fail); };
+
+// ---- Side by side (#574): the query and one precedent on a linked time axis, each in its own original coordinates.
+// Time is relative: 0 s is the start of each side's interval. A side's sample n is drawn at (n - start + shift) / rate,
+// so unequal sample rates line up in time, not by sample index. Only the precedent can have a shift: the scorer's lag,
+// when alignment is on. Nothing is resampled; unavailable samples are drawn as gaps.
+const PAIR_MAX_SPAN = 1 << 22;   // samples per pane request (the server's limit)
+function paneTime(side, n, shift) {
+  return (n - side.start + shift) / side.rate;
+}
+// The samples [a, b) of one side whose drawing time lies in [t0, t1), clipped to the recording; null when none.
+function paneRange(side, t0, t1, shift) {
+  const a = Math.max(0, Math.floor(side.start - shift + t0 * side.rate));
+  const b = Math.min(side.samples, Math.ceil(side.start - shift + t1 * side.rate));
+  return b > a ? [a, b] : null;
+}
+// The precedent's display offset in its own samples: the scorer's lag when aligned, else none.
+function lagShift(lag, align) {
+  return align && lag && Number.isInteger(lag.lag_samples) ? lag.lag_samples : 0;
+}
+// The lag with its sign convention (docs/search-contract.md: lag > 0 pairs query sample t + lag with stored sample t).
+function lagText(lag, rate) {
+  if (!lag) return "No scorer lag for this pair.";
+  const n = lag.lag_samples, sg = n > 0 ? "+" : n < 0 ? "−" : "", a = Math.abs(n), ms = (a / rate * 1000).toFixed(a / rate < 0.01 ? 3 : 1);
+  const step = `${sg}${Math.abs(lag.lag_steps)} envelope step${Math.abs(lag.lag_steps) === 1 ? "" : "s"} of ${lag.step_samples} samples; no finer than one step`;
+  if (n === 0) return `Scorer lag 0 samples (${step}): the best correlation is at zero lag, so alignment changes nothing.`;
+  return `Scorer lag ${sg}${a} samples (${sg}${ms} ms; ${step}). Sign: a positive lag pairs query sample t + lag with precedent sample t, ` +
+    `so a feature of the query lies ${a} samples ${n > 0 ? "earlier" : "later"} in the precedent. Aligned, the precedent is drawn ${a} samples ` +
+    `(${ms} ms) ${n > 0 ? "later (right)" : "earlier (left)"}; its samples and coordinates are unchanged.`;
+}
+// JSON with sorted keys, so that equal objects compare equal.
+function canon(v) {
+  if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}";
+  return JSON.stringify(v);
+}
+// Matched, different or unknown per field. A field one side does not record is unknown, never assumed equal or different.
+function contextRows(q, p) {
+  const rows = [], add = (field, a, b) => rows.push({ field, query: a, precedent: b,
+    status: a === undefined || b === undefined || a === null || b === null ? "unknown" : canon(a) === canon(b) ? "matched" : "different" });
+  const qr = q.recording, pr = p.recording, qm = qr.metadata || {}, pm = pr.metadata || {};
+  add("channel", qr.channel, pr.channel);
+  add("sample rate (Hz)", qr.sample_rate_hz, pr.sample_rate_hz);
+  add("unit", qr.unit, pr.unit);
+  add("calibration", qm.calibration, pm.calibration);
+  for (const k of [...new Set([...Object.keys(qm), ...Object.keys(pm)])].filter((k) => k !== "calibration").sort()) add("metadata." + k, qm[k], pm[k]);
+  const qc = q.context ? q.context.context : undefined, pc = p.context ? p.context.context : undefined;
+  for (const k of [...new Set([...Object.keys(qc || {}), ...Object.keys(pc || {})])].sort()) add("context." + k, qc && qc[k], pc && pc[k]);
+  if (!qc || !pc) add("context segment", qc ? "present" : undefined, pc ? "present" : undefined);
+  if (q.acquisition || p.acquisition) add("clock source", q.acquisition ? q.acquisition.clock_source : undefined, p.acquisition ? p.acquisition.clock_source : undefined);
+  return rows;
+}
+// UTC of a side's first and last sample with the uncertainty the server reports; unknown stays unknown.
+function timingText(t) {
+  if (!t || t.status !== "available") return `UTC unknown${t && t.reason ? ": " + t.reason : ""}.`;
+  const one = (x) => {
+    const ns = BigInt(x.utc_ns.split(".")[0]), iso = new Date(Number(ns / 1000000n)).toISOString().slice(0, -1) + String(ns % 1000000n).padStart(6, "0") + "Z";
+    const u = x.uncertainty_ns == null ? "uncertainty unknown" : `± ${(Number(x.uncertainty_ns) / 1e6).toFixed(3)} ms${x.assumes_linear_clock ? " (assumes a linear clock; not a bound)" : ""}`;
+    return `${iso} ${u}; ${x.basis}${x.extrapolated ? "; extrapolated beyond its anchors" : ""}`;
+  };
+  return `UTC first sample ${one(t.first)}. Last sample ${one(t.last)}.`;
+}
+// What is and is not known about the search's scope, from the investigation (SDK) or the context comparison.
+function scopeLines(inv, hist) {
+  const out = [];
+  if (inv) {
+    out.push(inv.coverage_status === "unknown" ? "Coverage unknown: the server cannot report which periods were searchable; unsearched periods are unknown."
+      : `Coverage of ${inv.provenance.compatible_recordings} compatible recordings (before source exclusion), samples by state: ` +
+        (Object.entries(inv.coverage_summary.samples_by_state).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(", ") || "none") + ".");
+    if (inv.evidence_states.includes("insufficient_history")) out.push("Insufficient history: too few comparable segments for one or more context values.");
+    if (inv.evidence_states.includes("no_matches_returned")) out.push("No match was returned; that is not proof of absence.");
+  } else if (hist) {
+    out.push("Coverage was not computed for this pair (a context comparison, not a waveform search); unsearched periods are unknown.");
+    out.push(hist.hist_n == null || hist.hist_n < MIN_CAL ? `Insufficient history to calibrate: ${hist.hist_n ?? 0} history segments (at least ${MIN_CAL} needed for a status).`
+      : `${hist.hist_n} history segments (${hist.status}).`);
+  } else out.push("Coverage unknown: no investigation was run for this pair.");
+  return out;
+}
+const PAIR = { q: null, p: null, lag: null, lagNote: "", t: [0, 1], data: { q: null, p: null }, side: { q: null, p: null }, inv: null, hist: null, req: 0, cursor: null };
+const pairShift = (k) => k === "p" ? lagShift(PAIR.lag, $("pairAlign").checked) : 0;
+async function openPair(q, p, from) {
+  const req = ++PAIR.req;
+  Object.assign(PAIR, { q: { ...q }, p: { ...p, collection: q.collection }, lag: null, lagNote: "", data: { q: null, p: null }, side: { q: null, p: null },
+    inv: from.inv || null, hist: from.hist || null, cursor: null });
+  $("pair").hidden = false; $("pairAlign").checked = false; $("pairAlign").disabled = true; $("pairEvidence").hidden = !PAIR.inv; $("pairExport").textContent = "";
+  $("pairTitle").textContent = p.kind === "match" ? `Side by side · query and search match ${p.rank}` : "Side by side · query segment and history occurrence";
+  $("pairLag").textContent = "Loading…"; $("pairCtx").innerHTML = ""; $("pairScope").innerHTML = "";
+  $("pair").scrollIntoView({ behavior: "smooth", block: "start" });
+  const sideOf = (s) => get("api/side", { collection: q.collection, recording: s.recording_id, start: s.start, end: s.end, ...(s.segment ? { segment: s.segment } : {}) });
+  const [sq, sp] = await Promise.all([sideOf(q), sideOf(p)]);
+  if (req !== PAIR.req) return;
+  PAIR.side = { q: sq, p: sp };
+  for (const [k, s] of [["q", sq], ["p", sp]]) Object.assign(PAIR[k], { rate: s.recording.sample_rate_hz, samples: s.recording.samples, unit: s.recording.unit });
+  if (p.kind === "match") {
+    try { PAIR.lag = (await get("api/explain", { collection: q.collection, recording: q.recording_id, start: q.start, end: q.end, match: p.recording_id, match_start: p.start })).explanation; }
+    catch (e) { PAIR.lagNote = `Scorer lag unavailable: ${e.message}`; }
+  } else PAIR.lagNote = "History occurrences are found by context values, not by waveform: there is no scorer lag. Both start at 0 s, on time axes.";
+  if (req !== PAIR.req) return;
+  $("pairAlign").disabled = !PAIR.lag;
+  pairReset();
+  renderPairInfo();
+}
+function pairReset() {
+  const len = Math.max((PAIR.q.end - PAIR.q.start) / PAIR.q.rate, (PAIR.p.end - PAIR.p.start) / PAIR.p.rate), pad = len * 0.5;
+  pairView(-pad, len + pad);
+}
+function pairView(t0, t1) {
+  const rate = Math.max(PAIR.q.rate, PAIR.p.rate), span = Math.min(Math.max(t1 - t0, 64 / rate), (PAIR_MAX_SPAN - 2) / rate), mid = (t0 + t1) / 2;
+  PAIR.t = [mid - span / 2, mid + span / 2];
+  loadPairTraces().catch(fail);
+}
+async function loadPairTraces() {
+  const req = ++PAIR.req, w = Math.round($("paneQ").clientWidth * devicePixelRatio) || 600;
+  $("pairRange").textContent = `${(PAIR.t[0] * 1000).toFixed(1)} ms – ${(PAIR.t[1] * 1000).toFixed(1)} ms (relative to each interval's start)`;
+  const one = async (k) => {
+    const s = PAIR[k], rg = paneRange(s, PAIR.t[0], PAIR.t[1], pairShift(k));
+    if (!rg) return { empty: true };
+    try { return await get("api/trace", { collection: s.collection, recording: s.recording_id, start: rg[0], end: rg[1], buckets: w }); }
+    catch (e) { return { error: e.message }; }
+  };
+  const [dq, dp] = await Promise.all([one("q"), one("p")]);
+  if (req !== PAIR.req) return;
+  PAIR.data = { q: dq, p: dp };
+  drawPair();
+}
+function drawPane(k) {
+  const canvas = k === "q" ? $("paneQ") : $("paneP"), [g, w, h] = setup(canvas, 170), top = 16, bot = h - 20;
+  const s = PAIR[k], d = PAIR.data[k], shift = pairShift(k), [t0, t1] = PAIR.t;
+  const x = (n) => PAD_L + (paneTime(s, n, shift) - t0) / (t1 - t0) * (w - PAD_L - PAD_R);
+  g.clearRect(0, 0, w, h); g.font = "11px system-ui";
+  const band = (a, b, fill) => { const xa = Math.max(PAD_L, x(a)), xb = Math.min(w - PAD_R, x(b)); if (xb > xa) { g.fillStyle = fill; g.fillRect(xa, top, xb - xa, bot - top); } return [xa, xb]; };
+  band(-1e18, 0, css("--wash")); band(s.samples, 1e18, css("--wash"));          // outside the recording
+  band(s.start, s.end, css("--sel"));                                          // the interval itself
+  for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4, xx = PAD_L + (w - PAD_L - PAD_R) * i / 4;
+    g.fillStyle = css("--muted"); g.fillText(`${(t * 1000).toFixed(1)} ms`, Math.min(xx, w - 60), h - 6); }
+  if (!d || d.empty || d.error) { g.fillStyle = css("--muted"); g.fillText(d && d.error ? d.error : d && d.empty ? "no samples of this recording in view" : "loading…", PAD_L + 4, top + 20); return; }
+  for (const [a, b] of d.unavailable) {                                         // never filled: hatched and labelled
+    const [xa, xb] = band(a, b, css("--wash"));
+    if (xb > xa) { g.save(); g.beginPath(); g.rect(xa, top, xb - xa, bot - top); g.clip(); g.strokeStyle = css("--muted"); g.lineWidth = 1;
+      for (let xx = xa - (bot - top); xx < xb; xx += 6) { g.beginPath(); g.moveTo(xx, bot); g.lineTo(xx + (bot - top), top); g.stroke(); } g.restore();
+      if (xb - xa > 70) { g.fillStyle = css("--ink-2"); g.fillText("unavailable", xa + 4, top + 12); } }
+  }
+  const vals = (d.raw || d.min.concat(d.max)).filter((v) => v !== null);
+  if (!vals.length) return;
+  let mn = Math.min(...vals), mx = Math.max(...vals); if (mn === mx) { mn -= 1; mx += 1; }
+  const y = (v) => bot - (v - mn) / (mx - mn) * (bot - top);
+  g.fillStyle = css("--muted"); g.fillText(`${fmt(mx, 2)} ${s.unit || ""}`, 4, top + 8); g.fillText(fmt(mn, 2), 4, bot);
+  g.fillStyle = css("--ink-2"); g.textAlign = "right"; g.fillText(d.raw ? "original samples" : "min/max overview (not original samples)", w - PAD_R, 11); g.textAlign = "left";
+  g.strokeStyle = k === "q" ? css("--series-1") : css("--s2"); g.lineWidth = d.raw ? 1.5 : 1; g.beginPath();
+  if (d.raw) { let pen = false; d.raw.forEach((v, i) => { if (v === null) { pen = false; return; } const xx = x(d.start + i); pen ? g.lineTo(xx, y(v)) : g.moveTo(xx, y(v)); pen = true; }); }
+  else d.offsets.forEach((o, i) => { if (d.min[i] === null) return; const xx = Math.round(x(o)) + 0.5; g.moveTo(xx, y(d.max[i])); g.lineTo(xx, Math.max(y(d.min[i]), y(d.max[i]) + 1)); });
+  g.stroke();
+  if (PAIR.cursor !== null) { const xx = PAD_L + (PAIR.cursor - t0) / (t1 - t0) * (w - PAD_L - PAD_R); g.strokeStyle = css("--ink-2"); g.beginPath(); g.moveTo(xx, top); g.lineTo(xx, bot); g.stroke(); }
+}
+function caption(k) {
+  const s = PAIR[k], side = PAIR.side[k], r = side.recording, shift = pairShift(k), rev = side.interpretation_revision;
+  return `<b>${k === "q" ? "Query" : PAIR.p.kind === "match" ? `Match ${PAIR.p.rank}` : "History occurrence"}</b> · <b>${esc(r.recording_id)}</b> · ${esc(r.channel)} · ${esc(r.unit)} · ${fmtHz(r.sample_rate_hz)}` +
+    ` · samples [${s.start.toLocaleString()}, ${s.end.toLocaleString()}) of ${r.samples.toLocaleString()}` + (shift ? ` · drawn ${shift > 0 ? "+" : "−"}${Math.abs(shift)} samples` : "") +
+    (k === "p" && PAIR.p.distance != null ? ` · distance ${fmt(PAIR.p.distance, 4)}` : "") + (k === "p" && PAIR.p.labels && PAIR.p.labels.length ? ` · its labels: ${esc(PAIR.p.labels.join(", "))}` : "") +
+    (rev != null ? ` · interpretation revision ${rev}` : "");
+}
+function paneNote(k) {
+  const d = PAIR.data[k], side = PAIR.side[k], a = side.acquisition, out = [];
+  if (d && d.unavailable && d.unavailable.length) out.push(`${d.unavailable.reduce((n, [x0, x1]) => n + x1 - x0, 0).toLocaleString()} samples in view have no stored raw samples (compacted, not written or not visible to this role): drawn as gaps, never filled.`);
+  out.push(timingText(side.timing));
+  if (a) out.push(`Acquisition ${esc(a.acquisition_id)} · clock ${esc(a.clock_source)}${a.offset_ns ? ` · offset ${(a.offset_ns / 1e6).toFixed(3)} ms` : ""}${a.offset_uncertainty_ns ? ` ± ${(a.offset_uncertainty_ns / 1e6).toFixed(3)} ms` : ""}.`);
+  if (k === "p" && PAIR.lag && PAIR.lag.match_raw_status !== "available") out.push(`The match's raw samples are ${esc(PAIR.lag.match_raw_status)}; the score came from its stored envelope.`);
+  return out.join(" ");
+}
+function drawPair() {
+  if ($("pair").hidden || !PAIR.side.q) return;
+  drawPane("q"); drawPane("p");
+  $("capQ").innerHTML = caption("q"); $("capP").innerHTML = caption("p");
+  $("noteQ").innerHTML = esc(paneNote("q")); $("noteP").innerHTML = esc(paneNote("p"));
+}
+function renderPairInfo() {
+  $("pairLag").textContent = PAIR.lag ? lagText(PAIR.lag, PAIR.q.rate) + ` Correlation ${fmt(PAIR.lag.best_correlation, 3)} at this lag, ${fmt(PAIR.lag.zero_lag_correlation, 3)} at zero lag.` : PAIR.lagNote;
+  const rows = contextRows(PAIR.side.q, PAIR.side.p), show = (v) => v === undefined || v === null ? "not recorded" : esc(valText(v));
+  $("pairCtx").innerHTML = `<table class="ctxtab"><thead><tr><th>field</th><th>query</th><th>precedent</th><th>status</th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${esc(r.field)}</td><td>${show(r.query)}</td><td>${show(r.precedent)}</td><td class="st-${r.status}">${r.status}</td></tr>`).join("") +
+    `</tbody></table><div class="note">Unknown: one side does not record the field, so it is neither assumed equal nor different. Amplitudes depend on each recording's unit and calibration.</div>`;
+  const inv = PAIR.inv && PAIR.inv.inv;
+  $("pairScope").innerHTML = `<ul>${scopeLines(inv, PAIR.hist).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` +
+    (inv ? `<div class="codes">${inv.evidence_states.map((s) => `<code>${esc(s)}</code>`).join("")}</div>` : "") +
+    `<div class="note">${PAIR.p.kind === "neighbor" ? "Similar context values, not a diagnosis: the occurrence's labels describe it, not the query." : "A similar waveform is a comparison, not a cause or a diagnosis."}</div>`;
+}
+$("pairAlign").onchange = () => loadPairTraces().catch(fail);
+$("pairClose").onclick = () => { PAIR.req++; $("pair").hidden = true; };
+const pspan = () => PAIR.t[1] - PAIR.t[0], pmid = () => (PAIR.t[0] + PAIR.t[1]) / 2;
+$("pairLeft").onclick = () => pairView(PAIR.t[0] - pspan() / 2, PAIR.t[1] - pspan() / 2);
+$("pairRight").onclick = () => pairView(PAIR.t[0] + pspan() / 2, PAIR.t[1] + pspan() / 2);
+$("pairIn").onclick = () => pairView(pmid() - pspan() / 4, pmid() + pspan() / 4);
+$("pairOut").onclick = () => pairView(pmid() - pspan(), pmid() + pspan());
+$("pairReset").onclick = () => pairReset();
+for (const k of ["q", "p"]) {
+  const c = k === "q" ? $("paneQ") : $("paneP");
+  c.addEventListener("mousemove", (ev) => {
+    if (!PAIR.side.q) return;
+    const rect = c.getBoundingClientRect(), x = ev.clientX - rect.left; if (x < PAD_L) { PAIR.cursor = null; drawPair(); return tip(ev, null); }
+    const t = PAIR.t[0] + (x - PAD_L) / (rect.width - PAD_L - PAD_R) * pspan(); PAIR.cursor = t; drawPair();
+    const at = (kk) => { const s = PAIR[kk], n = Math.floor(s.start - pairShift(kk) + t * s.rate); const d = PAIR.data[kk];
+      let v = ""; if (d && d.raw) { const i = n - d.start; v = i >= 0 && i < d.raw.length ? (d.raw[i] === null ? " · unavailable" : ` · ${fmt(d.raw[i])} ${esc(s.unit || "")}`) : ""; }
+      return n < 0 || n >= s.samples ? "outside the recording" : `sample ${n.toLocaleString()}${v}`; };
+    tip(ev, `${(t * 1000).toFixed(2)} ms <span class="k">relative</span><br><span class="k">query</span> ${at("q")}<br><span class="k">precedent</span> ${at("p")}`);
+  });
+  c.addEventListener("mouseleave", (ev) => { PAIR.cursor = null; drawPair(); tip(ev, null); });
+}
+$("pairEvidence").onclick = async () => {
+  const src = PAIR.inv; if (!src) return;
+  $("pairExport").textContent = "Exporting…";
+  try {
+    const r = await get("api/evidence", src.params), save = (name, text, type) => { const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+    save("manifest.json", r.manifest, "application/json"); save("report.html", r.report, "text/html");
+    $("pairExport").innerHTML = `Saved manifest.json and report.html (reference only: digests, no samples). Put both in a new folder and check it with <code>morletdb.verify_evidence(folder, expected_manifest_sha256=…)</code>. Manifest SHA-256 <code>${esc(r.manifest_sha256)}</code>; keep it elsewhere. A fresh snapshot: it can differ from the list above after new data.`;
+  } catch (e) { $("pairExport").textContent = e.message; }
+};
 
 // Label entry (only when the server runs with --allow-labels).
 const TOKEN = document.querySelector('meta[name="morlet-write"]').content;

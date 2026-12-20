@@ -5,13 +5,15 @@ commands and paths still say "viewer"; in Docker with demo data: [examples/studi
 
 ![The spectrum of a bearing with an outer-race defect: the comb of outer-race harmonics lines up with the fault-frequency markers computed from shaft speed and bearing geometry.](../../assets/screenshots/studio-spectrum.jpg)
 
-A local, read-only web page for looking at recordings the way the context workflow
+A local web page, read-only by default, for looking at recordings the way the context workflow
 sees them:
 - the waveform, with zoom, pan and min/max per pixel computed in the database;
 - context, segment and label lanes;
 - a click on a segment compares it with history (`morlet_compare_summary` and
   per-value `morlet_compare_to_history`);
-- a selected window searches for similar windows (`morlet_search_envelope_interval`);
+- a selected window runs an investigation (the Python SDK's `Client.investigate`, as the MCP server does): similar
+  stored windows with coverage and evidence states. A match or a similar occurrence opens
+  [side by side](#side-by-side-574) with the query;
 - per value, where the segment sits in its history (dots: history, bar: this
   segment), and similar other occurrences of the context
   (`morlet_history_neighbors`) with their labels; click one to open it. They are
@@ -59,13 +61,59 @@ Under the waveform, tabs analyse the selection, or the visible range without one
   scale in dB or linear, with the time and frequency of each cell on hover.
 - **Indicators** (`morlet_interval_indicators`): RMS, peak, peak-to-peak, crest factor, kurtosis, skewness, mean, and
   the RMS in frequency bands you give (for example `10-1000, 1000-5000`).
-- **Compare with history** and **Similar windows**: as before.
+- **Compare with history** and **Similar windows**: as before; [side by side](#side-by-side-574) below.
 
 The spectrum states its segment, averaging, window, resolution and unit; the spectrogram its segment, window and
 resolution; the indicators their band segment. Against a database
 before SQL 0.3.19 the tabs say so and the rest of the viewer works as before.
 
 ![A spectrogram of the spindle demo: tooth-passing lines per program block and, in block N20, chatter at 870 Hz.](../../assets/screenshots/studio-spectrogram.jpg)
+
+## Side by side (#574)
+
+**Find similar** on a selection of at least 512 samples runs an investigation through the Python SDK
+([`Client.investigate`](../../docs/python-sdk.md), the result the MCP server returns too), in one read-only snapshot. The
+selection snaps to a stored window size (a power of two from 512 to 32,768 samples). With a selected segment that holds the
+selection, the investigation also compares its context with history. The tab lists the matches with their recording and
+original sample interval, the evidence states (`unsearched_ranges`, `coverage_unknown`, `insufficient_history`, ...) and
+the SDK's notes. Without the SDK it falls back to the plain search and says so.
+
+**Side by side** on a match (or on an occurrence in **Compare with history**) opens the query and that precedent next
+to each other:
+
+- **Own coordinates.** Each pane names its recording, channel, unit, rate and its zero-based, half-open sample interval
+  `[start, end)` in that recording. The hover shows the sample number under the cursor in both panes.
+- **Linked zoom on a time axis.** Both panes share one relative time axis (0 s is the start of each interval) and zoom and
+  pan together. Recordings with different sample rates line up in seconds, not by sample index.
+- **Scorer lag, as a display offset.** For a search match the page asks the SDK for the scorer's explanation
+  (`Client.explain_match`, the search's `max_lag_fraction`) and shows the winning lag with its sign: a positive lag pairs
+  query sample *t* + lag with precedent sample *t*, so a feature of the query lies that many samples earlier in the
+  precedent ([search contract](../../docs/search-contract.md)). It is no finer than one envelope step (10 samples).
+  **Align by scorer lag** shifts the precedent's drawing by the lag; its samples and coordinates stay as stored. History
+  occurrences are found by context values, not by waveform, so they have no lag.
+- **Original samples or overview.** A pane draws original samples when they fit its width, else the min/max of each
+  pixel's samples, labelled "min/max overview (not original samples)".
+- **Unavailable samples.** Ranges whose raw chunks are not stored (compacted by episodic memory, or not visible to this
+  role) are hatched and labelled "unavailable", never filled or interpolated; the pane says how many samples in view are
+  missing. Outside the recording the pane is shaded.
+- **Context comparison.** A table marks each field matched, different or unknown: channel, sample rate, unit,
+  calibration (`metadata.calibration`), every other metadata key, the context of the segment around each interval and,
+  in an acquisition, the clock source. A field that one side does not record is unknown, not assumed equal.
+- **Coverage and timing.** The coverage the investigation reports (samples per state of the compatible recordings, or
+  "coverage unknown"), insufficient history and its evidence states. Per pane: the UTC time of the first and last
+  sample with the uncertainty the server reports (`morlet_sample_utc`: anchors or start + rate, extrapolation, linear
+  clock assumption), or "UTC unknown" with the reason; and an acquisition channel's clock source, offset and offset
+  uncertainty. The demo recordings have no time axis, so their UTC is unknown; their current channel shows its
+  +2 ms ± 1 ms clock offset.
+- **Export evidence.** For a pair from an investigation, the page asks the server for the SDK's evidence bundle
+  (`Client.export_evidence`, reference only: SHA-256 digests of every interval, no samples) and saves `manifest.json` and
+  `report.html`. Put both into a new folder to check them with `morletdb.verify_evidence(folder,
+  expected_manifest_sha256=...)`, using the manifest digest the page shows. The export is a fresh snapshot and can differ
+  from the list on the page after new data. The server writes nothing; the browser saves the files.
+
+Matches and occurrences are comparisons, not diagnoses: a precedent's labels describe that occurrence, not the query.
+The investigation needs the Python SDK: installed (`python -m pip install ./sdk/python`), or this checkout's
+`sdk/python/src`, which the viewer finds by itself; the Studio image includes it.
 
 **Fleet** lists every collection the role can read, with recordings, channels, duration and the highest sample
 rate. Click a collection to explore it.
@@ -102,7 +150,8 @@ DATABASE_URL=postgresql://... python tools/viewer/viewer.py --allow-labels
 - **Read-only by default.** Every reading session starts with
   `default_transaction_read_only=on` and a 20 s statement timeout. Without
   `--allow-labels` the server writes nothing to the database. The only other POST is
-  the optional assistant, which reads through the same read-only sessions.
+  the optional assistant, which reads through the same read-only sessions. Investigations, explanations and evidence
+  exports run in those sessions too, in one read-only REPEATABLE READ snapshot, under the same role.
 - **Guarded writes.** With `--allow-labels`, a write must carry a random token
   generated for this run. Only the served page knows it, and sends it as a custom
   header. A write must also be JSON, at most 10 kB, and come from this server's
