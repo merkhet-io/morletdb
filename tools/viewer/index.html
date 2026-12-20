@@ -606,7 +606,14 @@ $("similar").onclick = async () => {
   const pairBtn = (k) => `<td><button data-pair="${k}" title="Open this match next to the query">Side by side</button></td>`;
   // a result that arrives after another search started, or after another recording was selected, is dropped
   const gen = ++st.invGen;
-  const stale = () => gen !== st.invGen || !st.rec || !st.coll || st.rec.recording_id !== p.recording || st.coll.name !== p.collection;
+  // When the recording changed but no newer search started, the pane still says "Searching…": say what happened
+  // instead (a newer search owns the pane and is left alone).
+  const stale = () => {
+    if (gen !== st.invGen) return true;
+    if (st.rec && st.coll && st.rec.recording_id === p.recording && st.coll.name === p.collection) return false;
+    $("similarOut").innerHTML = '<span class="empty">The recording changed while searching: select a window and “Find similar” again.</span>';
+    return true;
+  };
   st.inv = null;
   try {
     const r = await get("api/investigate", p), inv = r.investigation, ms = inv.search.matches;
