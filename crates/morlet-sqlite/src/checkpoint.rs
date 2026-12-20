@@ -15,10 +15,11 @@
 //! outlasted the append connection's busy timeout and an append failed with "database is locked" (Pi run 2). So
 //! this thread never holds a lock a writer waits for: once its PASSIVE has left at most [`CATCH_UP_FRAMES`] frames
 //! (1 MiB), it raises a flag, and the append connection, just before its next write transaction, copies the frames
-//! left itself ([`Checkpointer::finish_on_writer`]). The writer waits for no lock (it is the only writer), the copy
-//! is at most about 1 MiB plus what was committed since the flag, never the coming append's own frames, and the
-//! write transaction that follows starts the WAL over. A reader still holding an older snapshot can stop the copy
-//! short; the WAL then starts over at a later append. Both still compete for the storage's I/O: on a busy device an
+//! left itself ([`Checkpointer::finish_on_writer`]). PASSIVE waits for no lock, the copy is at most about 1 MiB plus
+//! what was committed since the flag, never the coming append's own frames, and with a single writer the write
+//! transaction that follows starts the WAL over. A reader still holding an older snapshot can stop the copy short,
+//! and another writer (a second `Store` on the same file) can commit between the copy and the transaction; the WAL
+//! then starts over at a later append. Both still compete for the storage's I/O: on a busy device an
 //! append can wait behind the checkpoint's writes (#705).
 
 use rusqlite::Connection;
