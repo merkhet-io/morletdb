@@ -212,32 +212,37 @@ PostgreSQL. From C: `morlet_sqlite_create_capture_series`, `morlet_sqlite_append
   statistics equal pg_morlet's bit for bit (`crates/morlet-sqlite/tests/cross/cross_pg.py`: 293 chunks, 200
   intervals, 0 differences).
 
-## Known limitation: appends stall on slow storage (#705)
+## Slow storage: checkpoints off the append path, occasional stalls remain (#705)
 
-On a device with slow storage, such as a Raspberry Pi on its SD card, appends do not take a steady time:
-- Most appends take tens of milliseconds, but some stall for seconds, when SQLite copies the write-ahead log into
-  the file (a checkpoint) inside an append.
-- Once the file approaches the device's RAM size, stalls of ten seconds and more are common, and throughput drops
-  several-fold.
+SQLite copies the write-ahead log into the file in checkpoints. By default the append that takes the log past a
+threshold does that copy itself, and on slow storage, such as a Raspberry Pi's SD card, that append then stalls for
+seconds. Since the next release a file opened by the embedded edition has its own background thread for this
+(`morlet-checkpoint`, with its own connection):
+- it copies the log once it passes 32 MiB, without ever blocking an append;
+- once only a few frames are left, the next append copies the rest right after its commit, so the log starts over
+  instead of growing;
+- the append connection keeps SQLite's own automatic checkpoint at 256 MiB as a safety net.
 
-The storage receives several times more bytes than the file grows by, which also matters for flash wear. The stalls
-lose nothing and the guarantees above hold unchanged: with the default `synchronous=FULL` an acknowledged append
-survives a power loss; with `durability="normal"` the newest appends may be lost on a power loss, as with any file.
+The durability guarantees above are unchanged: a checkpoint only copies committed log frames, and recovery replays
+the log either way. With the default `synchronous=FULL` an acknowledged append survives a power loss; with
+`durability="normal"` the newest appends may be lost on a power loss, as with any file.
 
 **Development measurement** (not a frozen study; #705). Raspberry Pi 3B+ with 1 GB RAM, SD card, 5,000 triggered
-captures with `durability="normal"`:
-- p95 append time above 1 s from the first captures on;
-- about 0.6 captures/s once the file passed about 500 MB;
-- about 1 MB written to the card per 170 KB of file growth.
+captures with `durability="normal"`, one same-session pair against the previous behaviour:
 
-Moving the checkpoint to a background thread cut the typical append to about 60 ms below about 460 MB, but changed
-nothing near RAM size, so it is not in this release.
+| | background checkpoint | previous (checkpoint inside an append) |
+|---|---:|---:|
+| total time for 5,000 captures | 1,980 s | 4,211 s |
+| captures/s, captures 2,500–5,000 (file 425–845 MB) | 2.2 | 0.85 |
+| append p95, captures 2,500–5,000 | 0.49 s | 4.6 s |
+| longest single append | 54 s | 52 s |
 
-Until #705 is fixed, on such devices:
+So throughput and typical append times improve, but **single appends can still stall for tens of seconds** once the
+file approaches the device's RAM size: the card is then busy with the checkpoint's writes and with reading back pages
+that no longer fit in memory, and an append's own write waits behind them. On such devices:
 - **Keep the file small with a retention policy** (above), for example `max_count` per capture series or `max_bytes`,
   so that it stays well below the device's RAM.
-- **Do not rely on a bound for a single append's time.** Buffer in the caller, and expect occasional stalls of
-  seconds.
+- **Do not rely on a bound for a single append's time.** Buffer in the caller, and expect occasional stalls.
 - **Prefer storage that is faster than an SD card** (a USB SSD) for files that must grow large.
 
 ## File format
