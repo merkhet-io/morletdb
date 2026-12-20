@@ -218,9 +218,11 @@ SQLite copies the write-ahead log into the file in checkpoints. By default the a
 threshold does that copy itself, and on slow storage, such as a Raspberry Pi's SD card, that append then stalls for
 seconds. Since the next release a file opened by the embedded edition has its own background thread for this
 (`morlet-checkpoint`, with its own connection):
-- it copies the log once it passes 32 MiB, without ever blocking an append;
-- once only a few frames are left, the next append copies the rest right after its commit, so the log starts over
-  instead of growing;
+- it copies the log once it passes 32 MiB, and holds no lock an append waits for (both still share the storage, so
+  on a busy device an append's write can wait behind the checkpoint's writes);
+- once at most 1 MiB (256 pages) is left, the next append copies the rest just before its write transaction, so that
+  transaction starts the log over instead of letting it grow; a reader still on an older snapshot can stop that copy
+  short, and the log then starts over at a later append;
 - the append connection keeps SQLite's own automatic checkpoint at 256 MiB as a safety net.
 
 The durability guarantees above are unchanged: a checkpoint only copies committed log frames, and recovery replays
@@ -228,7 +230,9 @@ the log either way. With the default `synchronous=FULL` an acknowledged append s
 `durability="normal"` the newest appends may be lost on a power loss, as with any file.
 
 **Development measurement** (not a frozen study; #705). Raspberry Pi 3B+ with 1 GB RAM, SD card, 5,000 triggered
-captures with `durability="normal"`, one same-session pair against the previous behaviour:
+captures with `durability="normal"` (not the default `synchronous=FULL`), one same-session pair against the previous
+behaviour. The measured revision copied the rest right after an append's commit rather than before the next one;
+the version here copies less on the append path and was not measured separately.
 
 | | background checkpoint | previous (checkpoint inside an append) |
 |---|---:|---:|
@@ -238,8 +242,9 @@ captures with `durability="normal"`, one same-session pair against the previous 
 | longest single append | 54 s | 52 s |
 
 So throughput and typical append times improve, but **single appends can still stall for tens of seconds** once the
-file approaches the device's RAM size: the card is then busy with the checkpoint's writes and with reading back pages
-that no longer fit in memory, and an append's own write waits behind them. On such devices:
+file approaches the device's RAM size. Only the timings were measured; the likely cause is that the card is then
+busy with the checkpoint's writes and with reading back pages that no longer fit in memory, and an append's own
+write waits behind them. On such devices:
 - **Keep the file small with a retention policy** (above), for example `max_count` per capture series or `max_bytes`,
   so that it stays well below the device's RAM.
 - **Do not rely on a bound for a single append's time.** Buffer in the caller, and expect occasional stalls.

@@ -595,6 +595,7 @@ impl Store {
         if let Some(g) = &guard {
             check_space(&self.conn, g, payload)?;
         }
+        self.before_append();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -666,7 +667,6 @@ impl Store {
             ],
         )?;
         tx.commit()?;
-        self.after_append();
         Ok(true)
     }
 
@@ -865,6 +865,7 @@ impl Store {
             self.make_room(chunks_bound(recording_id, lengths))?;
         }
         let guard = self.guard()?;
+        self.before_append();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -877,12 +878,14 @@ impl Store {
             lengths,
         )?;
         tx.commit()?;
-        self.after_append();
         Ok(end)
     }
 
-    /// After an append's commit: finishes a background checkpoint that has nearly caught up (#705).
-    fn after_append(&self) {
+    /// Before an append's write transaction: finishes a background checkpoint that has nearly caught up (#705), so
+    /// that this transaction starts the WAL over. Run before, not after, the commit, so that it never copies the
+    /// append's own frames: only the at most `CATCH_UP_FRAMES` the background pass left, plus what was committed
+    /// since.
+    fn before_append(&self) {
         if let Some(ck) = &self.checkpointer {
             ck.finish_on_writer(&self.conn);
         }

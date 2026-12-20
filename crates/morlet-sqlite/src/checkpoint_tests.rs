@@ -10,16 +10,6 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
-fn wal_frames_left(s: &Store) -> (i64, i64) {
-    // (frames in the WAL, frames already in the database file); PASSIVE checkpoints nothing new while the
-    // checkpointer has caught up, and this reads both counts
-    s.conn
-        .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
-            Ok((r.get(1)?, r.get(2)?))
-        })
-        .unwrap()
-}
-
 /// Noise that does not compress, so the WAL grows quickly.
 fn noise(n: usize, seed: &mut u64) -> Vec<f64> {
     (0..n)
@@ -63,14 +53,13 @@ fn appends_leave_checkpoints_to_the_background_thread() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(ck.checkpoints() > 0, "the background thread checkpointed");
-    // and nothing is left behind: every WAL frame is in the database file
+    // and the background thread itself leaves nothing behind once the appends stop: its own pass reports every
+    // WAL frame in the database file (read from the thread, not from a checkpoint run here)
     let t = Instant::now();
-    let mut left = wal_frames_left(&s);
-    while left.0 != left.1 && t.elapsed() < Duration::from_secs(10) {
+    while ck.frames_left() != 0 && t.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(50));
-        left = wal_frames_left(&s);
     }
-    assert_eq!(left.0, left.1);
+    assert_eq!(ck.frames_left(), 0);
     let first = s.read("r", 0, 20_000).unwrap();
     let mut seed = 705;
     assert_eq!(first, noise(20_000, &mut seed));
@@ -115,22 +104,31 @@ fn continuous_appends_restart_the_wal_without_blocking() {
     s.start_checkpointer(&path, 256 << 10).unwrap();
     s.create_recording("r", 1000.0, "x", "V", 1.0, "{}")
         .unwrap();
-    // a reader on its own connection, reading over and over while the appends run
+    let mut seed = 7050;
+    let mut at = s.append("r", 0, &noise(8192, &mut seed), 4096).unwrap();
+    // a reader on its own connection, reading the first samples over and over while the appends run
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // stops the reader also when an assertion below panics, so that no thread keeps reading after this test
+    struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let stopper = Stop(stop.clone());
     let reader = {
         let (path, stop) = (path.clone(), stop.clone());
         std::thread::spawn(move || {
             let r = Store::open(&path).unwrap();
             let mut reads = 0u64;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                r.read("r", 0, 1000).ok();
+                r.read("r", 0, 1000).expect("no read fails");
                 reads += 1;
             }
             reads
         })
     };
-    let mut seed = 7050;
-    let (mut at, mut shrank, mut was, mut max_wal) = (0, 0, 0, 0);
+    let (mut shrank, mut was, mut max_wal) = (0, 0, 0);
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(4) {
         let x = noise(8192, &mut seed);
@@ -141,8 +139,8 @@ fn continuous_appends_restart_the_wal_without_blocking() {
         }
         (was, max_wal) = (now, max_wal.max(now));
     }
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(reader.join().unwrap() > 0);
+    drop(stopper);
+    assert!(reader.join().expect("the reader never failed") > 0);
     let ck = s.checkpointer.as_ref().unwrap();
     assert!(
         shrank > 0,
