@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Embedded edition (#705): WAL checkpoints run on a background thread with its own connection, which holds no lock
+  an append waits for; once at most 1 MiB is left, the append connection copies the rest just before its next write
+  transaction, so that the write-ahead log starts over (a reader on an older snapshot can delay that). On a Raspberry
+  Pi 3B+ with an SD card and `durability="normal"`, 5,000 triggered captures took 1,980 s instead of 4,211 s and the
+  append p95 above 425 MB fell from 4.6 s to 0.49 s (one development measurement, of a revision that copied the rest
+  right after the commit); single appends can still stall for tens of seconds once the file approaches the device's
+  RAM size. Durability is unchanged.
+
 ## 0.4.0-beta.11
 
 **The eleventh beta: correctness fixes for probe search and captures, and TsFile import.** SQL version 0.3.22, with
