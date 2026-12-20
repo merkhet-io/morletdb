@@ -50,7 +50,7 @@ ENVELOPE_WINDOWS = (512, 1024, 2048, 4096, 8192, 16384, 32768)
 PUBLIC = ("name", "context", "envelopes", "acquisitions")
 SCORE_VALUES = ["duration_s", "std", "crest", "kurtosis"]   # evaluated default (C2, C3)
 LEVEL_VALUES = ["p75"]                                      # level signals such as current (C1)
-SNAPSHOT_PATHS = ("/api/investigate", "/api/evidence")
+SNAPSHOT_PATHS = ("/api/investigate", "/api/evidence", "/api/explain")
 SEARCH_MAX_LAG_FRACTION = 0.075   # the SDK's default: an explanation must use its search's value
 INVESTIGATION_TOP_K = 10
 INVESTIGATION_TIMEOUT_MS = 15000  # inside the sessions' 20 s statement timeout
@@ -218,8 +218,12 @@ def sdk_call(morletdb, fn):
 
 
 def investigation_args(q: dict, arg, samples: int):
-    """The query window of an investigation, snapped like Find similar to a stored window size, and its options."""
-    window = snap_window(arg("start", int), arg("end", int), samples)
+    """The query window of an investigation, snapped like Find similar to a stored window size, and its options. A
+    selection outside the recording is refused, never clamped to a different window."""
+    start, end = arg("start", int), arg("end", int)
+    if not 0 <= start < end <= samples:
+        raise ValueError("the selection must lie inside the recording")
+    window = snap_window(start, end, samples)
     if window is None:
         raise ValueError("select at least 512 samples")
     seg = q.get("segment", [""])[0]
@@ -534,7 +538,12 @@ def side(conn, coll, meta, start: int, end: int, segment: str):
     def has(signature):
         return conn.execute("SELECT to_regprocedure(%s) IS NOT NULL AS ok", (signature,)).fetchone()["ok"]
 
-    if has("public.morlet_interpretation_revisions(regclass,text[])"):
+    # Only where the server reports none rather than too few when row policies could hide revisions (SQL 0.3.18,
+    # #608; 0.3.16 and 0.3.17 could undercount) and this role may execute both functions, as in the SDK
+    if has("public.morlet_interpretation_history_complete(regclass)") and conn.execute(
+            "SELECT has_function_privilege('public.morlet_interpretation_revisions(regclass,text[])','EXECUTE') "
+            "AND has_function_privilege('public.morlet_interpretation_history_complete(regclass)','EXECUTE') AS ok"
+    ).fetchone()["ok"]:
         try:
             with conn.transaction():
                 r = conn.execute("SELECT revision FROM public.morlet_interpretation_revisions(%s::regclass, %s::text[])",

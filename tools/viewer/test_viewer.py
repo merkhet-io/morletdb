@@ -69,7 +69,10 @@ class Helpers(unittest.TestCase):
         self.assertEqual(viewer.investigation_args(q, arg(q), 100_000), ((1452, 5548), 17, 20))
         q = {"start": ["0"], "end": ["600"]}
         self.assertEqual(viewer.investigation_args(q, arg(q), 100_000), ((44, 556), None, 5))
-        for bad in ({"start": ["0"], "end": ["400"]}, {"start": ["0"], "end": ["4096"], "min_history": ["0"]}):
+        # a selection outside the recording is refused, never clamped to another window (#733 review)
+        for bad in ({"start": ["0"], "end": ["400"]}, {"start": ["0"], "end": ["4096"], "min_history": ["0"]},
+                    {"start": ["-100"], "end": ["600"]}, {"start": ["99500"], "end": ["100600"]},
+                    {"start": ["6000"], "end": ["1000"]}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 viewer.investigation_args(bad, arg(bad), 100_000)
 

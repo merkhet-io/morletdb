@@ -289,7 +289,7 @@ header .ai { background: rgba(255,255,255,0.10); color: var(--bar-ink); border-c
 const $ = (id) => document.getElementById(id);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const SLOTS = ["--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
-const st = { coll: null, colls: [], recs: [], rec: null, view: [0, 0], data: null, ctx: null, sel: null, seg: null, drag: null, req: 0, pick: 0, acq: null, sib: [] };
+const st = { invGen: 0, coll: null, colls: [], recs: [], rec: null, view: [0, 0], data: null, ctx: null, sel: null, seg: null, drag: null, req: 0, pick: 0, acq: null, sib: [] };
 
 // The API's base: empty (relative to the page) unless the server runs under a base path, which it then gives here
 // absolutely, so the page works whether or not the proxy strips the prefix and whether or not the URL ends in "/".
@@ -604,8 +604,13 @@ $("similar").onclick = async () => {
   if (seg && seg.start_sample <= st.sel[0] && st.sel[1] <= seg.end_sample) p.segment = seg.segment_id;
   const head = (w) => `<div class="l" style="color:var(--muted);margin-bottom:6px">query window ${fmtT(w[0])} – ${fmtT(w[1])} · samples [${w[0].toLocaleString()}, ${w[1].toLocaleString()}) · ${(w[1] - w[0]).toLocaleString()} samples</div>`;
   const pairBtn = (k) => `<td><button data-pair="${k}" title="Open this match next to the query">Side by side</button></td>`;
+  // a result that arrives after another search started, or after another recording was selected, is dropped
+  const gen = ++st.invGen;
+  const stale = () => gen !== st.invGen || !st.rec || !st.coll || st.rec.recording_id !== p.recording || st.coll.name !== p.collection;
+  st.inv = null;
   try {
     const r = await get("api/investigate", p), inv = r.investigation, ms = inv.search.matches;
+    if (stale()) return;
     st.inv = { params: p, window: r.window, inv };
     $("similarOut").innerHTML = head(r.window) + `<div class="codes">${inv.evidence_states.map((s) => `<code>${esc(s)}</code>`).join("")}</div>` +
       (ms.length ? `<table><thead><tr><th>rank</th><th>recording</th><th>samples</th><th>distance</th><th></th></tr></thead><tbody>` +
@@ -614,15 +619,17 @@ $("similar").onclick = async () => {
       `<ul class="note">${inv.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` +
       `<div class="note">${esc(inv.search.mode)} search over ${inv.provenance.compatible_recordings} compatible recordings, one read-only snapshot (the SDK's <code>investigate</code>, as in the MCP server). A similar waveform is a comparison, not a diagnosis.</div>`;
   } catch (e) {
+    if (stale()) return;
     if (e.code !== "sdk_unavailable") { $("similarOut").innerHTML = `<span class="empty">${esc(e.message)}</span>`; return; }
     try {   // without the SDK: the plain envelope search, without coverage or evidence states
       const r = await get("api/similar", p);
+      if (stale()) return;
       st.inv = { params: p, window: r.window, inv: null, hits: r.hits };
       $("similarOut").innerHTML = head(r.window) + `<div class="note" style="margin-bottom:6px">${esc(e.message)}. Showing the plain search: no coverage or evidence states.</div>` +
         (r.hits.length ? `<table><thead><tr><th>recording</th><th>start</th><th>distance</th><th></th></tr></thead><tbody>` +
           r.hits.map((h, k) => `<tr class="hit" data-r="${esc(h.recording_id)}" data-s="${h.start_sample}" data-e="${h.end_sample}"><td>${esc(h.recording_id)}</td><td>${h.start_sample.toLocaleString()}</td><td>${fmt(h.distance, 4)}</td>${pairBtn(k)}</tr>`).join("") +
           "</tbody></table>" : '<span class="empty">No comparable windows (same rate, channel, unit and window size, envelopes built).</span>');
-    } catch (e2) { $("similarOut").innerHTML = `<span class="empty">${esc(e2.message)}</span>`; }
+    } catch (e2) { if (!stale()) $("similarOut").innerHTML = `<span class="empty">${esc(e2.message)}</span>`; }
   }
 };
 $("similarOut").onclick = (ev) => {
@@ -711,11 +718,12 @@ function scopeLines(inv, hist) {
   } else out.push("Coverage unknown: no investigation was run for this pair.");
   return out;
 }
-const PAIR = { q: null, p: null, lag: null, lagNote: "", t: [0, 1], data: { q: null, p: null }, side: { q: null, p: null }, inv: null, hist: null, req: 0, cursor: null };
+const PAIR = { ready: false, q: null, p: null, lag: null, lagNote: "", t: [0, 1], data: { q: null, p: null }, side: { q: null, p: null }, inv: null, hist: null, req: 0, cursor: null };
 const pairShift = (k) => k === "p" ? lagShift(PAIR.lag, $("pairAlign").checked) : 0;
 async function openPair(q, p, from) {
   const req = ++PAIR.req;
-  Object.assign(PAIR, { q: { ...q }, p: { ...p, collection: q.collection }, lag: null, lagNote: "", data: { q: null, p: null }, side: { q: null, p: null },
+  // until both sides and the lag are loaded, zoom and reset do nothing (their requests would cancel this one)
+  Object.assign(PAIR, { ready: false, q: { ...q }, p: { ...p, collection: q.collection }, lag: null, lagNote: "", data: { q: null, p: null }, side: { q: null, p: null },
     inv: from.inv || null, hist: from.hist || null, cursor: null });
   $("pair").hidden = false; $("pairAlign").checked = false; $("pairAlign").disabled = true; $("pairEvidence").hidden = !PAIR.inv; $("pairExport").textContent = "";
   $("pairTitle").textContent = p.kind === "match" ? `Side by side · query and search match ${p.rank}` : "Side by side · query segment and history occurrence";
@@ -732,19 +740,23 @@ async function openPair(q, p, from) {
   } else PAIR.lagNote = "History occurrences are found by context values, not by waveform: there is no scorer lag. Both start at 0 s, on time axes.";
   if (req !== PAIR.req) return;
   $("pairAlign").disabled = !PAIR.lag;
+  PAIR.ready = true;
   pairReset();
   renderPairInfo();
 }
 function pairReset() {
+  if (!PAIR.ready) return;
   const len = Math.max((PAIR.q.end - PAIR.q.start) / PAIR.q.rate, (PAIR.p.end - PAIR.p.start) / PAIR.p.rate), pad = len * 0.5;
   pairView(-pad, len + pad);
 }
 function pairView(t0, t1) {
+  if (!PAIR.ready) return;
   const rate = Math.max(PAIR.q.rate, PAIR.p.rate), span = Math.min(Math.max(t1 - t0, 64 / rate), (PAIR_MAX_SPAN - 2) / rate), mid = (t0 + t1) / 2;
   PAIR.t = [mid - span / 2, mid + span / 2];
   loadPairTraces().catch(fail);
 }
 async function loadPairTraces() {
+  if (!PAIR.ready) return;
   const req = ++PAIR.req, w = Math.round($("paneQ").clientWidth * devicePixelRatio) || 600;
   $("pairRange").textContent = `${(PAIR.t[0] * 1000).toFixed(1)} ms – ${(PAIR.t[1] * 1000).toFixed(1)} ms (relative to each interval's start)`;
   const one = async (k) => {
@@ -798,8 +810,8 @@ function paneNote(k) {
   const d = PAIR.data[k], side = PAIR.side[k], a = side.acquisition, out = [];
   if (d && d.unavailable && d.unavailable.length) out.push(`${d.unavailable.reduce((n, [x0, x1]) => n + x1 - x0, 0).toLocaleString()} samples in view have no stored raw samples (compacted, not written or not visible to this role): drawn as gaps, never filled.`);
   out.push(timingText(side.timing));
-  if (a) out.push(`Acquisition ${esc(a.acquisition_id)} · clock ${esc(a.clock_source)}${a.offset_ns ? ` · offset ${(a.offset_ns / 1e6).toFixed(3)} ms` : ""}${a.offset_uncertainty_ns ? ` ± ${(a.offset_uncertainty_ns / 1e6).toFixed(3)} ms` : ""}.`);
-  if (k === "p" && PAIR.lag && PAIR.lag.match_raw_status !== "available") out.push(`The match's raw samples are ${esc(PAIR.lag.match_raw_status)}; the score came from its stored envelope.`);
+  if (a) out.push(`Acquisition ${a.acquisition_id} · clock ${a.clock_source}${a.offset_ns ? ` · offset ${(a.offset_ns / 1e6).toFixed(3)} ms` : ""}${a.offset_uncertainty_ns ? ` ± ${(a.offset_uncertainty_ns / 1e6).toFixed(3)} ms` : ""}.`);
+  if (k === "p" && PAIR.lag && PAIR.lag.match_raw_status !== "available") out.push(`The match's raw samples are ${PAIR.lag.match_raw_status}; the score came from its stored envelope.`);
   return out.join(" ");
 }
 function drawPair() {
