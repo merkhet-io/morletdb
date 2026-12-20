@@ -233,8 +233,9 @@ unreadable query samples or invalid context segments raise instead of silently d
 
 `to_dict()` is JSON-compatible and maps non-finite diagnostic numbers to `None`; `to_json()` returns it as
 compact JSON, the encoding measured against `max_output_bytes`, serialized from the current fields. It captures observations
-but does not freeze source samples, preserve deleted evidence or provide content hashes. Viewer/MCP
-adoption of this shared API and archival report export are follow-up work.
+but does not freeze source samples, preserve deleted evidence or provide content hashes. The MCP server and
+[MorletDB Studio](../tools/viewer/README.md#side-by-side-574)'s side-by-side view present this result as it is; evidence
+bundles (below) add content hashes and a static report.
 
 ## The recording model, as the SDK exposes it
 

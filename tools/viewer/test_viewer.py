@@ -44,6 +44,57 @@ class Helpers(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 viewer.spectral_args(bad, arg(bad))
 
+    def test_stored_ranges_and_gaps(self):
+        # chunks [0,100) [100,200) [300,400) [350,500): merged where they touch or overlap, clipped to the request
+        avail = viewer.merge_ranges([(300, 400), (0, 100), (100, 200), (350, 500)], 50, 450)
+        self.assertEqual(avail, [[50, 200], [300, 450]])
+        self.assertEqual(viewer.gaps(avail, 50, 450), [[200, 300]])
+        self.assertEqual(viewer.gaps([], 0, 10), [[0, 10]])                     # nothing stored: all unavailable
+        self.assertEqual(viewer.gaps([[0, 10]], 0, 10), [])
+        self.assertEqual(viewer.merge_ranges([(0, 5)], 10, 20), [])
+
+    def test_buckets_never_fill_unavailable_samples(self):
+        x = np.array([-0.0, 2.0, -3.0, 4.0])
+        offsets, lo, hi = viewer.buckets_with_gaps(100, 112, [(100, x[:2]), (108, x[2:])], 6)
+        self.assertEqual(offsets, [0, 2, 4, 6, 8, 10])
+        self.assertEqual(lo, [-0.0, None, None, None, -3.0, None])             # [102,108) and [110,112) are gaps
+        self.assertEqual(hi, [2.0, None, None, None, 4.0, None])
+        self.assertTrue(np.signbit(lo[0]))                                      # signed zero is kept
+        # one stored sample in a bucket is enough for its min and max
+        self.assertEqual(viewer.buckets_with_gaps(0, 4, [(3, np.array([7.0]))], 2)[1:], ([None, 7.0], [None, 7.0]))
+
+    def test_investigation_window_and_options_are_validated(self):
+        arg = lambda q: (lambda n, cast=str, d=None: cast(q.get(n, [d])[0]))       # noqa: E731
+        q = {"start": ["1000"], "end": ["6000"], "segment": ["17"], "min_history": ["20"]}
+        self.assertEqual(viewer.investigation_args(q, arg(q), 100_000), ((1452, 5548), 17, 20))
+        q = {"start": ["0"], "end": ["600"]}
+        self.assertEqual(viewer.investigation_args(q, arg(q), 100_000), ((44, 556), None, 5))
+        # a selection outside the recording is refused, never clamped to another window (#733 review)
+        for bad in ({"start": ["0"], "end": ["400"]}, {"start": ["0"], "end": ["4096"], "min_history": ["0"]},
+                    {"start": ["-100"], "end": ["600"]}, {"start": ["99500"], "end": ["100600"]},
+                    {"start": ["6000"], "end": ["1000"]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                viewer.investigation_args(bad, arg(bad), 100_000)
+
+    def test_missing_sdk_is_reported_with_a_code(self):
+        import builtins
+        real, here = builtins.__import__, viewer.HERE
+
+        def no_sdk(name, *a, **k):
+            if name == "morletdb":
+                raise ImportError(name)
+            return real(name, *a, **k)
+        saved = sys.modules.pop("morletdb", None)
+        try:
+            builtins.__import__, viewer.HERE = no_sdk, Path("/nonexistent/tools/viewer")
+            with self.assertRaises(viewer.ApiError) as e:
+                viewer.load_sdk()
+            self.assertEqual(e.exception.code, "sdk_unavailable")
+        finally:
+            builtins.__import__, viewer.HERE = real, here
+            if saved is not None:
+                sys.modules["morletdb"] = saved
+
     def test_page_is_self_contained(self):
         page = (Path(viewer.__file__).parent / "index.html").read_text()
         self.assertNotIn("http://", page.replace("http://127.0.0.1", ""))
@@ -115,6 +166,119 @@ class FaultFrequencies(unittest.TestCase):
             self.assertAlmostEqual(f["f"], want[f["key"]], places=9)
         self.assertEqual([f["key"] for f in got["partial"]], ["1x"])
         self.assertEqual(got["none"], [])
+
+
+PAIR_FNS = ("paneTime", "paneRange", "lagShift", "lagText", "canon", "contextRows", "timingText", "scopeLines")
+PAIR_JS = r"""
+const MIN_CAL = 20;
+%s
+const q = { start: 30000, end: 34096, rate: 5000, samples: 90000 };        // query: 5 kHz
+const p = { start: 3000, end: 3410, rate: 500, samples: 9000 };            // precedent: 500 Hz, the same 0.82 s
+const lag = { lag_samples: 30, lag_steps: 3, step_samples: 10 }, neg = { lag_samples: -20, lag_steps: -2, step_samples: 10 };
+const spec = (o) => ({ recording: { channel: "vib", sample_rate_hz: 5000, unit: "g", metadata: {} }, context: null, acquisition: null, ...o });
+const rec = (r) => ({ channel: "vib", sample_rate_hz: 5000, unit: "g", metadata: {}, ...r });
+const inv = (o) => ({ coverage_status: "available", provenance: { compatible_recordings: 3 },
+  coverage_summary: { samples_by_state: { searchable: 1000, gone: 24 } }, evidence_states: [], ...o });
+console.log(JSON.stringify({
+  // coordinates: each side's interval starts at 0 s, in its own rate; a shift moves the drawing, not the samples
+  tq: [paneTime(q, 30000, 0), paneTime(q, 34096, 0), paneTime(q, 25000, 0)],
+  tp: [paneTime(p, 3000, 0), paneTime(p, 3410, 0)],
+  rq: paneRange(q, -0.1, 1, 0), rp: paneRange(p, -0.1, 1, 0), rpShift: paneRange(p, 0, 1, 50),
+  clipped: paneRange(q, -10, 0.1, 0), outside: paneRange(p, 100, 101, 0),
+  aligned: [lagShift(lag, true), lagShift(lag, false), lagShift(null, true), lagShift(neg, true)],
+  // a query feature at offset 130 is at precedent offset 130 - lag = 100; aligned, both are drawn at the same time
+  same: [paneTime({ ...q, start: 0 }, 130, 0), paneTime({ ...q, start: 0 }, 100, lagShift(lag, true))],
+  lagPos: lagText(lag, 5000), lagNeg: lagText(neg, 5000), lagZero: lagText({ lag_samples: 0, lag_steps: 0, step_samples: 10 }, 5000), lagNone: lagText(null, 5000),
+  rows: contextRows(spec({ recording: rec({ metadata: { calibration: { gain: 2 }, machine: "M7", part: 6 } }), context: { context: { block: "N30", tool: 7 } },
+                          acquisition: { clock_source: "daq" } }),
+                    spec({ recording: rec({ sample_rate_hz: 500, unit: "A", metadata: { calibration: { gain: 2 }, machine: "M7" } }), context: null })),
+  calib: contextRows(spec({ recording: rec({ metadata: { calibration: { gain: 2, offset: 0 } } }) }),
+                     spec({ recording: rec({ metadata: { calibration: { offset: 0, gain: 2.5 } } }) })).find((r) => r.field === "calibration").status,
+  calibSame: contextRows(spec({ recording: rec({ metadata: { calibration: { gain: 2, offset: 0 } } }) }),
+                         spec({ recording: rec({ metadata: { calibration: { offset: 0, gain: 2 } } }) })).find((r) => r.field === "calibration").status,
+  tUnknown: timingText({ status: "unknown", reason: "the recording has no time axis (no start time and no time anchors)" }),
+  tNone: timingText(null),
+  tKnown: timingText({ status: "available", first: { utc_ns: "1790000000123456789", uncertainty_ns: "1500000", basis: "anchors", assumes_linear_clock: true, extrapolated: true },
+                      last: { utc_ns: "1790000000200000000", uncertainty_ns: null, basis: "start+rate", assumes_linear_clock: false, extrapolated: false } }),
+  sUnknown: scopeLines(inv({ coverage_status: "unknown", evidence_states: ["coverage_unknown"] }), null),
+  sThin: scopeLines(inv({ evidence_states: ["insufficient_history", "no_matches_returned"] }), null),
+  sOk: scopeLines(inv({}), null),
+  sHist: scopeLines(null, { hist_n: 7, status: "ok" }), sHistNone: scopeLines(null, { hist_n: null, status: "insufficient_history" }),
+  sNothing: scopeLines(null, null),
+}));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class SideBySide(unittest.TestCase):
+    """The side-by-side view's coordinate, lag, context, timing and coverage rules, run from the page in Node."""
+
+    @classmethod
+    def setUpClass(cls):
+        page = (Path(viewer.__file__).parent / "index.html").read_text()
+        fns = "\n".join(re.search(r"function %s\(.*?\n}\n" % n, page, re.S).group(0) for n in PAIR_FNS)
+        cls.got = json.loads(subprocess.run(["node", "-e", PAIR_JS % fns], capture_output=True, text=True,
+                                            check=True).stdout)
+
+    def test_coordinates_are_each_sides_own_samples_on_a_time_axis(self):
+        g = self.got
+        self.assertEqual(g["tq"], [0, 4096 / 5000, -1])
+        self.assertEqual(g["tp"], [0, 410 / 500])                               # unequal rates: same seconds
+        self.assertEqual(g["rq"], [29500, 35000])                               # [-0.1 s, 1 s) at 5 kHz
+        self.assertEqual(g["rp"], [2950, 3500])                                 # the same time at 500 Hz
+        self.assertEqual(g["rpShift"], [2950, 3450])                            # drawn 50 samples later
+        self.assertEqual(g["clipped"], [0, 30500])                              # never before sample 0
+        self.assertIsNone(g["outside"])                                         # beyond the recording: nothing
+
+    def test_lag_is_a_display_offset_with_its_sign_stated(self):
+        g = self.got
+        self.assertEqual(g["aligned"], [30, 0, 0, -20])
+        self.assertEqual(g["same"][0], g["same"][1])
+        self.assertIn("Scorer lag +30 samples", g["lagPos"])
+        self.assertIn("+3 envelope steps of 10 samples", g["lagPos"])
+        self.assertIn("a positive lag pairs query sample t + lag with precedent sample t", g["lagPos"])
+        self.assertIn("30 samples earlier in the precedent", g["lagPos"])
+        self.assertIn("drawn 30 samples (6.000 ms) later (right)", g["lagPos"])
+        self.assertIn("samples and coordinates are unchanged", g["lagPos"])
+        self.assertIn("Scorer lag −20 samples", g["lagNeg"])
+        self.assertIn("20 samples later in the precedent", g["lagNeg"])
+        self.assertIn("earlier (left)", g["lagNeg"])
+        self.assertIn("alignment changes nothing", g["lagZero"])
+        self.assertEqual(g["lagNone"], "No scorer lag for this pair.")
+
+    def test_context_fields_are_matched_different_or_unknown(self):
+        rows = {r["field"]: r["status"] for r in self.got["rows"]}
+        self.assertEqual(rows["channel"], "matched")
+        self.assertEqual(rows["sample rate (Hz)"], "different")
+        self.assertEqual(rows["unit"], "different")
+        self.assertEqual(rows["calibration"], "matched")
+        self.assertEqual(rows["metadata.machine"], "matched")
+        self.assertEqual(rows["metadata.part"], "unknown")                      # recorded on one side only
+        self.assertEqual(rows["context.block"], "unknown")                      # the precedent has no segment
+        self.assertEqual(rows["context segment"], "unknown")
+        self.assertEqual(rows["clock source"], "unknown")
+        self.assertEqual((self.got["calib"], self.got["calibSame"]), ("different", "matched"))   # key order ignored
+
+    def test_timing_uncertainty_and_unknown_time(self):
+        g = self.got
+        self.assertEqual(g["tUnknown"], "UTC unknown: the recording has no time axis (no start time and no time anchors).")
+        self.assertEqual(g["tNone"], "UTC unknown.")
+        self.assertIn("2026-09-21T14:13:20.123456789Z ± 1.500 ms (assumes a linear clock; not a bound); anchors; "
+                      "extrapolated beyond its anchors", g["tKnown"])
+        self.assertIn("Last sample 2026-09-21T14:13:20.200000000Z uncertainty unknown; start+rate.", g["tKnown"])
+
+    def test_unknown_coverage_and_insufficient_history_are_stated(self):
+        g = self.got
+        self.assertTrue(g["sUnknown"][0].startswith("Coverage unknown"))
+        self.assertIn("Insufficient history: too few comparable segments for one or more context values.", g["sThin"])
+        self.assertIn("No match was returned; that is not proof of absence.", g["sThin"])
+        self.assertEqual(g["sOk"], ["Coverage of 3 compatible recordings (before source exclusion), samples by state: "
+                                    "searchable 1,000, gone 24."])
+        self.assertIn("Insufficient history to calibrate: 7 history segments (at least 20 needed for a status).", g["sHist"])
+        self.assertIn("Insufficient history to calibrate: 0 history segments (at least 20 needed for a status).",
+                      g["sHistNone"])
+        self.assertTrue(g["sHist"][0].startswith("Coverage was not computed"))
+        self.assertEqual(g["sNothing"], ["Coverage unknown: no investigation was run for this pair."])
 
 
 CSV = r"""
@@ -289,6 +453,153 @@ class Api(unittest.TestCase):
                 conn.execute("CREATE TABLE viewer_should_not_write (x int)")
         with db.connect() as conn:
             self.assertEqual(conn.execute("SHOW statement_timeout").fetchone()["statement_timeout"], "20s")
+
+
+def query(**kw):
+    return {k: [str(v)] for k, v in kw.items()}
+
+
+@unittest.skipUnless(os.environ.get("MORLET_VIEWER_TEST_DSN"), "needs MORLET_VIEWER_TEST_DSN with demo data")
+class Investigation(unittest.TestCase):
+    """The side-by-side view's endpoints present the SDK's investigation, explanation and evidence contracts (#574)."""
+    C, REC = "public.demo_spindle", "part-007-vib"
+
+    def setUp(self):
+        self.dsn = os.environ["MORLET_VIEWER_TEST_DSN"]
+        self.db, self.sdk = viewer.Database(self.dsn), viewer.load_sdk()
+
+    def test_the_viewer_returns_the_sdks_result(self):
+        import psycopg
+        r = viewer.api(self.db, "/api/investigate", query(collection=self.C, recording=self.REC, start=30000, end=36000))
+        (a, b), inv = r["window"], r["investigation"]
+        self.assertEqual(b - a, 4096)
+        with psycopg.connect(self.dsn) as conn:
+            client = self.sdk.Client(conn)
+            direct = client.investigate(self.C, self.REC, a, b, top_k=10, coverage_ranges=False).to_dict()
+            self.assertTrue(direct["search"]["matches"])
+            for key in ("search", "query_stats", "evidence_states", "notes", "coverage_status", "coverage_summary", "context"):
+                self.assertEqual(json.loads(json.dumps(inv[key])), json.loads(json.dumps(direct[key])), key)
+            m = inv["search"]["matches"][0]["ref"]
+            e = viewer.api(self.db, "/api/explain", query(collection=self.C, recording=self.REC, start=a, end=b,
+                                                           match=m["recording_id"], match_start=m["start_sample"]))
+            want = client.explain_match(self.sdk.IntervalRef(self.C, self.REC, a, b),
+                                        self.sdk.IntervalRef(self.C, m["recording_id"], m["start_sample"], m["end_sample"]),
+                                        max_lag_fraction=inv["search"]["max_lag_fraction"], contribution_bins=32).to_dict()
+        e = e["explanation"]
+        for key in ("lag_samples", "lag_steps", "step_samples", "distance", "best_correlation", "match_raw_status"):
+            self.assertEqual(e[key], want[key], key)
+        self.assertNotIn("query_envelope", e)
+        self.assertEqual(inv["search"]["max_lag_fraction"], viewer.SEARCH_MAX_LAG_FRACTION)
+        with self.assertRaises(viewer.ApiError) as err:          # not a stored window size: refused, never empty
+            viewer.api(self.db, "/api/explain", query(collection=self.C, recording=self.REC, start=a, end=a + 1000,
+                                                      match=m["recording_id"], match_start=m["start_sample"]))
+        self.assertEqual(err.exception.code, "invalid_input")
+
+    def test_insufficient_history_is_reported(self):
+        ctx = viewer.api(self.db, "/api/context", query(collection=self.C, recording=self.REC, start=0, end=90000))
+        seg = next(s for s in ctx["segments"] if s["start_sample"] <= 30952 and 35048 <= s["end_sample"])
+        p = dict(collection=self.C, recording=self.REC, start=30000, end=36000, segment=seg["segment_id"])
+        inv = viewer.api(self.db, "/api/investigate", query(**p, min_history=20))["investigation"]
+        self.assertIn("insufficient_history", inv["evidence_states"])           # 7 other parts, 20 needed
+        self.assertTrue(inv["context"]["comparisons"])
+        other = next(s for s in ctx["segments"] if s["end_sample"] <= 30000)
+        with self.assertRaises(viewer.ApiError) as err:
+            viewer.api(self.db, "/api/investigate", query(**{**p, "segment": other["segment_id"]}))
+        self.assertEqual(err.exception.code, "invalid_input")
+
+    def test_side_reports_unknown_utc_and_the_channel_clock(self):
+        s = viewer.api(self.db, "/api/side", query(collection=self.C, recording="part-006-cur", start=1000, end=2000))
+        self.assertEqual((s["recording"]["sample_rate_hz"], s["recording"]["unit"]), (500.0, "A"))
+        self.assertEqual(s["timing"]["status"], "unknown")                      # the demo has no time axis
+        self.assertIn("no time axis", s["timing"]["reason"])
+        self.assertEqual((s["acquisition"]["clock_source"], s["acquisition"]["offset_uncertainty_ns"]), ("wallclock", 1000000))
+        self.assertLessEqual(s["context"]["start_sample"], 1000)
+        self.assertGreaterEqual(s["context"]["end_sample"], 2000)
+        with self.assertRaises(ValueError):
+            viewer.api(self.db, "/api/side", query(collection=self.C, recording="part-006-cur", start=8000, end=9001))
+
+    def test_evidence_export_verifies_offline(self):
+        import tempfile
+        ev = viewer.api(self.db, "/api/evidence", query(collection=self.C, recording=self.REC, start=30000, end=36000))
+        manifest = json.loads(ev["manifest"])
+        self.assertEqual((manifest["bundle"], manifest["manifest_sha256"]), ("reference-only", ev["manifest_sha256"]))
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "manifest.json").write_text(ev["manifest"], encoding="utf-8")
+            Path(d, "report.html").write_text(ev["report"], encoding="utf-8")
+            check = self.sdk.verify_evidence(d, expected_manifest_sha256=ev["manifest_sha256"])
+            self.assertTrue(check.ok, check.problems)
+            Path(d, "report.html").write_text(ev["report"].replace("Evidence report", "Report"), encoding="utf-8")
+            self.assertFalse(self.sdk.verify_evidence(d).ok)
+
+
+@unittest.skipUnless(os.environ.get("MORLET_VIEWER_TEST_DSN"), "needs MORLET_VIEWER_TEST_DSN with demo data")
+class UnavailableSamples(unittest.TestCase):
+    """A recording whose middle chunk was compacted away (level 4): the pane shows the gap and never fills it."""
+
+    def setUp(self):
+        import uuid
+        from datetime import datetime, timezone
+        import psycopg
+        self.dsn = os.environ["MORLET_VIEWER_TEST_DSN"]
+        sdk = viewer.load_sdk()
+        self.schema = "viewer_" + uuid.uuid4().hex[:10]
+        self.conn = psycopg.connect(self.dsn)
+        self.addCleanup(self.conn.close)
+        self.conn.execute(f"CREATE SCHEMA {self.schema}")
+        self.conn.commit()
+        self.addCleanup(lambda: (self.conn.rollback(), self.conn.execute(f"DROP SCHEMA {self.schema} CASCADE"),
+                                 self.conn.commit()))
+        self.coll = self.schema + ".signals"
+        client = sdk.Client(self.conn)
+        client.create_collection(self.coll)
+        self.x = np.sin(np.arange(12288) / 7.0).round(4)
+        self.x[[5, 10000]] = -0.0
+        client.ingest(self.coll, "r", self.x, sample_rate_hz=1000, channel="vib", unit="g",
+                      start_time=datetime(2026, 10, 1, tzinfo=timezone.utc), search_window=512)
+        self.conn.commit()
+        self.conn.execute("SELECT morlet_enable_memory(%s::regclass)", (self.coll,))
+        eid = self.conn.execute("SELECT morlet_add_episodes(%s::regclass,%s::jsonb)", (self.coll, json.dumps(
+            [{"recording_id": "r", "start_sample": 4096, "end_sample": 8192}]))).fetchone()[0]
+        self.conn.execute("SELECT * FROM morlet_set_level(%s::regclass,morlet_start_memory_run(%s::regclass,'test','1'),"
+                          "%s::jsonb)", (self.coll, self.coll, json.dumps([{"episode_id": eid, "level": 4}])))
+        self.conn.commit()
+        self.db = viewer.Database(self.dsn)
+
+    def trace(self, start, end, buckets):
+        return viewer.api(self.db, "/api/trace", query(collection=self.coll, recording="r", start=start, end=end,
+                                                       buckets=buckets))
+
+    def test_compacted_samples_are_gaps_and_the_rest_is_bit_exact(self):
+        import psycopg
+        with self.assertRaises(psycopg.Error):                                  # the database refuses to read them
+            self.conn.execute("SELECT * FROM morlet_read_interval(%s,'r',5000,5100)", (self.coll,)).fetchone()
+        self.conn.rollback()
+        t = self.trace(0, 12288, 96)
+        self.assertEqual((t["available"], t["unavailable"]), ([[0, 4096], [8192, 12288]], [[4096, 8192]]))
+        for o, lo, hi in zip(t["offsets"], t["min"], t["max"]):
+            inside = 4096 <= o and o + 128 <= 8192
+            self.assertEqual(lo is None and hi is None, inside, o)
+            if not inside and o + 128 <= 4096:
+                self.assertEqual((lo, hi), (self.x[o:o + 128].min(), self.x[o:o + 128].max()))
+        raw = self.trace(4000, 4200, 1000)["raw"]                               # raw samples across the boundary
+        self.assertEqual(np.array(raw[:96], float).tobytes(), self.x[4000:4096].tobytes())
+        self.assertEqual(raw[96:], [None] * 104)
+        raw = self.trace(0, 200, 1000)["raw"]
+        self.assertEqual(np.array(raw, float).tobytes(), self.x[:200].tobytes())   # signed zero included
+        self.assertTrue(np.signbit(raw[5]))
+        self.assertEqual(self.trace(5000, 5100, 1000)["raw"], [None] * 100)      # nothing stored: nothing drawn
+        clipped = self.trace(12000, 13000, 1000)                                # beyond the end: clipped, not padded
+        self.assertEqual((clipped["end"], len(clipped["raw"])), (12288, 288))
+
+    def test_side_reports_the_time_axis(self):
+        s = viewer.api(self.db, "/api/side", query(collection=self.coll, recording="r", start=100, end=200))
+        t = s["timing"]
+        self.assertEqual(t["status"], "available")
+        self.assertEqual((t["first"]["basis"], t["first"]["uncertainty_ns"], t["first"]["extrapolated"]),
+                         ("start+rate", None, False))
+        self.assertEqual(int(t["first"]["utc_ns"].split(".")[0]), 1790812800_000000000 + 100 * 1_000_000)
+        self.assertEqual(int(t["last"]["utc_ns"].split(".")[0]), 1790812800_000000000 + 199 * 1_000_000)
+        self.assertIsNone(s["context"])                                         # no context: unknown, not empty
 
 
 @unittest.skipUnless(os.environ.get("MORLET_VIEWER_TEST_DSN"), "needs MORLET_VIEWER_TEST_DSN with demo data")
