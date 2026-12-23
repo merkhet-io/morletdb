@@ -29,7 +29,8 @@ property-tested."* Not: "proven lossless".
 ## Lean mathematical models
 
 [The Lean project](../formal/lean/README.md) adds completed proofs for the 64-bit maps, residual-stream
-reconstruction for arbitrary lengths, and exact rational envelope scoring and conditional top-m pruning.
+reconstruction for arbitrary lengths, bit-exact range read-back in a contiguous-chunk model,
+and exact rational envelope scoring and conditional top-m pruning.
 It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
 use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
 These are manually transcribed models, not proofs of the Rust byte parser or floating-point error bounds;

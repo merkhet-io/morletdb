@@ -20,8 +20,8 @@ The [CI workflow](../../.github/workflows/lean.yml) builds the project and runs 
 
 ## What is proved
 
-There are 21 named theorems, plus four concrete specification examples. All are completed proofs;
-there are no placeholder proofs. Names below are qualified by `Morlet.Codec` or `Morlet.Envelope`.
+The audit requires 25 named theorems. Names below are qualified by `Morlet.Codec`,
+`Morlet.Envelope`, or `Morlet.Readback`.
 
 | Rust / contract | Lean model and principal results | Scope |
 |---|---|---|
@@ -30,6 +30,8 @@ there are no placeholder proofs. Names below are qualified by `Morlet.Codec` or 
 | `residuals`, `decode_ints` | `residual_inverse`, `residual_stream_roundtrip` | Arbitrary stream length and history, for any deterministic predictor shared by encoder and decoder. Newest-first history; all operations wrap modulo 2^64. No assumption that intermediate arithmetic does not overflow. Header parsing, bitstream reads and `CodecError` cases in `decode_ints` are not modeled. |
 | `best_grid` correction and decode correction | `correction_restores_bits` | Any sample and reconstructed grid word, provided encoder and decoder use the same grid word. No assumption about grid rounding quality. |
 | Off-grid ordered words plus residuals | `float_word_stream_roundtrip` | Composition of the bit map and residual stream inverse. **Not** the serialized chunk round trip: Rice/varint packing, headers and checksums are outside this model. |
+| `crates/grizzbit/src/lib.rs`: raw little-endian payload and float/grid reconstruction | `raw_payload_roundtrip`, `chunk_roundtrip` | Raw payload bytes are packed and read in the model. Float and grid streams reconstruct every original word from residuals. The grid word and predictors agree on both sides by construction. |
+| `extensions/pg_morlet/src/lib.rs`: `for_interval_slices`, `morlet_decode_interval_raw` | `bit_exact_range_readback`, `bit_exact_raw_range_readback` | On consecutive chunks, encoding, decoding and concatenating their locally clipped slices equals slicing the original recording. The same holds for the little-endian byte result. |
 | `crates/morlet-core/src/envelope.rs`: `distance`, `max_lagged_sum` | `dot`, `bestThrough`, `distance`; symmetry, `lag_sum_le_best`, `bestThrough_upper`, `distance_antitone` | Exact **rational** envelope entries, overlap dot products, maximum over both lag signs, full-length denominator. Symmetry requires equal lengths; distance monotonicity requires a positive denominator. Rust also requires lag < length; these statements hold even for the model's zero-padded extension beyond that limit. |
 | `crates/morlet-core/src/envelope_screen.rs`: `Screener::admit`, `prune`, `finish` | `rejected_has_better_witnesses`, `top_kept`, `threshold_tie_kept` | Given valid finite rational lower/upper bounds and m **distinct** upper-bound witnesses at or below the threshold, keeping lower ≤ threshold retains every tie-inclusive top-m item. The Rust heap's witness invariant and its computed floating-point bounds are not proved here. |
 
@@ -39,6 +41,23 @@ model starts **after** extraction/normalization; it does not prove the FFT/Hilbe
 Rationals avoid rounding and cover exact values represented by finite binary floats, but the model's
 intermediate operations are exact, whereas Rust rounds. These theorems cannot be read as bitwise
 symmetry/monotonicity guarantees for arbitrary floating-point executions.
+
+## Read-back scope
+
+A recording in [`Morlet/Readback.lean`](Morlet/Readback.lean) is the concatenation of the original
+sample words in contiguous, ordered chunks. For every zero-based half-open interval `[start, stop)`,
+`bit_exact_range_readback` proves that reading the encoded chunks returns exactly the same ordered
+64-bit words as slicing the original recording. `bit_exact_raw_range_readback` proves the
+corresponding byte equality. The three-chunk example checks an interval that crosses raw, float
+and grid chunks and contains both IEEE-754 signed zeros.
+
+The model follows the raw, float and grid branches of `decode_verified` in Grizzbit versions 2 and
+3. It represents predictor and grid metadata by the corresponding functions and absent corrections
+by zero corrections. For float and grid chunks, the model starts with unpacked residual streams.
+Headers, checksums, Rice/varint packing, version 5/6 formats and Rust floating-point reconstruction
+are outside this proof. The interval proof assumes the chunks represent a contiguous recording in
+order. SQL selection, access checks, detection of gaps, machine-integer bounds and crash recovery
+are outside this model.
 
 ## Trust and audit
 
@@ -51,7 +70,7 @@ See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/
 
 `Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
 dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the five
-exact generated native-check axiom names. It requires all 21 named theorems and all five native-check
+exact generated native-check axiom names. It requires all 25 named theorems and all five native-check
 axioms to exist; generated auxiliary theorems are also audited. Review changes to this allowlist like changes to a proof assumption.
 
 ## Remaining proof obligations, in order
