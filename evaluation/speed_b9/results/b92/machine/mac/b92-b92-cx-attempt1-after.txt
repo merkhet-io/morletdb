@@ -1,0 +1,42 @@
+$ date
+Wed Dec 16 21:05:58 CET 2026
+
+$ uptime
+21:05  up 50 days,  6:02, 27 users, load averages: 1.52 1.77 3.57
+
+$ pmset -g batt
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23134307)	100%; charged; 0:00 remaining present: true
+
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+$ docker ps --format '{{.Names}} {{.Status}}'
+lane-a-pg Up 3 hours
+iu4-db Up 4 weeks
+dec-prof Up 4 weeks
+morletdb-agent-demo-db-1 Up 4 weeks (healthy)
+langfuse-langfuse-web-1 Up 4 weeks
+langfuse-langfuse-worker-1 Up 4 weeks
+langfuse-langfuse-postgres-1 Up 4 weeks (healthy)
+langfuse-langfuse-redis-1 Up 5 weeks (healthy)
+langfuse-langfuse-clickhouse-1 Up 4 weeks (healthy)
+langfuse-langfuse-minio-1 Up 4 weeks
+
+$ top -l 2 -s 1 -n 12 -o cpu -stats pid,cpu,mem,command | tail -n 14
+
+PID    %CPU MEM    COMMAND         
+80284  79.5 32G    com.apple.Virtua
+0      14.3 78M-   kernel_task     
+60871  7.9  10M+   top             
+414    4.5  272M+  loginwindow     
+762    4.2  768M-  iTerm2          
+410    3.2  2148M- WindowServer    
+2655   2.9  1389M+ 2.1.311         
+80238  2.0  253M   com.docker.backe
+80273  1.6  144M   com.docker.build
+818    1.4  1297M+ ControlCenter   
+52105  0.9  400M   2.1.318         
+74104  0.9  378M   2.1.312         

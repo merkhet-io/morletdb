@@ -1,0 +1,66 @@
+B9.2 gate 4 (H4): Kani on b73f1b8478876b7ebfe8a035eb84bbc730cc90e0 (crates/grizzbit/src 9bde6e37aad809a0ca3259a2b807e8cc6e46e502), 2026-12-15T09:17:00Z
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+Command: cargo kani --harness ordered_bits_is_a_bijection --harness ordered_bits_keeps_order --harness zigzag_is_a_bijection --harness varint_roundtrips --harness varint_reader_is_total --harness prediction_residuals_invert --harness corrections_restore_any_sample --harness coefficient_sign_extension_roundtrips --harness lpc_residuals_invert --harness version5_flags_are_checked --harness exception_positions_are_in_range --harness version5_kind_dispatch --harness version5_checksum_is_checked_first --harness keep_smaller_keeps_grizzbit1_unless_strictly_smaller --harness lpc_prediction_matches_wide_reference --harness lpc_kernel_restores_reference_residuals --harness ord32_is_a_bijection --harness sign_runs_are_checked --harness lpc_kernel::proofs::narrow_product_is_the_wrapping_product --harness lpc_kernel::proofs::narrow_sum_of_format_coefficients_cannot_wrap 
+Checking harness f32k::proofs::sign_runs_are_checked...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.8351039s
+Checking harness f32k::proofs::ord32_is_a_bijection...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.12827751s
+Checking harness g21::proofs::lpc_residuals_invert...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 25.64771s
+Checking harness g21::proofs::coefficient_sign_extension_roundtrips...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.22766054s
+Checking harness g21::proofs::lpc_kernel_restores_reference_residuals...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 158.69934s
+Checking harness g21::proofs::lpc_prediction_matches_wide_reference...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.221525s
+Checking harness g21::proofs::keep_smaller_keeps_grizzbit1_unless_strictly_smaller...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 1.2057999s
+Checking harness g21::proofs::version5_checksum_is_checked_first...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 23.539726s
+Checking harness g21::proofs::version5_kind_dispatch...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.1950622s
+Checking harness g21::proofs::exception_positions_are_in_range...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 1.0714666s
+Checking harness g21::proofs::version5_flags_are_checked...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.03493504s
+Checking harness proofs::corrections_restore_any_sample...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.16913559s
+Checking harness proofs::prediction_residuals_invert...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 8.939466s
+Checking harness proofs::varint_reader_is_total...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.9137227s
+Checking harness proofs::varint_roundtrips...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 2.0349874s
+Checking harness proofs::zigzag_is_a_bijection...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.018087208s
+Checking harness proofs::ordered_bits_keeps_order...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.14782904s
+Checking harness proofs::ordered_bits_is_a_bijection...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.07220421s
+Checking harness lpc_kernel::proofs::narrow_sum_of_format_coefficients_cannot_wrap...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 5.8769813s
+Checking harness lpc_kernel::proofs::narrow_product_is_the_wrapping_product...
+VERIFICATION:- SUCCESSFUL
+Verification Time: 19.3834s
+Complete - 20 successfully verified harnesses, 0 failures, 20 total.
+      271.23 real       263.81 user         5.31 sys

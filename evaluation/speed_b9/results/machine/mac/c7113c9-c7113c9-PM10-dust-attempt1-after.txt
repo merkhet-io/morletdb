@@ -1,0 +1,44 @@
+$ date
+Mon Nov 16 16:31:10 CET 2026
+
+$ uptime
+16:31  up 20 days,  1:27, 19 users, load averages: 2.13 1.85 1.74
+
+$ pmset -g batt
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23134307)	100%; charged; 0:00 remaining present: true
+
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+$ docker ps --format '{{.Names}} {{.Status}}'
+cto-live2-acc-relay-1 Up 2 hours
+cto-live2-acc-1 Up 2 hours
+cto-live2-gate-1 Up 2 hours
+iu4-db Up 4 days
+dec-prof Up 4 days
+morletdb-agent-demo-db-1 Up 3 days (healthy)
+langfuse-langfuse-web-1 Up 3 days
+langfuse-langfuse-worker-1 Up 3 days
+langfuse-langfuse-postgres-1 Up 3 days (healthy)
+langfuse-langfuse-redis-1 Up 10 days (healthy)
+langfuse-langfuse-clickhouse-1 Up 3 days (healthy)
+langfuse-langfuse-minio-1 Up 3 days
+
+$ top -l 2 -s 1 -n 12 -o cpu -stats pid,cpu,mem,command | tail -n 14
+
+PID    %CPU MEM    COMMAND         
+80284  38.0 32G    com.apple.Virtua
+14117  10.9 8080K+ top             
+8996   5.6  2384K  sysmond         
+0      4.0  68M    kernel_task     
+793    1.5  593M-  stable          
+22992  1.2  462M   2.1.311         
+2050   0.9  104M   python3.12      
+762    0.6  471M   iTerm2          
+821    0.5  464M   Finder          
+80238  0.5  203M   com.docker.backe
+704    0.3  4672K  cfprefsd        
+70338  0.3  888M   com.apple.WebKit

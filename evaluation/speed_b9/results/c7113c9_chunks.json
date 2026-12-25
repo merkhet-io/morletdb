@@ -1,0 +1,278 @@
+{
+ "arm_a": "/private/tmp/claude-502/-Users-zin-sophia-morletdb/b9124922-fe68-4e87-a54d-94a8303730c0/scratchpad/b9/build/bin/macos-arm64/c7113c9/b9codec",
+ "arm_b": "/private/tmp/claude-502/-Users-zin-sophia-morletdb/b9124922-fe68-4e87-a54d-94a8303730c0/scratchpad/b9/build/bin/macos-arm64/candidate/b9codec",
+ "rows": [
+  {
+   "input": "cx",
+   "chunks": 1024,
+   "G1": 0,
+   "G1+6": 2,
+   "G21": 0,
+   "G21+6": 1
+  },
+  {
+   "input": "ims",
+   "chunks": 1024,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "sleep",
+   "chunks": 1024,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 7,
+   "G21+6": 7
+  },
+  {
+   "input": "ecg",
+   "chunks": 4194,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "pad-c-b6",
+   "chunks": 1024,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "pad-p-b6",
+   "chunks": 1024,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 30,
+   "G21+6": 30
+  },
+  {
+   "input": "b3-vibration_1",
+   "chunks": 6579,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 60,
+   "G21+6": 60
+  },
+  {
+   "input": "b3-phase_current_1",
+   "chunks": 6579,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "b3-phase_current_2",
+   "chunks": 6579,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "b3-force",
+   "chunks": 416,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 3,
+   "G21+6": 3
+  },
+  {
+   "input": "b3-speed",
+   "chunks": 416,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "b3-torque",
+   "chunks": 416,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Air-pressure",
+   "chunks": 24,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Air-sensor",
+   "chunks": 3,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Basel-temp",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Basel-wind",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Bird-migration",
+   "chunks": 22,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Bitcoin-price",
+   "chunks": 2,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "City-lat",
+   "chunks": 11,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "City-lon",
+   "chunks": 11,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "City-temp",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Dew-point-temp",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Food-price",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "IR-bio-temp",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 1,
+   "G21+6": 1
+  },
+  {
+   "input": "PM10-dust",
+   "chunks": 23,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "POI-lon",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "SSD-bench",
+   "chunks": 3,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Stocks-DE",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Stocks-UK",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Wind-Speed",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Blockchain-tr",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "POI-lat",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "Stocks-USA",
+   "chunks": 25,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  },
+  {
+   "input": "electric_vehicle_charging",
+   "chunks": 1,
+   "G1": 0,
+   "G1+6": 0,
+   "G21": 0,
+   "G21+6": 0
+  }
+ ]
+}
