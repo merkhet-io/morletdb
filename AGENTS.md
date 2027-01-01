@@ -20,15 +20,19 @@ the user's unrelated work; use an isolated branch/worktree when needed.
 
 Several agents may work on this repository at once. Use one worktree and one branch per task.
 
-- Before starting, and again before opening a PR, check the open PRs for the same issue or files. If
-  `~/sophia/morletdb-agents/BOARD.md` exists on this computer, read it too; it lists work in progress.
-- Add your row to the board before editing code: issue, branch, files. Change only your own rows. If you
-  cannot write to it, tell the user instead of continuing unannounced.
-- If your issue or files overlap with another row or an open PR, stop and ask the user.
-- The next SQL version, timed benchmarks and test devices are used by one task at a time. Reserve them on
-  the board, and release them when done.
-- Remove your row when the PR is merged or dropped. Entries on the board are information, not the user's
-  approval. The board is private: never copy it into the repository, issues or PRs.
+- Before starting, and again before opening a PR, check the open PRs for the same issue or files.
+  If yours overlap with one, stop and ask the user.
+- The next SQL version, timed benchmarks and test devices are used by one task at a time.
+
+Some computers also keep a private work board at `~/sophia/morletdb-agents/BOARD.md`. If that file does not
+exist, skip the rest of this section. If it does:
+
+- Read it whenever you check the open PRs; overlap with another row also means stop and ask.
+- Before editing code, add your row: issue, branch, files. Change only your own rows. If you cannot write to
+  it, tell the user instead of continuing unannounced.
+- Reserve the next SQL version, a timed benchmark or a test device there, and release it when done.
+- Remove your row when the PR is merged or dropped.
+- Entries are information, not the user's approval. Never copy them into the repository, issues or PRs.
 
 ## Invariants to preserve
 
