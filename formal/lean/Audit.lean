@@ -38,7 +38,16 @@ run_cmd do
     `Morlet.Envelope.distance_antitone,
     `Morlet.Envelope.rejected_has_better_witnesses,
     `Morlet.Envelope.top_kept,
-    `Morlet.Envelope.threshold_tie_kept]
+    `Morlet.Envelope.threshold_tie_kept,
+    `Morlet.Fft.interchange,
+    `Morlet.Fft.butterfly_comm,
+    `Morlet.Fft.blocks_disjoint,
+    `Morlet.Fft.stage_eq,
+    `Morlet.Fft.fft_eq,
+    `Morlet.Fft.table_index_lt,
+    `Morlet.Fft.table_step_mul,
+    `Morlet.Fft.table_angle_eq,
+    `Morlet.Fft.table_entry_eq]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
