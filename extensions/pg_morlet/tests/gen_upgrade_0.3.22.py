@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""HISTORICAL. Generate the 0.3.21 -> 0.3.22 migration from the current schema. Older migrations stay frozen.
+"""HISTORICAL. Verify the frozen 0.3.21 -> 0.3.22 migration with --check.
 
-0.3.22 is released (0.4.0-beta.11), so sql/pg_morlet--0.3.21--0.3.22.sql is frozen as well: only --check is allowed.
-The next SQL version keeps this file as gen_upgrade_0.3.22.py (marked HISTORICAL), writes a new gen_upgrade.py for
-0.3.22 -> next, and adds a 0.3.22 BLOCKER (a function new in that step) to tests/upgrade_from_release.sh."""
+The supplied schema must contain the 0.3.22 definitions. The current control
+file can advance independently of this check.
+"""
 import sys
 from pathlib import Path
 EXT = Path(__file__).resolve().parent.parent
 schema = Path(sys.argv[1]).read_text()
-assert "default_version = '0.3.22'" in (EXT / "pg_morlet.control").read_text()
 OUT = EXT / "sql/pg_morlet--0.3.21--0.3.22.sql"
 parts = []
 for name in ("morlet_capture_append_guard", "morlet_guard_capture_appends", "morlet_enable_captures",

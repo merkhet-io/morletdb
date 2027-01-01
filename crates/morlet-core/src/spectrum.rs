@@ -58,14 +58,24 @@ pub enum SpectrumError {
     Segment(usize),
     Overlap,
     SampleRate,
-    TooFewSamples { samples: usize, segment: usize },
+    TooFewSamples {
+        samples: usize,
+        segment: usize,
+    },
     TooManySamples(usize),
-    TooMuchWork { segments: usize, segment: usize },
+    TooMuchWork {
+        segments: usize,
+        segment: usize,
+    },
     NonFinite,
     Name(&'static str, String),
     Band,
     EnvelopeBand,
-    EmptyEnvelopeBand,
+    /// The envelope band keeps fewer than two FFT bins of the segment (#760): `bins` is how many it keeps.
+    EnvelopeBandBins {
+        bins: usize,
+        resolution_hz: f64,
+    },
 }
 
 impl fmt::Display for SpectrumError {
@@ -97,10 +107,14 @@ impl fmt::Display for SpectrumError {
             Self::NonFinite => f.write_str("the interval contains a NaN or infinite sample"),
             Self::Name(what, v) => write!(f, "unknown {what} {v:?}"),
             Self::Band => f.write_str("bands must be pairs [low, high) with 0 <= low < high"),
-            Self::EmptyEnvelopeBand => f.write_str("envelope band contains no usable positive FFT bins at this resolution"),
             Self::EnvelopeBand => {
                 f.write_str("the envelope band must be [low, high) with 0 <= low < high <= half the sample rate")
             }
+            Self::EnvelopeBandBins { bins, resolution_hz } => write!(
+                f,
+                "the envelope band keeps {bins} frequency bin(s) of {resolution_hz} Hz, excluding 0 Hz and half the \
+                 sample rate; it needs at least 2 to show any modulation: widen the band or use a longer segment"
+            ),
         }
     }
 }
@@ -315,41 +329,158 @@ pub fn segment_starts(samples: usize, segment: usize, overlap: f64) -> Vec<usize
     out
 }
 
-// Keep the ordinary accumulation order. Values whose squares would be
-// subnormal or could overflow the sum contribute separately in norm units.
+/// Below this magnitude (or above [`BIG`]) a segment is scaled by a power of two before its FFT, and the squares of a
+/// reduced run before summing, so that squaring neither underflows nor overflows (#761). In between, nothing is scaled
+/// and the results are those of the plain computation, bit for bit.
+const SMALL: f64 = f64::from_bits((1023 - 252) << 52); // 2^-252
+const BIG: f64 = f64::from_bits((1023 + 252) << 52); // 2^252
+
+/// x * 2^e, in steps that stay within the exponent range of the factors.
+fn scale2(mut x: f64, mut e: i32) -> f64 {
+    while e != 0 {
+        let step = e.clamp(-1000, 1000);
+        x *= f64::from_bits(((1023 + step) as u64) << 52);
+        e -= step;
+    }
+    x
+}
+
+/// The power-of-two exponent that brings the largest magnitude `max` near 1, or 0 when `max` is 0, not finite or
+/// already within [SMALL, BIG].
+fn shift_for(max: f64) -> i32 {
+    if !(max > 0.0 && max.is_finite()) || (SMALL..=BIG).contains(&max) {
+        return 0;
+    }
+    // max = m * 2^e with 1 <= m < 2; subnormals are first brought into the normal range.
+    let (x, extra) = if max < f64::MIN_POSITIVE {
+        (max * (1u64 << 60) as f64, 60)
+    } else {
+        (max, 0)
+    };
+    let e = ((x.to_bits() >> 52) & 0x7ff) as i32 - 1023;
+    -(e - extra)
+}
+
+// Keep each bin at its own power-of-two scale. A zero contributes to the
+// segment count but must never choose a scale for a later nonzero bin.
 #[derive(Clone, Copy, Default)]
-struct Squares {
-    ordinary: f64,
-    exceptional: f64,
+struct Power {
+    sum: f64,
+    shift: i32,
 }
 
-impl Squares {
-    fn add(&mut self, a: f64, b: f64) {
-        let peak = a.abs().max(b.abs());
-        // Even MAX_WORK_SAMPLES pairs below 1e145 fit in the ordinary sum.
-        if peak == 0. || (1e-150..1e145).contains(&peak) {
-            self.ordinary += a * a + b * b;
-        } else {
-            self.exceptional = self.exceptional.hypot(a.hypot(b));
+impl Power {
+    fn add(&mut self, re: f64, im: f64, shift: i32) {
+        let peak = re.abs().max(im.abs());
+        if peak == 0. {
+            return;
         }
-    }
-
-    fn rms(self, count: f64) -> f64 {
-        if self.exceptional == 0.
-            && (self.ordinary == 0. || self.ordinary / count >= f64::MIN_POSITIVE)
-        {
-            (self.ordinary / count).sqrt()
+        let extra = shift_for(peak);
+        let (a, b) = if extra == 0 {
+            (re, im)
         } else {
-            self.ordinary.sqrt().hypot(self.exceptional) / count.sqrt()
+            (scale2(re, extra), scale2(im, extra))
+        };
+        let shift = shift + extra;
+        let p = a * a + b * b;
+        if self.sum == 0. || shift == self.shift {
+            self.shift = shift;
+            self.sum += p;
+        } else if shift < self.shift {
+            self.sum = scale2(self.sum, 2 * (shift - self.shift)) + p;
+            self.shift = shift;
+        } else {
+            self.sum += scale2(p, 2 * (self.shift - shift));
         }
     }
 }
 
-/// Accumulates segment power spectra (|X_k|^2, k in 0..=n/2) for one window and detrend.
+// Rounding in the FFT and window gain can carry a full-scale peak just
+// over MAX. Only handle the roundoff neighborhood of the top finite value.
+// Genuinely out-of-range values and densities keep their normal IEEE result.
+fn restore_magnitude(v: f64, shift: i32) -> f64 {
+    let result = scale2(v, -shift);
+    if result.is_infinite()
+        && v.is_finite()
+        && v <= scale2(f64::MAX, shift) * (1. + 64. * f64::EPSILON)
+    {
+        f64::MAX
+    } else {
+        result
+    }
+}
+
+// For unusually wide dynamic ranges a single scale can erase the small
+// component before a pair of large terms cancels in the FFT. Split off
+// samples more than 900 binary exponents below the large component and
+// transform them separately. Both transforms remain linear up to the point
+// where the complex components are recombined (before power or magnitude).
+struct Residual {
+    re: Vec<f64>,
+    im: Vec<f64>,
+    shift: i32,
+}
+
+fn transform(
+    seg: &[f64],
+    re: &mut [f64],
+    im: &mut [f64],
+    apply: impl Fn(&mut [f64], &mut [f64]),
+) -> (i32, Option<Residual>) {
+    let shift = shift_for(seg.iter().fold(0.0, |m: f64, v| m.max(v.abs())));
+    let mut residual = None;
+    if shift == 0 {
+        re.copy_from_slice(seg);
+    } else {
+        let cutoff = if shift < 0 {
+            scale2(1., -shift - 900)
+        } else {
+            0.
+        };
+        for (i, &v) in seg.iter().enumerate() {
+            if v != 0. && v.abs() < cutoff {
+                // cutoff <= 2^123. A fixed lift keeps even subnormals
+                // normal while leaving ample headroom for the transform.
+                let low = residual.get_or_insert_with(|| Residual {
+                    re: vec![0.; seg.len()],
+                    im: vec![0.; seg.len()],
+                    shift: 256,
+                });
+                low.re[i] = scale2(v, low.shift);
+                re[i] = 0.;
+            } else {
+                re[i] = scale2(v, shift);
+            }
+        }
+        if let Some(low) = &mut residual {
+            apply(&mut low.re, &mut low.im);
+        }
+    }
+    im.fill(0.);
+    apply(re, im);
+    (shift, residual)
+}
+
+impl Residual {
+    fn combine(&self, k: usize, a: f64, b: f64, shift: i32) -> (f64, f64, i32) {
+        if a == 0. && b == 0. {
+            return (self.re[k], self.im[k], self.shift);
+        }
+        let align = shift - self.shift;
+        (
+            a + scale2(self.re[k], align),
+            b + scale2(self.im[k], align),
+            shift,
+        )
+    }
+}
+
+/// Accumulate one-sided Welch powers. Scaling before each FFT protects
+/// detrending and butterflies. Scaling per bin protects the squared norm.
 pub struct Accumulator {
     window: Vec<f64>,
     detrend: Detrend,
-    power: Vec<Squares>,
+    power: Vec<Power>,
     segments: usize,
     re: Vec<f64>,
     im: Vec<f64>,
@@ -360,7 +491,7 @@ impl Accumulator {
         Self {
             window: window.coefficients(segment),
             detrend,
-            power: vec![Squares::default(); segment / 2 + 1],
+            power: vec![Power::default(); segment / 2 + 1],
             segments: 0,
             re: vec![0.0; segment],
             im: vec![0.0; segment],
@@ -368,40 +499,29 @@ impl Accumulator {
     }
 
     pub fn add(&mut self, seg: &[f64]) {
+        self.add_scaled(seg, 0);
+    }
+
+    /// Add a segment given as its true values times 2^`pre`.
+    fn add_scaled(&mut self, seg: &[f64], pre: i32) {
         let n = self.window.len();
         debug_assert_eq!(seg.len(), n);
-        let (base, mean) = match self.detrend {
-            Detrend::None => (0., 0.),
-            _ => mean_parts(seg),
-        };
-        let mid = (n as f64 - 1.0) / 2.0;
-        let slope = if self.detrend == Detrend::Linear {
-            let xy = sum(seg
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| (i as f64 - mid) * ((v - base) - mean)));
-            let n = n as f64;
-            // Sum of squared, centered sample coordinates.
-            if n > 1. {
-                xy / (n * (n * n - 1.) / 12.)
-            } else {
-                0.
-            }
-        } else {
-            0.
-        };
-        for (i, ((re, &v), &w)) in self.re.iter_mut().zip(seg).zip(&self.window).enumerate() {
-            *re = ((v - base) - mean - slope * (i as f64 - mid)) * w;
-        }
-        self.im.fill(0.0);
-        fft(&mut self.re, &mut self.im, false);
-        for k in 0..=n / 2 {
-            self.power[k].add(self.re[k], self.im[k]);
+        let (shift, residual) = transform(seg, &mut self.re, &mut self.im, |re, im| {
+            detrend_window(re, &self.window, self.detrend);
+            fft(re, im, false);
+        });
+        for (k, power) in self.power.iter_mut().enumerate() {
+            let (a, b, s) = match &residual {
+                Some(low) => low.combine(k, self.re[k], self.im[k], shift),
+                None => (self.re[k], self.im[k], shift),
+            };
+            power.add(a, b, pre + s);
         }
         self.segments += 1;
     }
 
-    /// The averaged, scaled one-sided spectrum.
+    /// The averaged one-sided spectrum. A tiny signal's PSD can underflow even
+    /// when its amplitude is representable.
     pub fn finish(&self, rate: f64, scaling: Scaling) -> Vec<f64> {
         let n = self.window.len();
         let s1: f64 = self.window.iter().sum();
@@ -409,21 +529,19 @@ impl Accumulator {
         let m = self.segments.max(1) as f64;
         (0..=n / 2)
             .map(|k| {
-                let power = self.power[k];
+                let Power { sum, shift } = self.power[k];
+                let p = sum / m;
                 let edge = k == 0 || k == n / 2;
                 match scaling {
-                    Scaling::Amplitude => power.rms(m) / s1 * if edge { 1.0 } else { 2.0 },
-                    Scaling::Rms => {
-                        power.rms(m) / s1 * if edge { 1.0 } else { std::f64::consts::SQRT_2 }
+                    Scaling::Amplitude => {
+                        restore_magnitude(p.sqrt() / s1 * if edge { 1.0 } else { 2.0 }, shift)
                     }
+                    Scaling::Rms => restore_magnitude(
+                        p.sqrt() / s1 * if edge { 1.0 } else { std::f64::consts::SQRT_2 },
+                        shift,
+                    ),
                     Scaling::Psd => {
-                        let factor = if edge { 1. } else { 2. };
-                        if power.exceptional == 0. {
-                            (power.ordinary / m) / (rate * s2) * factor
-                        } else {
-                            let density = power.rms(m) / rate.sqrt() * (factor / s2).sqrt();
-                            density * density
-                        }
+                        scale2(p / (rate * s2) * if edge { 1.0 } else { 2.0 }, -2 * shift)
                     }
                 }
             })
@@ -438,6 +556,29 @@ impl Accumulator {
         let s1: f64 = self.window.iter().sum();
         let s2: f64 = self.window.iter().map(|w| w * w).sum();
         rate * s2 / (s1 * s1)
+    }
+}
+
+// Fit the line about the segment midpoint. Keep the mean in two parts
+// through subtraction, even when it lies between adjacent floats.
+fn detrend_window(re: &mut [f64], window: &[f64], detrend: Detrend) {
+    let n = re.len() as f64;
+    let (base, mean) = match detrend {
+        Detrend::None => (0., 0.),
+        _ => mean_parts(re),
+    };
+    let mid = (n - 1.) / 2.;
+    let slope = if detrend == Detrend::Linear && n > 1. {
+        let xy = sum(re
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (i as f64 - mid) * ((v - base) - mean)));
+        xy / (n * (n * n - 1.) / 12.)
+    } else {
+        0.
+    };
+    for (i, (v, &w)) in re.iter_mut().zip(window).enumerate() {
+        *v = ((*v - base) - mean - slope * (i as f64 - mid)) * w;
     }
 }
 
@@ -468,7 +609,11 @@ pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, 
 /// a rectangular filter in the frequency domain of the segment), its magnitude is the envelope, and the envelope's
 /// spectrum (mean removed, windowed, power averaged) is scaled as `spectrum` does. A carrier amplitude-modulated by
 /// `1 + m sin(2 pi f t)` gives |A|m at f for a resolved sinusoidal carrier of amplitude A, 0 ≤ m ≤ 1 and
-/// both sidebands inside the band. One retained bin has constant magnitude, so it cannot resolve modulation.
+/// both sidebands inside the band.
+///
+/// The band must keep at least two bins k with 0 < k < segment/2 and k * resolution in [low, high): with none the
+/// envelope is empty, and with one it has constant magnitude, so either would show no modulation whatever the signal
+/// (#760). Such a band is an error ([`SpectrumError::EnvelopeBandBins`]), not a spectrum of zeros.
 pub fn envelope_spectrum(
     samples: &[f64],
     rate: f64,
@@ -489,34 +634,58 @@ pub fn envelope_spectrum(
     }; // the envelope always has its mean removed
     let n = params.segment;
     let df = rate / n as f64;
+    // The bins the band keeps: the same predicate as the filter below. Fewer than two leave an envelope of constant
+    // magnitude (or none), whose spectrum would be all zeros whatever the signal (#760).
     let keep = |k: usize| {
         let f = k as f64 * df;
         k > 0 && k < n / 2 && f >= lo && f < hi
     };
-    if !(1..n / 2).any(keep) {
-        return Err(SpectrumError::EmptyEnvelopeBand);
+    let bins = (0..n).filter(|&k| keep(k)).count();
+    if bins < 2 {
+        return Err(SpectrumError::EnvelopeBandBins {
+            bins,
+            resolution_hz: df,
+        });
     }
     let mut acc = Accumulator::new(n, params.window, Detrend::Mean);
     let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
     let mut env = vec![0.0; n];
     for s in segment_starts(samples.len(), n, params.overlap) {
         let seg = &samples[s..s + n];
-        let (base, mean) = mean_parts(seg);
-        for (r, v) in re.iter_mut().zip(seg) {
-            *r = (v - base) - mean;
-        }
-        im.fill(0.0);
-        fft(&mut re, &mut im, false);
-        for k in 0..n {
-            let g = if keep(k) { 2.0 } else { 0.0 };
-            re[k] *= g;
-            im[k] *= g;
+        let (mut pre, residual) = transform(seg, &mut re, &mut im, |re, im| {
+            let (base, mean) = mean_parts(re);
+            for r in re.iter_mut() {
+                *r = (*r - base) - mean;
+            }
+            fft(re, im, false);
+            for k in 0..n {
+                let g = if keep(k) { 2.0 } else { 0.0 };
+                re[k] *= g;
+                im[k] *= g;
+            }
+        });
+        if let Some(low) = residual {
+            // The filter may have removed the entire high-amplitude component.
+            if re.iter().chain(&im).all(|&x| x == 0.) {
+                re = low.re;
+                im = low.im;
+                pre = low.shift;
+            } else {
+                // Leave headroom for the inverse FFT while recovering small
+                // retained components that would underflow at the input scale.
+                let common = pre + 800;
+                for k in 0..n {
+                    re[k] = scale2(re[k], 800) + scale2(low.re[k], common - low.shift);
+                    im[k] = scale2(im[k], 800) + scale2(low.im[k], common - low.shift);
+                }
+                pre = common;
+            }
         }
         fft(&mut re, &mut im, true);
         for (e, (a, b)) in env.iter_mut().zip(re.iter().zip(&im)) {
             *e = a.hypot(*b);
         }
-        acc.add(&env);
+        acc.add_scaled(&env, pre);
     }
     Ok(Spectrum {
         sample_rate_hz: rate,
@@ -543,13 +712,25 @@ pub fn reduce_bins(values: &[f64], scaling: Scaling, max_bins: usize) -> (Vec<f6
     let out = values
         .chunks(factor)
         .map(|c| match scaling {
-            Scaling::Psd => c.iter().sum::<f64>() / factor as f64,
-            _ => {
-                let mut squares = Squares::default();
-                for &v in c {
-                    squares.add(v, 0.);
+            Scaling::Psd => {
+                let sum = c.iter().sum::<f64>();
+                if sum.is_infinite() && c.iter().all(|v| v.is_finite()) {
+                    // A finite average can have an overflowing numerator.
+                    let peak = c.iter().copied().fold(0., f64::max);
+                    peak * (c.iter().map(|v| v / peak).sum::<f64>() / factor as f64)
+                } else {
+                    sum / factor as f64
                 }
-                squares.rms(1.)
+            }
+            _ => {
+                // A run of tiny (or huge) amplitudes is scaled by a power of two before squaring (#761).
+                let e = shift_for(c.iter().fold(0.0, |m: f64, v| m.max(v.abs())));
+                if e == 0 {
+                    c.iter().map(|v| v * v).sum::<f64>().sqrt()
+                } else {
+                    let sq = c.iter().map(|v| scale2(*v, e)).map(|v| v * v).sum::<f64>();
+                    scale2(sq.sqrt(), -e)
+                }
             }
         })
         .collect();
@@ -735,6 +916,24 @@ mod tests {
     }
 
     #[test]
+    fn extreme_finite_samples_can_be_detrended() {
+        // Symmetry about the midpoint gives a zero slope. After centering,
+        // each four-sample period is a pure cosine with a quarter-cycle bin.
+        let x = [0., f64::MAX, f64::MAX, 0.].repeat(256);
+        let mut p = params(1024, Window::Rectangular, Scaling::Amplitude);
+        for detrend in [Detrend::Mean, Detrend::Linear] {
+            p.detrend = detrend;
+            let bins = spectrum(&x, 4096., p).unwrap().values;
+            assert!(bins.iter().all(|v| v.is_finite()));
+            assert!(close(
+                bins[256] / f64::MAX,
+                std::f64::consts::FRAC_1_SQRT_2,
+                1e-14
+            ));
+        }
+    }
+
+    #[test]
     fn tiny_amplitude_and_window_gain() {
         let mut p = params(4096, Window::Hann, Scaling::Amplitude);
         p.overlap = 0.;
@@ -779,18 +978,6 @@ mod tests {
     #[test]
     fn envelope_band_support_and_carrier_amplitude() {
         let p = params(4096, Window::Hann, Scaling::Amplitude);
-        let zero = [0.; 4096];
-        for band in [(0., 1.), (700.1, 700.2), (2047.1, 2048.)] {
-            assert_eq!(
-                envelope_spectrum(&zero, 4096., band, p).unwrap_err(),
-                SpectrumError::EmptyEnvelopeBand
-            );
-        }
-        assert!(envelope_spectrum(&zero, 4096., (700., 701.), p)
-            .unwrap()
-            .values
-            .iter()
-            .all(|&x| x == 0.));
         for a in [1e-200, 1., 3.] {
             let mut x = tone(4096, 4096., 800., a, 0.);
             for (v, c) in x.iter_mut().zip(tone(4096, 4096., 32., 0.2, 0.)) {
@@ -1187,5 +1374,355 @@ mod tests {
             1e-12
         ));
         assert_eq!(reduce_bins(&v, Scaling::Psd, 2000).1, 1);
+    }
+
+    fn hann(segment: usize, scaling: Scaling) -> Params {
+        Params {
+            segment,
+            overlap: 0.0,
+            window: Window::Hann,
+            scaling,
+            detrend: Detrend::Mean,
+        }
+    }
+
+    fn cosine(n: usize, bin: f64, a: f64) -> Vec<f64> {
+        (0..n)
+            .map(|i| a * (2.0 * PI * bin * i as f64 / n as f64).cos())
+            .collect()
+    }
+
+    /// Unscaled accumulation with the same detrending, to isolate the effect of scaling.
+    fn plain_spectrum(x: &[f64], p: Params) -> Vec<f64> {
+        let n = p.segment;
+        let w = p.window.coefficients(n);
+        let mut power = vec![0.0; n / 2 + 1];
+        let starts = segment_starts(x.len(), n, p.overlap);
+        for &s in &starts {
+            let seg = &x[s..s + n];
+            let mut re = seg.to_vec();
+            detrend_window(&mut re, &w, p.detrend);
+            let mut im = vec![0.0; n];
+            fft(&mut re, &mut im, false);
+            for k in 0..=n / 2 {
+                power[k] += re[k] * re[k] + im[k] * im[k];
+            }
+        }
+        let s1: f64 = w.iter().sum();
+        let s2: f64 = w.iter().map(|v| v * v).sum();
+        let m = starts.len().max(1) as f64;
+        (0..=n / 2)
+            .map(|k| {
+                let q = power[k] / m;
+                let edge = k == 0 || k == n / 2;
+                match p.scaling {
+                    Scaling::Amplitude => q.sqrt() / s1 * if edge { 1.0 } else { 2.0 },
+                    Scaling::Rms => {
+                        q.sqrt() / s1 * if edge { 1.0 } else { std::f64::consts::SQRT_2 }
+                    }
+                    Scaling::Psd => q / (4096.0 * s2) * if edge { 1.0 } else { 2.0 },
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ordinary_scaling_matches_plain_accumulation_bitwise() {
+        let mut seed = 761u64;
+        let mut r = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        let x: Vec<f64> = (0..3 * 1024)
+            .map(|i| 1e3 + (i as f64 * 0.37).sin() + r())
+            .collect();
+        for scaling in [Scaling::Amplitude, Scaling::Rms, Scaling::Psd] {
+            for detrend in [Detrend::None, Detrend::Mean, Detrend::Linear] {
+                for window in [Window::Hann, Window::FlatTop, Window::Rectangular] {
+                    let p = Params {
+                        segment: 1024,
+                        overlap: 0.5,
+                        window,
+                        scaling,
+                        detrend,
+                    };
+                    let got = spectrum(&x, 4096.0, p).unwrap().values;
+                    let want = plain_spectrum(&x, p);
+                    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                    assert_eq!(
+                        bits(&got),
+                        bits(&want),
+                        "{scaling:?} {detrend:?} {window:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// #761: a representable tone keeps a representable amplitude, tiny or huge, in amplitude, RMS and reduced bins.
+    #[test]
+    fn tiny_and_huge_tones_keep_their_amplitude() {
+        for scaling in [Scaling::Amplitude, Scaling::Rms] {
+            let unit = spectrum(&cosine(4096, 128.0, 1.0), 4096.0, hann(4096, scaling))
+                .unwrap()
+                .values;
+            for a in [1e-200, 1e-300, 1e-250, 1e200, 1e300] {
+                let v = spectrum(&cosine(4096, 128.0, a), 4096.0, hann(4096, scaling))
+                    .unwrap()
+                    .values;
+                assert!(
+                    close(v[128] / a, unit[128], 1e-12),
+                    "{scaling:?} {a}: {}",
+                    v[128]
+                );
+                let (red, factor) = reduce_bins(&v, scaling, 64);
+                let (unit_red, _) = reduce_bins(&unit, scaling, 64);
+                let j = 128 / factor;
+                assert!(
+                    close(red[j] / a, unit_red[j], 1e-12),
+                    "reduced {scaling:?} {a}"
+                );
+            }
+        }
+    }
+
+    /// #761: power is averaged across segments of very different size; tiny segments at different scales still
+    /// average correctly, and a negligible segment next to an ordinary one changes nothing.
+    #[test]
+    fn segments_of_mixed_scale_average_their_power() {
+        let p = hann(1024, Scaling::Amplitude);
+        let mut x = cosine(1024, 64.0, 1e-200);
+        x.extend(cosine(1024, 64.0, 1e-250));
+        let v = spectrum(&x, 4096.0, p).unwrap().values;
+        let unit = spectrum(&cosine(1024, 64.0, 1.0), 4096.0, p)
+            .unwrap()
+            .values;
+        // mean power (1e-400 + 1e-500) / 2: amplitude 1e-200 / sqrt(2).
+        assert!(
+            close(v[64] * 2f64.sqrt() / 1e-200, unit[64], 1e-12),
+            "{}",
+            v[64]
+        );
+
+        let mut y = cosine(1024, 64.0, 1.0);
+        y.extend(cosine(1024, 64.0, 1e-200));
+        let mut z = cosine(1024, 64.0, 1e-200);
+        z.extend(cosine(1024, 64.0, 1.0));
+        let mut ordinary = cosine(1024, 64.0, 1.0);
+        ordinary.extend(vec![0.0; 1024]);
+        let want = spectrum(&ordinary, 4096.0, p).unwrap().values;
+        for w in [&y, &z] {
+            assert_eq!(spectrum(w, 4096.0, p).unwrap().values, want);
+        }
+    }
+
+    /// #761: the PSD of a small tone is right where the density is representable; a density below the smallest
+    /// double underflows, as it must.
+    #[test]
+    fn psd_of_small_tones() {
+        let p = hann(4096, Scaling::Psd);
+        let unit = spectrum(&cosine(4096, 128.0, 1.0), 4096.0, p)
+            .unwrap()
+            .values;
+        let a = 1e-150;
+        let v = spectrum(&cosine(4096, 128.0, a), 4096.0, p).unwrap().values;
+        assert!(close(v[128] / (a * a), unit[128], 1e-12), "{}", v[128]);
+        let tiny = spectrum(&cosine(4096, 128.0, 1e-200), 4096.0, p)
+            .unwrap()
+            .values;
+        assert_eq!(tiny[128], 0.0);
+    }
+
+    fn modulated(a: f64) -> Vec<f64> {
+        (0..4096)
+            .map(|i| {
+                let t = 2.0 * PI * i as f64 / 4096.0;
+                a * (1.0 + 0.2 * (32.0 * t).cos()) * (800.0 * t).cos()
+            })
+            .collect()
+    }
+
+    /// #761: the envelope spectrum of a tiny modulated carrier scales with it.
+    #[test]
+    fn envelope_of_a_tiny_carrier() {
+        let p = hann(4096, Scaling::Amplitude);
+        let unit = envelope_spectrum(&modulated(1.0), 4096.0, (700.0, 900.0), p)
+            .unwrap()
+            .values;
+        for a in [1e-200, 1e-300, 1e300] {
+            let v = envelope_spectrum(&modulated(a), 4096.0, (700.0, 900.0), p)
+                .unwrap()
+                .values;
+            assert!(close(v[32] / a, unit[32], 1e-9), "{a}: {}", v[32]);
+        }
+        assert!(close(unit[32], 0.2, 1e-9));
+    }
+
+    /// #760: a band that keeps fewer than two bins is an error, with the same predicate as the filter.
+    #[test]
+    fn envelope_bands_need_two_bins() {
+        let p = hann(4096, Scaling::Amplitude);
+        let x = modulated(1.0);
+        let bins = |band| match envelope_spectrum(&x, 4096.0, band, p) {
+            Err(SpectrumError::EnvelopeBandBins {
+                bins,
+                resolution_hz,
+            }) => {
+                assert_eq!(resolution_hz, 1.0);
+                Some(bins)
+            }
+            Err(e) => panic!("{band:?}: {e}"),
+            Ok(_) => None,
+        };
+        assert_eq!(bins((700.1, 700.2)), Some(0), "between bins");
+        assert_eq!(bins((0.0, 1.0)), Some(0), "DC only");
+        assert_eq!(bins((0.0, 2.0)), Some(1), "DC and one bin");
+        assert_eq!(bins((700.0, 701.0)), Some(1), "one bin, end exclusive");
+        assert_eq!(
+            bins((2047.0, 2048.0)),
+            Some(1),
+            "next to Nyquist, Nyquist excluded"
+        );
+        assert_eq!(bins((700.0, 702.0)), None, "two bins");
+        assert_eq!(bins((2046.0, 2048.0)), None, "two bins below Nyquist");
+        // A valid band on silence still reports zero modulation.
+        let silent = envelope_spectrum(&vec![0.0; 4096], 4096.0, (700.0, 900.0), p).unwrap();
+        assert!(silent.values.iter().all(|v| *v == 0.0));
+        let msg = envelope_spectrum(&x, 4096.0, (700.1, 700.2), p)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("keeps 0 frequency bin(s) of 1 Hz"), "{msg}");
+    }
+    #[test]
+    fn zero_segments_and_empty_bins_do_not_set_the_scale() {
+        let n = 1024;
+        let p = hann(n, Scaling::Amplitude);
+        let tiny = cosine(n, 64., 1e-200);
+        for silent in [vec![0.; n], vec![1.; n], vec![1e300; n]] {
+            for x in [
+                [silent.clone(), tiny.clone()].concat(),
+                [tiny.clone(), silent.clone()].concat(),
+            ] {
+                let v = spectrum(&x, 4096., p).unwrap().values;
+                assert!(close(v[64] / 1e-200, 1. / 2f64.sqrt(), 1e-12), "{}", v[64]);
+            }
+        }
+        let p = Params {
+            window: Window::Rectangular,
+            detrend: Detrend::None,
+            ..p
+        };
+        let mut x = vec![1e300; n];
+        x.extend(tiny);
+        let v = spectrum(&x, 4096., p).unwrap().values;
+        assert!(close(v[64] / 1e-200, 1. / 2f64.sqrt(), 1e-12));
+        assert!(close(v[0] / 1e300, 1. / 2f64.sqrt(), 1e-12));
+    }
+
+    #[test]
+    fn cancelling_impulses_leave_a_small_odd_bin() {
+        let n = 1024;
+        let p = Params {
+            window: Window::Rectangular,
+            detrend: Detrend::None,
+            ..hann(n, Scaling::Amplitude)
+        };
+        for amp in [1e-30, 1e-275] {
+            let mut x: Vec<_> = (0..n)
+                .map(|i| amp * (2. * PI * 3. * i as f64 / n as f64).sin())
+                .collect();
+            // The sine is exactly zero at these mathematical sample positions.
+            // Equal half-period impulses cancel in every odd bin.
+            x[0] = 1e300;
+            x[n / 2] = 1e300;
+            let v = spectrum(&x, 4096., p).unwrap().values;
+            assert!(close(v[3] / amp, 1., 1e-12), "{}", v[3]);
+        }
+    }
+
+    #[test]
+    fn filtering_out_a_large_impulse_train_keeps_weak_modulation() {
+        let n = 4096;
+        let p = hann(n, Scaling::Amplitude);
+        let mut weak: Vec<_> = (0..n)
+            .map(|i| {
+                let t = 2. * PI * i as f64 / n as f64;
+                1e-200 * (1. + 0.25 * (32. * t).cos()) * (384. * t).sin()
+            })
+            .collect();
+        let mut mixed = weak.clone();
+        // Impulses every 16 samples have energy only at multiples of 256 Hz.
+        for i in (0..n).step_by(16) {
+            mixed[i] = 2f64.powi(990);
+            weak[i] = 0.;
+        }
+        let amplitude =
+            |x: &[f64]| envelope_spectrum(x, 4096., (320., 448.), p).unwrap().values[32];
+        assert!(close(amplitude(&weak) / 1e-200, 0.25, 1e-11));
+        assert!(close(amplitude(&mixed) / 1e-200, 0.25, 1e-11));
+    }
+
+    #[test]
+    fn full_scale_tone_and_finite_psd_averages() {
+        for window in [
+            Window::Rectangular,
+            Window::Hann,
+            Window::Hamming,
+            Window::FlatTop,
+        ] {
+            let p = Params {
+                window,
+                detrend: Detrend::None,
+                ..hann(4096, Scaling::Amplitude)
+            };
+            let tone = cosine(4096, 128., f64::MAX);
+            let peak = spectrum(&tone, 4096., p).unwrap().values[128];
+            assert!(close(peak / f64::MAX, 1., 1e-12), "{window:?} {peak}");
+        }
+        let (bins, factor) = reduce_bins(&[f64::MAX; 5], Scaling::Psd, 2);
+        assert_eq!(factor, 3);
+        assert_eq!(bins[0], f64::MAX);
+        assert!(close(bins[1] / f64::MAX, 2. / 3., 1e-15));
+    }
+    /// #770 review: a silent segment before a tiny one must not fix the exponent and flush the tiny one to zero.
+    #[test]
+    fn a_silent_segment_does_not_fix_the_exponent() {
+        let p = hann(1024, Scaling::Amplitude);
+        let mut x = vec![0.0; 1024];
+        x.extend(cosine(1024, 64.0, 1e-200));
+        let v = spectrum(&x, 4096.0, p).unwrap().values;
+        let unit = spectrum(&cosine(1024, 64.0, 1.0), 4096.0, p)
+            .unwrap()
+            .values;
+        // Mean power over two segments: amplitude 1e-200 / sqrt(2).
+        assert!(
+            close(v[64] * 2f64.sqrt() / 1e-200, unit[64], 1e-12),
+            "{}",
+            v[64]
+        );
+    }
+
+    // The impulses cancel in the odd bins. Squaring the remaining tone
+    // directly at the segment's scale would underflow.
+    #[test]
+    fn huge_peaks_do_not_flush_small_components() {
+        let n = 1024;
+        let p = Params {
+            segment: n,
+            overlap: 0.0,
+            window: Window::Rectangular,
+            scaling: Scaling::Amplitude,
+            detrend: Detrend::None,
+        };
+        let mut x: Vec<f64> = (0..n)
+            .map(|i| 1e-100 * (2.0 * PI * 33.0 * i as f64 / n as f64).sin())
+            .collect();
+        x[0] = 1e100;
+        x[n / 2] = 1e100;
+        let v = spectrum(&x, 4096.0, p).unwrap().values;
+        assert!(close(v[33], 1e-100, 1e-9), "{}", v[33]);
+        assert!(close(v[2], 2.0 * 2.0 * 1e100 / n as f64, 1e-12), "{}", v[2]);
     }
 }

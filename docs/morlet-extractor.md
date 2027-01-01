@@ -26,9 +26,9 @@ SELECT morlet_features(array_fill(0.1::float8, ARRAY[512]), 4096, 'morlet-energy
 ```
 
 Choose the same extractor explicitly on recording creation, checkpointing and array searches.
-Both import tools accept the name with `--extractor`. See [exchange settings](exchange-format.md) for precedence.
-Unversioned calls
-retain their v1 behavior. Keep versions in separate search populations. To rebuild, replay the original samples in
+Both `morlet_import.py` and `parquet_import.py` accept the v2 names with `--extractor`.
+See [exchange settings](exchange-format.md) for how a stored extractor and an override interact.
+Unversioned calls retain their v1 behavior. Keep versions in separate search populations. To rebuild, replay the original samples in
 a new collection with the original rate, channel, unit, window, stride, normalization and provenance, selecting
 the new extractor. Check coverage before switching readers. A v1 feature vector or checkpoint cannot reconstruct
 missing raw samples after compaction. Never relabel a stored vector. The Go fixtures apply to v1.

@@ -55,6 +55,18 @@ the samples in complete segments. It equals the variance when their mean is zero
 A tone between two bins loses amplitude in every window except `flattop` (less than
 0.02 dB there; Hann loses about 1.4 dB). Use `flattop` to read amplitudes, `hann` to separate close frequencies.
 
+**Very small and very large signals.** The transform uses power-of-two scaling outside the
+range 2⁻²⁵² to 2²⁵². For a very large peak, samples at risk of disappearing in the scaling
+step take a separate transform. Each frequency bin chooses its own power scale from nonzero
+contributions. Silent segments still count in the average. To allow for FFT and window rounding,
+an amplitude or RMS up to 64 machine epsilons above the largest finite value is capped at
+that value. Larger overflows remain infinite.
+Finite precision can still mask a weak component through leakage or cancellation.
+
+A 1e−200 tone can have representable amplitude and RMS while its PSD rounds to zero. The
+smallest positive binary64 subnormal is about 4.94e−324. Amplitude and RMS reductions scale
+before squaring. PSD reductions use a scaled average when summing finite densities would overflow.
+
 `window` is a reserved word in PostgreSQL: pass it by name with quotes, `"window" => 'flattop'`.
 
 **Segment.** Give at most one of:
@@ -99,9 +111,10 @@ Choose the band around the resonance the impacts excite, for example from the sp
 `0 <= low < high <= half the sample rate`. Count usable bins by counting integers k with
 `1 ≤ k < segment_samples / 2` and `low ≤ k × bin_width_hz < high`. At 4096 Hz with 4096 samples,
 [700.1, 700.2) Hz retains zero bins, [700, 701) retains one and [700, 900) retains 200.
-Since SQL 0.3.23 an empty selection raises an error before the FFT. A single bin is accepted,
-but its analytic magnitude is constant and cannot resolve modulation. Silence in a supported band
-can legitimately yield a zero spectrum.
+Since SQL 0.3.23 a band with fewer than two usable bins raises an error before the FFT.
+One Fourier component has constant analytic magnitude and cannot resolve modulation.
+Widen the band or choose a longer segment for finer resolution. Silence in a supported
+band can legitimately yield a zero spectrum.
 
 The result row is that of `morlet_spectrum` without `trend_removal` (the envelope always has its mean removed), with
 `band_from_hz` and `band_to_hz` added.
