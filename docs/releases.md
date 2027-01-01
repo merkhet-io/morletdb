@@ -1,6 +1,6 @@
 # Releases
 
-The current package identifier is in VERSION (`0.4.0-beta.11`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
+The current package identifier is in VERSION (`0.4.0-beta.12`; releases up to 0.3.14-alpha.1 were alphas). GitHub tags use
 a leading v; GHCR image tags do not.
 - **Up to 0.1.0-alpha.3:** releases report SQL extension version 0.1.0, with no
   upgrade scripts between them.
@@ -68,6 +68,19 @@ a leading v; GHCR image tags do not.
     the steward no longer stops verifying on slow boxes (#532) and finds envelope grids by index (#531); the SeedLink
     collector survives a database restart (#525); WinCC OA fixes (#496, #497).
   - **New:** the MCP `labels` tool (#333); operator runbooks (#197); the experimental WinCC OA integration (#474).
+- **0.4.0-beta.12:** SQL version 0.3.22, unchanged (no `ALTER EXTENSION` needed); Python SDK 0.1.0b10, whose wheels
+  carry the changed embedded edition and `morlet-core`. The chunk format, the embedded file formats, the codec and the
+  stored envelopes are unchanged.
+  - **Faster FFT, identical output (#738):** search envelopes, spectra and spectrograms are computed bit for bit as
+    before, faster; a full envelope build on a Raspberry Pi 3B+ took 46.3 s instead of 70.0 s in the frozen E737 run.
+    The identical output on each platform is checked by a test that compares every bit with the previous function,
+    for all sizes up to 2^17. The Lean proofs have stated premises: the reordering equals the old order given the
+    same twiddles, the twiddle angles are equal in a binary64 model up to 2^17 (#742), and the FFT computes the DFT
+    over exact arithmetic (#743); `sin_cos` values come from the platform and are outside them.
+  - **Embedded edition:** WAL checkpoints run on a background thread, so appends no longer wait for their locks and
+    stall far less on slow storage (#705, #734). The checkpoints still compete with appends for the same storage I/O,
+    and single appends can still stall once the file approaches the device's RAM size.
+  - **Studio:** a side-by-side view of a query window and a precedent, built on the investigation snapshot (#733).
 - **0.4.0-beta.11:** SQL version 0.3.22 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces three functions,
   adds two and installs capture append guards, which takes a brief table lock: run it away from active ingestion);
   Python SDK 0.1.0b9. The chunk format, the embedded file formats and the codec are unchanged.
