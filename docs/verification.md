@@ -32,9 +32,11 @@ property-tested."* Not: "proven lossless".
 reconstruction for arbitrary lengths, bit-exact range read-back in a contiguous-chunk model,
 exact rational envelope scoring and conditional top-m pruning, and that the reordered FFT stages
 (#737) compute the same values as the previous loop order for any butterfly arithmetic, **provided**
-the table entries equal the old twiddles. That floating-point angle identity is a Lean hypothesis
-(`ScalesExactly`), checked bit for bit for every size up to 2^17 by the Rust test
-`twiddle_angles_match_for_every_size`, not proved in Lean.
+the table entries equal the old twiddles. That floating-point angle identity (`ScalesExactly`) is proved in
+a Lean model of normal binary64 multiplication, division and integer conversion (#739). The model does not
+represent subnormals, infinities or NaN (it proves the FFT's angles never reach them) and is compared bit for bit
+with IEEE results on 700 test cases, not validated exhaustively. The identity is also checked by the Rust test `twiddle_angles_match_for_every_size` for every size up to
+2^17.
 It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
 use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
 These are manually transcribed models, not proofs of the Rust byte parser or floating-point error bounds;

@@ -14,9 +14,10 @@ the old one:
   per-stage condition.
 * `table_index_lt`, `table_step_mul`: the table index is in range and matches the old stage geometry.
 * `table_angle_eq`, `table_entry_eq`: the table angle equals the old angle for every size up to 2^17, given two
-  floating-point facts about scaling by powers of two on that bounded domain (`ScalesExactly`). Those facts are
-  **hypotheses here, not proved in Lean**; the Rust test `twiddle_angles_match_for_every_size` checks the
-  resulting angle identity bit for bit on exactly that domain. `sin_cos` is then applied to identical inputs.
+  floating-point facts about scaling by powers of two on that bounded domain (`ScalesExactly`). They are
+  hypotheses in this file; `Morlet/Binary64.lean` proves them in a binary64 model (`table_entry_eq_binary64`),
+  and the Rust test `twiddle_angles_match_for_every_size` checks the resulting angle identity bit for bit on
+  exactly that domain. `sin_cos` is then applied to identical inputs.
 
 The model indexes the work array by natural numbers (the Rust slices have length n; every position used is below
 n) and writes block starts as `i * len` for `i < n / len`, which is what `(0..n).step_by(len)` enumerates. -/
