@@ -48,8 +48,13 @@ derived from the binary64 model, and the twiddle premise is checked by the Rust 
 all inputs: for random inputs at `n = 2^17` the measured error is about 2,000 times smaller.
 It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
 use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
+Grizzbit's bit layer (#751, step 1) is modelled too: the bit writer, including Rust's 64-bit accumulator and
+32-bit word emission, the bit reader, Rice codes, escaped partitions, zero padding and varints. A stream written
+by the writer decodes from its bytes to the values written, and truncated input is rejected. The models are
+compared with the shipped code on a Rust-generated fixture (`Morlet/BitstreamModelCheck.lean`).
 These are manually transcribed models, not proofs of the Rust byte parser;
-the shipped codec's complete serialized round trip remains tested and fuzzed, not proven.
+chunk headers, lengths, checksums, prediction and version dispatch are not yet modelled, so the shipped codec's
+complete serialized round trip remains tested and fuzzed, not proven.
 
 ## Anneal proofs of Rust MIR
 
@@ -210,7 +215,9 @@ parser. The codec's own checksum verification is what is under test.
   rounding.
   - What is proven is the part that makes the round trip exact once a grid is chosen: corrections restore
     any sample, and integer coding is lossless at the level of the predictor and zigzag.
-  - The integer stream's Rice and bit coding as a whole is tested and fuzzed, not proven.
+  - The integer stream's Rice and bit coding is proven in a Lean model of the writer and reader (#751, step 1),
+    compared with the Rust code by a fixture, not by a refinement proof. Its composition with headers,
+    checksums and prediction into a chunk round trip is tested and fuzzed, not proven.
 - **Kani harnesses attempted and dropped.** Each was attempted and exceeded a 20-minute limit without a
   verdict, so none was dropped for failing:
   - the bit writer and reader with symbolic widths;

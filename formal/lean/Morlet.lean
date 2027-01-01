@@ -7,3 +7,5 @@ import Morlet.Binary64
 import Morlet.Binary64Check
 import Morlet.FftDft
 import Morlet.FftError
+import Morlet.Bitstream
+import Morlet.BitWriter

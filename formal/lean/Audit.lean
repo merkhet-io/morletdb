@@ -79,7 +79,30 @@ run_cmd do
     `Morlet.FftError.errB_le,
     `Morlet.FftError.fft_error_closed,
     `Morlet.FftError.exactBf_eq_bf,
-    `Morlet.FftError.fft_error_dft]
+    `Morlet.FftError.fft_error_dft,
+    `Morlet.Bitstream.get_put,
+    `Morlet.Bitstream.getUnary_unary,
+    `Morlet.Bitstream.getRice_rice,
+    `Morlet.Bitstream.decPart_encPart,
+    `Morlet.Bitstream.width_ok,
+    `Morlet.Bitstream.decParts_encParts,
+    `Morlet.Bitstream.padding_ok,
+    `Morlet.Bitstream.getVarint_putVarint,
+    `Morlet.Bitstream.get_none,
+    `Morlet.Bitstream.getUnary_zeros,
+    `Morlet.Bitstream.getRice_truncated,
+    `Morlet.Bitstream.decPart_truncated,
+    `Morlet.Bitstream.getVarint_truncated,
+    `Morlet.BitWriter.shl_or_eq,
+    `Morlet.BitWriter.word_lt,
+    `Morlet.BitWriter.pushBits_abs,
+    `Morlet.BitWriter.put_bits,
+    `Morlet.BitWriter.rice_noWrap,
+    `Morlet.BitWriter.putRice_bits,
+    `Morlet.BitWriter.finish_bits,
+    `Morlet.BitWriter.ops_bytes,
+    `Morlet.BitWriter.decStream_truncated,
+    `Morlet.BitWriter.stream_roundtrip]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
