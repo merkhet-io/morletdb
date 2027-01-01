@@ -127,6 +127,13 @@ rewritten only by the ignored test `write_the_bitstream_model_fixture` with the 
 (`MORLET_WRITE_BITSTREAM_FIXTURE=1 cargo test -p grizzbit --lib write_the_bitstream_model_fixture -- --ignored`);
 the file is integer-only, so every platform reproduces it.
 
+The Grizzbit 1 chunk model (#751, step 2) is checked against the frozen golden chunks instead of a new fixture:
+`Morlet/ChunkModelCheck.lean` runs the model's `decode` on every version-2 and version-3 chunk in
+`testdata/rawcodec`, with CRC-32C and `Grid::value` (Lean's IEEE `Float`, the index converted with `Int64.toFloat`)
+filled in, and fails unless each decodes to its `.f64` samples bit for bit and is rejected after a single-byte change
+(every byte of chunks up to 600 bytes; in larger ones the first and last 8 bytes and every 97th). The Rust tests
+decode the same files to the same samples, so the model and the shipped decoder agree on them.
+
 The codec maps, read-back and envelope models predate these checks and are still related to the Rust code only by
 transcription and by the Rust tests. A similar fixture would suit the bit maps and the residual stream next. `bv_decide` proves properties
 of the Lean bit maps; it does not compare them with the Rust functions.
