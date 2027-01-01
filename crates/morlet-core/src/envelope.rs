@@ -1131,4 +1131,85 @@ mod tests {
             .collect();
         assert!(distance(&ea, &envelope(&late).unwrap(), lag).unwrap() > 0.5);
     }
+
+    // Shared with the Lean model check `formal/lean/Morlet/FftModelCheck.lean` (#740): inputs, the twiddle
+    // table and the outputs of this `fft`, as hex f64 bits. The Lean check evaluates `Fft.fftNew` with
+    // `Fft.rustButterfly` over IEEE doubles and bit reversal `FftDft.rev` on the same inputs and table, and
+    // fails unless every output bit matches; this test fails unless Rust's `fft` still produces the file.
+    const MODEL_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/fft-model/v1.txt"
+    );
+    const MODEL_SIZES: [usize; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+
+    fn model_inputs(n: usize, inverse: bool) -> (Vec<f64>, Vec<f64>) {
+        let mut state = 0x7374_3740 ^ (n as u64) << 1 ^ inverse as u64;
+        let mut next = || {
+            // splitmix64
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut sample = |i: usize| match i % 17 {
+            0 => 0.0,
+            5 => -0.0,
+            _ => {
+                let u = (next() >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                u * 10f64.powi((next() % 9) as i32 - 4)
+            }
+        };
+        let re = (0..n).map(&mut sample).collect();
+        let im = (0..n).map(|i| sample(i + 3)).collect();
+        (re, im)
+    }
+
+    fn hex(v: &[f64]) -> String {
+        v.iter().map(|x| format!("{:016x}", x.to_bits())).collect()
+    }
+
+    fn model_fixture_text() -> String {
+        let mut out = String::from(
+            "# fft model fixture v1 (#740): n inverse, then in_re in_im cos sin out_re out_im\n",
+        );
+        for &n in &MODEL_SIZES {
+            for inverse in [false, true] {
+                let (mut re, mut im) = model_inputs(n, inverse);
+                let (in_re, in_im) = (re.clone(), im.clone());
+                let table = twiddles(n, inverse);
+                fft(&mut re, &mut im, inverse);
+                out.push_str(&format!("case {n} {}\n", inverse as u8));
+                for (name, v) in [
+                    ("in_re", &in_re),
+                    ("in_im", &in_im),
+                    ("cos", &table.0),
+                    ("sin", &table.1),
+                    ("out_re", &re),
+                    ("out_im", &im),
+                ] {
+                    out.push_str(&format!("{name} {}\n", hex(v)));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fft_matches_the_lean_model_fixture() {
+        let text = std::fs::read_to_string(MODEL_FIXTURE).expect("testdata/fft-model/v1.txt");
+        assert_eq!(
+            text,
+            model_fixture_text(),
+            "fft or its twiddles no longer reproduce the Lean model fixture"
+        );
+    }
+
+    /// Writes the fixture; run once with `--ignored` when it is created, never to hide a failure.
+    #[test]
+    #[ignore]
+    fn write_the_lean_model_fixture() {
+        std::fs::create_dir_all(std::path::Path::new(MODEL_FIXTURE).parent().unwrap()).unwrap();
+        std::fs::write(MODEL_FIXTURE, model_fixture_text()).unwrap();
+    }
 }

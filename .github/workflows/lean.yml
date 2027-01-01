@@ -6,12 +6,14 @@ on:
       - 'formal/lean/**'
       - 'crates/grizzbit/**'
       - 'crates/morlet-core/src/envelope*'
+      - 'testdata/fft-model/**'
       - '.github/workflows/lean.yml'
   pull_request:
     paths:
       - 'formal/lean/**'
       - 'crates/grizzbit/**'
       - 'crates/morlet-core/src/envelope*'
+      - 'testdata/fft-model/**'
       - '.github/workflows/lean.yml'
   workflow_dispatch:
 permissions:
@@ -35,3 +37,6 @@ jobs:
       - name: Audit transitive axiom dependencies
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Audit.lean
+      - name: Check the FFT model against Rust's fft (testdata/fft-model)
+        working-directory: formal/lean
+        run: lake env lean -DwarningAsError=true Morlet/FftModelCheck.lean

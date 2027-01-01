@@ -1,0 +1,49 @@
+# How the Lean models relate to the Rust code (issue #740)
+
+The Lean proofs in this directory are about models written by hand from the Rust code. A proof says nothing
+about the Rust function if its model differs from it: an index, a loop bound, an order of operations. This note
+compares three ways to close that gap, starting with the FFT (`morlet_core::envelope::fft`, #737/#738). It
+records what was chosen and why.
+
+## Options
+
+| | What it establishes | What it trusts | Cost for the FFT | Maintenance |
+|---|---|---|---|---|
+| **1. Differential test of the model** (chosen now) | On the fixture inputs, the Lean model and the shipped Rust function produce the same output bits. | The test inputs; Lean's `Float` and Rust's `f64` both being IEEE binary64 without fused operations. | Small: one Rust test, one Lean file, one fixture. | Low: the Rust test fails if `fft` changes, and the fixture is then rewritten deliberately. |
+| **2. Translate the Rust code into Lean, then prove it refines the model** ([Aeneas](https://github.com/AeneasVerif/aeneas) via Charon; [hax](https://github.com/cryspen/hax), whose Lean route now goes through Aeneas) | For **all** inputs, the translated function equals the model. | The translator (Charon/Aeneas semantics of the Rust subset) and Lean. | Large. `fft` needs refactoring first: Aeneas does not support interior mutability (the `thread_local!` `RefCell` twiddle cache) or closures (`.map(...)` in `twiddles`), and its support for nested loops is limited, while the FFT has three. A kernel taking the table as an argument, with loops moved into separate functions, might translate. Then each loop needs its own specification and proof. | High: a second toolchain, its pinned Lean version (reports mention drift between tools), and proofs that break when the Rust changes shape. |
+| **3. Write the kernel in Lean and generate Rust** | The generated code is the proved code. | The code generator. | Large, and replaces hand-tuned Rust. | Rejected: the codebase keeps Rust as the source of truth, and performance work such as #737 happens in Rust. |
+
+## Decision
+
+Option 1 now, for the FFT:
+
+- `testdata/fft-model/v1.txt` holds seeded inputs, including signed zeros and magnitudes from 1e-4 to 1e4, for
+  sizes 1 to 128 in both directions. It also holds the twiddle table and the outputs of the shipped `fft`, all as
+  f64 bits.
+- The Rust test `fft_matches_the_lean_model_fixture` (`crates/morlet-core/src/envelope.rs`) fails unless the
+  current `fft` and `twiddles` reproduce the file exactly.
+- `Morlet/FftModelCheck.lean` evaluates the model on the same inputs and table:
+  - `Fft.fftNew` with `Fft.rustButterfly` over Lean's IEEE `Float`;
+  - bit reversal by `FftDft.rev`;
+  - division by `n` for the inverse.
+
+  It fails unless all 16 cases match bit for bit. CI runs it as its own step (`lake env lean
+  Morlet/FftModelCheck.lean`), because Lake does not track the fixture file as an input of the library build.
+
+This checks the index arithmetic, the loop structure, the evaluation order inside each butterfly (exactly, because
+floating-point operations are not associative), and the permutation. The permutation matters because Rust uses an
+in-place swap loop that the DFT proof (#741) models only as the function `rev`.
+
+It does not check `sin_cos`, which is read from the file, or sizes above 128. The model stores arrays as
+functions, so evaluating it costs about n³. Agreement on 16 cases is evidence, not a proof.
+
+Option 2 stays open if a refinement proof becomes worth its cost: for a kernel that changes rarely and whose
+inputs cannot be covered by tests. A first experiment would be to extract a cache-free `fft_with_table`, with
+each loop in its own function, and see what Charon and Aeneas accept.
+
+## Other models
+
+The codec, read-back and envelope models in this directory predate this check and are still related to the Rust
+code only by transcription and by the Rust tests. A similar fixture, with inputs and outputs produced by the Rust
+function and evaluated in Lean, would suit the bit maps and the residual stream next. `bv_decide` proves properties
+of the Lean bit maps; it does not compare them with the Rust functions.
