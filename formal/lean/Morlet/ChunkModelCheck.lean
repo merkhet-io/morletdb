@@ -11,8 +11,9 @@ parameters the proofs leave open instantiated as the shipped code computes them:
   `Int64.toFloat` (C's `(double)`, round to nearest, as Rust's `as f64`), multiplied by or divided by the scale, then
   the offset added in version 3.
 
-Every chunk must decode to its recorded samples, bit for bit, and must be rejected once a single byte is changed:
-every byte of chunks up to 600 bytes, and in larger ones the first and last 8 bytes and every 97th byte. CRC-32C
+Every chunk must decode to its recorded samples, bit for bit, and must be rejected after a single-byte change: one
+change per tested position (the byte plus 1, modulo 256), at every byte of chunks up to 600 bytes and, in larger ones,
+at the first and last 8 bytes and every 97th byte. CRC-32C
 detects every single-byte change, so this exercises the modelled checksum comparison rather than the header and
 stream checks behind it. The version-5 and version-6 chunks are not decoded here (#751
 steps 3 and 4). -/

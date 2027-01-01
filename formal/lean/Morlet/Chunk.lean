@@ -469,8 +469,9 @@ theorem verified_seal (crc : List Nat → Nat) (b : List Nat) (v : Nat) (rest : 
   simp only [this, if_false, if_true, show v = 2 ∨ v = 3 ∨ v = 5 ∨ v = 6 by omega, not_true_eq_false]
 
 /-- **The Grizzbit 1 chunk round trip, on bytes.** For 1 to 32768 samples that `validate` accepts and every encoder
-choice meeting `Enc.Ok` (raw; float bits with any valid stream; a version-2 or version-3 grid with any mode, scale,
-offset and indices, with or without corrections), decoding the sealed bytes gives the samples back, bit for bit.
+choice meeting `Enc.Ok` (raw; float bits with any valid stream; a version-2 or version-3 grid with mode 0 or 1, a
+positive finite scale, a finite offset in version 3 and any indices, with or without corrections), decoding the
+sealed bytes gives the samples back, bit for bit.
 It holds for every checksum function and every grid-value function (the same on both sides). -/
 theorem chunk_roundtrip (crc : List Nat → Nat) (gv : Grid → Word → Word) (xs : List Word) (e : Enc)
     (hn : 0 < xs.length ∧ xs.length ≤ 32768) (hv : ∀ x ∈ xs, valid x = true) (he : e.Ok gv xs) :
