@@ -37,6 +37,9 @@ jobs:
       - name: Audit transitive axiom dependencies
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Audit.lean
+      - name: Check the constants of the FFT error bound (fft_error_closed)
+        working-directory: formal/lean
+        run: python3 scripts/fft_error_constants.py --check
       - name: Check the FFT model against Rust's fft (testdata/fft-model)
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Morlet/FftModelCheck.lean

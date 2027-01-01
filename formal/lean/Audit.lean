@@ -67,7 +67,19 @@ run_cmd do
     `Morlet.FftDft.fftNew_is_dft,
     `Morlet.FftDft.fft_is_dft,
     `Morlet.FftDft.sum_roots_zero,
-    `Morlet.FftDft.fft_inverse]
+    `Morlet.FftDft.fft_inverse,
+    `Morlet.FftError.stageG_spec,
+    `Morlet.FftError.run_rel,
+    `Morlet.FftError.bnd_add,
+    `Morlet.FftError.round_pair,
+    `Morlet.FftError.prod_err,
+    `Morlet.FftError.local_step,
+    `Morlet.FftError.run_error,
+    `Morlet.FftError.fft_error,
+    `Morlet.FftError.errB_le,
+    `Morlet.FftError.fft_error_closed,
+    `Morlet.FftError.exactBf_eq_bf,
+    `Morlet.FftError.fft_error_dft]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
