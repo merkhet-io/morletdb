@@ -1,5 +1,5 @@
-//! Compile beside the original compare.rs and the current version. See RESULTS.md.
-#[path = "current.rs"]
+//! Compare the checked-in reference and the current scorer. See RESULTS.md.
+#[path = "../../crates/morlet-core/src/compare.rs"]
 mod new;
 #[path = "original.rs"]
 mod old;

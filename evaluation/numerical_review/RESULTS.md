@@ -18,6 +18,9 @@ history, four active columns for the primary score and eight for calibration.
 | 1,000 | 231.786 | 139.148 | 107.310 | 0.086 |
 | 2,000 | 687.170 | 258.262 | 489.270 | 0.182 |
 
+The table records the development run before integration with #769. Repeating the
+commands below measures the current scorer against the same frozen reference.
+
 The SQL path includes history loading and spread estimation. At 2,000 rows the median
 improved by a factor of 2.66. At 200 rows the difference is small. A preliminary SQL
 run used different transports (Unix socket and TCP) and gave 107.353 → 103.382,
@@ -110,8 +113,8 @@ bytes including padding and checks decoded bits. Median batch times use seven al
 | Floating noise | 1,032,544 | 1,032,544 | 5.032 | 5.063 |
 
 [RiceLength.lean](../../formal/lean/Morlet/RiceLength.lean) proves that a minimizer of
-the estimated Rice cost and its legal immediate neighbors include a minimum-length Rice
-encoding in the bitstream model. The Rust test checks escape separately and compares to
+the estimated Rice cost and its legal immediate neighbors include a minimum-length
+non-escape encoding among Rice parameters 0–62 in the bitstream model. The Rust test checks escape separately and compares to
 all legal choices on 4,096 seeded partitions and boundary cases. The theorem covers
 neither byte padding nor the Rust writer. Only the grid saved bytes (1.23%). Every
 refined median was slower. Keep the existing writer and fixtures. Independent-reader
@@ -121,18 +124,17 @@ validation would be needed before adopting a changed writer.
 
 Use two disposable databases with the respective release extensions already installed.
 Set `OLD_DSN` and `NEW_DSN` to their connections, with the same transport. The Python
-script uses psycopg 3 and rolls back its trial tables. The Rust comparison needs the
-original commit in the local Git history.
+script uses psycopg 3 and rolls back its trial tables. The Rust comparison reads [the frozen reference](original.rs)
+from this directory. It contains the scoring functions from `crates/morlet-core/src/compare.rs`
+at `dcf2f57c020de2b3eb1d9912cf845788fea70dee`, with unit tests omitted.
+It also works in a source archive without Git history.
 
 ```sh
+set -e
 python3 evaluation/numerical_review/history.py "$OLD_DSN" "$NEW_DSN"
 cargo test --offline --locked --release -p grizzbit --lib rice_trial -- --include-ignored --nocapture
 cargo test --offline --locked --release -p morlet-core --lib envelope::trial -- --include-ignored --nocapture --test-threads=1
-set -e
 d=$(mktemp -d)
-git show dcf2f57c:crates/morlet-core/src/compare.rs > "$d/original.rs"
-cp crates/morlet-core/src/compare.rs "$d/current.rs"
-cp evaluation/numerical_review/ranking.rs "$d/"
-rustc --edition 2021 -O -A dead_code "$d/ranking.rs" -o "$d/bench"
+rustc --edition 2021 -O -A dead_code evaluation/numerical_review/ranking.rs -o "$d/bench"
 "$d/bench"
 ```
