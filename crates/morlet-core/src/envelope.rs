@@ -431,6 +431,13 @@ fn max_lagged_sum(a: &[f64], b: &[f64], first: usize, last: usize) -> f64 {
 /// `sign * 2π * j / n`; `j / n` and `k / len` differ only by a power of two, so the angle, its `sin_cos`, and
 /// every butterfly are the same values in the same order.
 pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
+    bit_reverse(re, im);
+    let table = twiddles(re.len(), inverse);
+    fft_stages(re, im, inverse, &table.0, &table.1);
+}
+
+/// Bit-reversal permutation of both arrays, in place.
+fn bit_reverse(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
@@ -445,8 +452,13 @@ pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
             im.swap(i, j);
         }
     }
-    let table = twiddles(n, inverse);
-    let (cos, sin) = (&table.0[..], &table.1[..]);
+}
+
+/// The butterfly stages and the inverse's division by `n`, after bit reversal, with the table `cos`/`sin` of
+/// `sign * 2π * j / n` for `j < n/2`. Separate from `fft` so a test can supply a recorded table: these stages use
+/// only IEEE `+ - * /`, so their bits do not depend on the platform's `sin_cos`.
+fn fft_stages(re: &mut [f64], im: &mut [f64], inverse: bool, cos: &[f64], sin: &[f64]) {
+    let n = re.len();
     let mut len = 2;
     while len <= n {
         let half = len / 2;
@@ -1130,5 +1142,153 @@ mod tests {
             .map(|t| burst((t + 1500) % n) * (t as f64 * 0.9).sin())
             .collect();
         assert!(distance(&ea, &envelope(&late).unwrap(), lag).unwrap() > 0.5);
+    }
+
+    // Shared with the Lean model check `formal/lean/Morlet/FftModelCheck.lean` (#740): inputs, the twiddle
+    // table and the outputs of this `fft`, as hex f64 bits. The Lean check evaluates `Fft.fftNew` with
+    // `Fft.rustButterfly` over IEEE doubles and bit reversal `FftDft.rev` on the same inputs and table, and
+    // fails unless every output bit matches. This test fails unless Rust's bit reversal and stages, given the
+    // recorded table, still produce the recorded outputs (platform independent: IEEE `+ - * /` only). The
+    // recorded table comes from `twiddles` on the platform that wrote the file; neither side validates it.
+    const MODEL_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/fft-model/v1.txt"
+    );
+    const MODEL_SIZES: [usize; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+
+    fn model_inputs(n: usize, inverse: bool) -> (Vec<f64>, Vec<f64>) {
+        let mut state = 0x7374_3740 ^ (n as u64) << 1 ^ inverse as u64;
+        let mut next = || {
+            // splitmix64
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut sample = |i: usize| match i % 17 {
+            0 => 0.0,
+            5 => -0.0,
+            _ => {
+                let u = (next() >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                u * 10f64.powi((next() % 9) as i32 - 4)
+            }
+        };
+        let re = (0..n).map(&mut sample).collect();
+        let im = (0..n).map(|i| sample(i + 3)).collect();
+        (re, im)
+    }
+
+    fn hex(v: &[f64]) -> String {
+        v.iter().map(|x| format!("{:016x}", x.to_bits())).collect()
+    }
+
+    fn model_fixture_text() -> String {
+        let mut out = String::from(
+            "# fft model fixture v1 (#740): n inverse, then in_re in_im cos sin out_re out_im\n",
+        );
+        for &n in &MODEL_SIZES {
+            for inverse in [false, true] {
+                let (mut re, mut im) = model_inputs(n, inverse);
+                let (in_re, in_im) = (re.clone(), im.clone());
+                let table = twiddles(n, inverse);
+                fft(&mut re, &mut im, inverse);
+                out.push_str(&format!("case {n} {}\n", inverse as u8));
+                for (name, v) in [
+                    ("in_re", &in_re),
+                    ("in_im", &in_im),
+                    ("cos", &table.0),
+                    ("sin", &table.1),
+                    ("out_re", &re),
+                    ("out_im", &im),
+                ] {
+                    if v.is_empty() {
+                        out.push_str(&format!("{name}\n"));
+                    } else {
+                        out.push_str(&format!("{name} {}\n", hex(v)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Parses the fixture into (n, inverse, [in_re, in_im, cos, sin, out_re, out_im]).
+    fn parse_model_fixture(text: &str) -> Vec<(usize, bool, Vec<Vec<f64>>)> {
+        let mut lines = text.lines().skip(1);
+        let mut cases = Vec::new();
+        while let Some(head) = lines.next() {
+            let mut head = head.split(' ');
+            assert_eq!(head.next(), Some("case"));
+            let n: usize = head.next().unwrap().parse().unwrap();
+            let inverse = match head.next() {
+                Some("0") => false,
+                Some("1") => true,
+                other => panic!("fixture case n={n}: inverse must be 0 or 1, not {other:?}"),
+            };
+            let fields = (0..6)
+                .map(|_| {
+                    let words = lines.next().unwrap().split(' ').nth(1).unwrap_or("");
+                    (0..words.len() / 16)
+                        .map(|i| {
+                            f64::from_bits(
+                                u64::from_str_radix(&words[16 * i..16 * i + 16], 16).unwrap(),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            cases.push((n, inverse, fields));
+        }
+        cases
+    }
+
+    #[test]
+    fn fft_matches_the_lean_model_fixture() {
+        let text = std::fs::read_to_string(MODEL_FIXTURE).expect("testdata/fft-model/v1.txt");
+        let cases = parse_model_fixture(&text);
+        let keys: Vec<(usize, bool)> = cases.iter().map(|(n, inverse, _)| (*n, *inverse)).collect();
+        let expected: Vec<(usize, bool)> = MODEL_SIZES
+            .iter()
+            .flat_map(|&n| [(n, false), (n, true)])
+            .collect();
+        assert_eq!(
+            keys, expected,
+            "fixture cases must be every size in MODEL_SIZES, both directions, in order"
+        );
+        for (n, inverse, f) in cases {
+            let (mut re, mut im) = model_inputs(n, inverse);
+            assert_eq!(
+                (hex(&re), hex(&im)),
+                (hex(&f[0]), hex(&f[1])),
+                "inputs, n={n}"
+            );
+            // Bit reversal and stages as in `fft`, with the recorded table: independent of the platform's
+            // `sin_cos`, which only the Lean-side comparison's inputs come from.
+            bit_reverse(&mut re, &mut im);
+            fft_stages(&mut re, &mut im, inverse, &f[2], &f[3]);
+            assert_eq!(
+                (hex(&re), hex(&im)),
+                (hex(&f[4]), hex(&f[5])),
+                "fft no longer reproduces the Lean model fixture, n={n} inverse={inverse}"
+            );
+        }
+        // Where the platform's sin_cos gives the recorded table, the full `fft` reproduces the file too.
+        if model_fixture_text() == text {
+            eprintln!("fft model fixture: this platform also reproduces the recorded twiddles");
+        }
+    }
+
+    /// Writes the fixture, only with `MORLET_WRITE_FFT_FIXTURE=1`: run once when it is created, never to hide a
+    /// failure. Selecting ignored tests alone does not touch the checked-in file.
+    #[test]
+    #[ignore]
+    fn write_the_lean_model_fixture() {
+        if std::env::var("MORLET_WRITE_FFT_FIXTURE").as_deref() != Ok("1") {
+            eprintln!("set MORLET_WRITE_FFT_FIXTURE=1 to rewrite testdata/fft-model/v1.txt");
+            return;
+        }
+        std::fs::create_dir_all(std::path::Path::new(MODEL_FIXTURE).parent().unwrap()).unwrap();
+        std::fs::write(MODEL_FIXTURE, model_fixture_text()).unwrap();
     }
 }

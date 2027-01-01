@@ -81,7 +81,9 @@ axioms to exist; generated auxiliary theorems are also audited. Review changes t
 1. Formalize the bit writer/reader, Rice escapes, varints, lengths and parse failures. Compose with the
    residual-stream result to prove a serialized chunk round trip, including all persisted versions.
 2. Establish Rust-to-model correspondence. The current definitions are manually transcribed; no Rust
-   refinement to these models is yet proved. The separate [Anneal project](../anneal/README.md)
+   refinement to these models is yet proved. For the FFT, `Morlet/FftModelCheck.lean` compares the model with
+   the shipped `fft` bit for bit on a Rust-generated fixture (a test, not a proof; see
+   [RUST-CORRESPONDENCE.md](RUST-CORRESPONDENCE.md), #740). The separate [Anneal project](../anneal/README.md)
    captures Rust for safety proofs. Existing Kani proofs complement these Lean models; no tool
    currently proves the complete codec.
 3. Formalize fixed/LPC predictor history and coefficient decoding, grid reconstruction agreement, and
@@ -95,7 +97,7 @@ axioms to exist; generated auxiliary theorems are also audited. Review changes t
    is checked against IEEE results by tests, not derived from a formal IEEE 754 specification. Over exact
    arithmetic the FFT computes the DFT and its inverse (#741); its floating-point rounding error is not bounded,
    and Rust's in-place bit-reversal swap loop is not modelled. The Lean models are not mechanically tied to the
-   Rust code (#740).
+   Rust code (#740); the FFT model is compared with it on test inputs.
 
 The existing [verification inventory](../../docs/verification.md) and
 [search contract](../../docs/search-contract.md) remain the authoritative statements about shipped behavior.
