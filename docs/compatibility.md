@@ -253,7 +253,7 @@ After installing the new binary and SQL files, reconnect and run
 `ALTER EXTENSION pg_morlet UPDATE TO '0.3.23';` in each database. This adds functions and replaces
 definitions without rewriting collection tables. Capture indicator cache entries marked v1 are ignored
 and left in place. Recomputing a cache miss requires the original interval to be readable. An envelope
-spectrum band without usable FFT bins now raises an error. See [spectral analysis](spectral-analysis.md).
+spectrum band with fewer than two usable FFT bins now raises an error. See [spectral analysis](spectral-analysis.md).
 
 Stored extractor checkpoints, segment values, chunks and search envelopes retain their versions.
 Opt in separately to [v2 features](morlet-extractor.md) and
