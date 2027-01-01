@@ -49,15 +49,19 @@ while len(div) < 150:
     a, b = rand_double(), rand_double()
     if normal(a / b):
         div.append((bits(a), bits(b), bits(a / b)))
-# products that are exact ties (ties to even decides): small significands with a low bit set
-ties = 0
-while ties < 40:
-    a = val(((1023 + rng.randint(-5, 5)) << 52) | (rng.getrandbits(20) << 32) | 1)
+# products that are exact ties (ties to even decides), both directions: a tie rounds up when the candidate below
+# is odd and down when it is even, so a rounder that always breaks ties one way fails half of these
+ups, downs = 0, 0
+while ups < 20 or downs < 20:
+    a = val(((1023 + rng.randint(-5, 5)) << 52) | (rng.getrandbits(32) << 20) | (rng.getrandbits(19) << 1) | 1)
     b = val(((1023 + rng.randint(-5, 5)) << 52) | (1 << 51) | (rng.getrandbits(8) << 43))
     exact = Fraction(a) * Fraction(b)
     if is_tie(exact, a * b):
-        mul.append((bits(a), bits(b), bits(a * b)))
-        ties += 1
+        up = Fraction(a * b) > exact
+        if (up and ups < 20) or (not up and downs < 20):
+            mul.append((bits(a), bits(b), bits(a * b)))
+            ups, downs = ups + up, downs + (not up)
+assert ups == 20 and downs == 20
 # integers, including above 2^53 where `as f64` rounds (ties at odd multiples of half a unit)
 for n in [1, 2, 3, 7, 4096, 65535, 2**52, 2**53 - 1, 2**53, 2**53 + 1, 2**53 + 3, 2**54 + 2, 2**60 + 2**7]:
     nat.append((n, bits(float(n))))

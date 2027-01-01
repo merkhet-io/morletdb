@@ -2,8 +2,12 @@ import Morlet.Fft
 
 /-! # The radix-2 FFT computes the discrete Fourier transform (issue #741)
 
-`Morlet.Fft.fft_eq` proves that the reordered FFT of #737 equals the previous loop order for any butterfly. This
-file proves what both compute, over exact arithmetic: with the bit-reversal permutation first, butterflies
+`Morlet.Fft.fft_eq` proves that the reordered FFT of #737 equals the previous loop order for any butterfly,
+**provided** each table entry the new order reads equals the twiddle the old order computed. For Rust's floating-point
+angles that premise is `Fft.ScalesExactly`, proved in the binary64 model of `Morlet.Binary64` and checked by the Rust
+test `twiddle_angles_match_for_every_size`. Here the twiddles are exact powers `ω^j`, so the premise holds by
+definition (`fft_is_dft` uses `fft_eq` with `rfl`). This file proves what both orders compute, over exact
+arithmetic: with the bit-reversal permutation first, butterflies
 `(a, b) ↦ (a + w·b, a − w·b)` and stage `p` twiddles `ω^(k·2^(m−p−1))`, the transform of length `n = 2^m` is the
 DFT `X[u] = Σ_{t<n} x[t]·ω^(t·u)` (`fft_is_dft`, and `fftNew_is_dft` for the shipped loop order), and the
 transform with `ω'` (`ω·ω' = 1`) followed by scaling with `c` (`c·n = 1`) inverts it (`fft_inverse`).
