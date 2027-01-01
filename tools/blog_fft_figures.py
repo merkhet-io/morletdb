@@ -213,11 +213,11 @@ def fig_table():
             on = j in used
             b.append(f'<circle cx="{x}" cy="{y}" r="8" fill="{GREEN if on else "none"}" stroke="{GREEN if on else LINE}" stroke-width="1.5"/>')
             b.append(t(x, y + 4, str(j), PANEL if on else MUTED, "middle", 9, mono=True))
-    b.append(t(x0, y0 + 4 * 42 + 6, "computed once per size with sin_cos,", MUTED, "start", 11))
-    b.append(t(x0, y0 + 4 * 42 + 22, "then only looked up", MUTED, "start", 11))
+    b.append(t(x0, y0 + 4 * 42 + 6, "computed once per size and direction", MUTED, "start", 11))
+    b.append(t(x0, y0 + 4 * 42 + 22, "with sin_cos, then only looked up", MUTED, "start", 11))
     return svg("f5", w, h, "The twiddle table",
                "Left, a circle with eight green points, the table entries 0 to 7 for n = 16, spaced by one sixteenth of a turn. Right, which entries each stage reads: blocks of 2 read entry 0; blocks of 4 read 0 and 4; blocks of 8 read 0, 2, 4 and 6; blocks of 16 read all eight.",
-               "".join(b)) + cap("Figure 5. All twiddles of a transform are points on one circle. The table holds them once per size; each stage reads every k-th entry. Before, the code computed them again with sin_cos in every stage, n − 1 times per transform.")
+               "".join(b)) + cap("Figure 5. All twiddles of a transform are points on one circle. The table holds them once per size and direction; each stage reads every k-th entry. Before, the code computed them again with sin_cos in every stage, n − 1 times per transform.")
 
 # ---------- Figure 6: E737 results
 def fig_results():
@@ -242,7 +242,7 @@ def fig_results():
         ratio = before / after
         b.append(t(x0 + before * scale + 60, y + 25, f"{ratio:.2f}×", GREEN, "start", 13, weight=600))
     return svg("f6", w, h, "Full envelope build on a Raspberry Pi 3B+, before and after",
-               "Median of six builds each. Wall time: 70.0 seconds before, 46.3 after, 1.51 times faster. Backend CPU: 63.1 seconds before, 33.0 after, 1.91 times less.",
+               "Median of six builds each. Wall time: 70.0 seconds before, 46.3 after, a speedup of 1.51 times. Backend CPU: 63.1 seconds before, 33.0 after, 48% less.",
                "".join(b)) + cap("Figure 6. E737, the confirmation run: one full envelope build of 26.7 million samples inside PostgreSQL on the Pi, median of six builds per version.")
 
 figs = {"signal": fig_signal(), "butterfly": fig_butterfly(), "flow": fig_flow(), "order": fig_order(), "table": fig_table(), "results": fig_results()}
