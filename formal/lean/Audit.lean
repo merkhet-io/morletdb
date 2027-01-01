@@ -102,7 +102,11 @@ run_cmd do
     `Morlet.BitWriter.finish_bits,
     `Morlet.BitWriter.ops_bytes,
     `Morlet.BitWriter.decStream_truncated,
-    `Morlet.BitWriter.stream_roundtrip]
+    `Morlet.BitWriter.stream_roundtrip,
+    `Morlet.Middle.even,
+    `Morlet.Middle.odd,
+    `Morlet.RiceLength.partition_length,
+    `Morlet.RiceLength.three_candidates]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()

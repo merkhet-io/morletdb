@@ -20,12 +20,14 @@ The [CI workflow](../../.github/workflows/lean.yml) builds the project and runs 
 
 ## What is proved
 
-The audit requires 89 named theorems. Names below are qualified by `Morlet.Codec`,
+The audit requires 93 named theorems. Names below are qualified by `Morlet.Codec`,
 `Morlet.Envelope`, `Morlet.Readback`, `Morlet.Fft`, `Morlet.Binary64`, `Morlet.FftDft`, `Morlet.FftError`,
-`Morlet.Bitstream`, or `Morlet.BitWriter`.
+`Morlet.Bitstream`, `Morlet.BitWriter`, `Morlet.Middle`, or `Morlet.RiceLength`.
 
 | Rust / contract | Lean model and principal results | Scope |
 |---|---|---|
+| `crates/morlet-core/src/compare.rs` (#763) | `Middle.even`, `Middle.odd` | On sorted ranks under a total order, deleting any item gives the same middle operand(s) as the three-rank rule, including ties. Selection, floating-point arithmetic and the SQL population are outside the model. |
+| `crates/grizzbit/src/lib.rs` (#768 experiment) | `RiceLength.partition_length`, `RiceLength.three_candidates` | For any minimizer of the estimated Rice cost over 0..62, every legal Rice partition has an equal or shorter encoding within one step of that minimizer. Uses `Bitstream.encPart` lengths. The estimator implementation, escape comparison and byte padding are separate. |
 | `crates/grizzbit/src/lib.rs`: `ordered_bits`, `float_from_ordered` | `orderedBits_left_inverse`, `orderedBits_right_inverse`, `signed_zeros_distinct` | All 2^64 bit patterns, including signed zeros and NaN payloads. IEEE numeric-order monotonicity is not yet proved in Lean. |
 | `zigzag`, `unzigzag` | `zigzag_left_inverse`, `zigzag_right_inverse` | Both inverse directions, all 64-bit words. Arithmetic right shift and modular negation are explicit. |
 | `residuals`, `decode_ints` | `residual_inverse`, `residual_stream_roundtrip` | Arbitrary stream length and history, for any deterministic predictor shared by encoder and decoder. Newest-first history; all operations wrap modulo 2^64. No assumption that intermediate arithmetic does not overflow. Header parsing, bitstream reads and `CodecError` cases in `decode_ints` are not modeled. |
@@ -76,7 +78,7 @@ See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/
 
 `Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
 dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the five
-exact generated native-check axiom names. It requires all 89 named theorems and all five native-check
+exact generated native-check axiom names. It requires all 93 named theorems and all five native-check
 axioms to exist; generated auxiliary theorems are also audited. Review changes to this allowlist like changes to a proof assumption.
 
 ## Remaining proof obligations, in order
