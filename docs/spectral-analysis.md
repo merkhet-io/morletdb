@@ -55,10 +55,15 @@ equal it for any particular interval. A tone between two bins loses amplitude in
 **Very small and very large signals.** A segment whose largest magnitude is below 2⁻²⁵² (about 1.4e-76) or above
 2²⁵² is multiplied by a power of two before it is detrended, and the result is scaled back. Squaring therefore neither
 underflows nor overflows: a representable tone, such as one of amplitude 1e-200, keeps a representable `amplitude` or
-`rms` value instead of 0 (#761). Reduced bins and envelope spectra are scaled the same way. A power of two changes no
-digits, and segments in between are not scaled, so their values are exactly what they were before this rule. A `psd`
-value is a density in unit²/Hz, and it still underflows to 0 when that density is below the smallest double: about
-1e-308, which a tone of amplitude 1e-200 falls below.
+`rms` value instead of 0 (#761). Amplitude and RMS bins reduced for display, and envelope spectra, are scaled the same
+way. A power of two changes no digits, and segments in between are not scaled, so their values are exactly what they
+were before this rule. A huge segment is scaled down only to just below 2²⁵², so a component's power is lost only if
+the component is below about 1e-230 times the segment's peak, far below the rounding error of that peak's transform
+(about 1e-16 of it). A value within
+rounding error of the largest double (about 1.8e308) can still become infinite. A `psd` value is a density in
+unit²/Hz and is not rescaled: it loses precision below about 2.2e-308 and becomes 0 below the smallest positive
+double (about 4.9e-324), as a tone of amplitude 1e-200 does. PSD bins reduced for display are summed before they
+are divided, so they can overflow near the largest double.
 
 `window` is a reserved word in PostgreSQL: pass it by name with quotes, `"window" => 'flattop'`.
 

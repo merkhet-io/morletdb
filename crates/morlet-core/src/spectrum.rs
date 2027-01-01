@@ -344,8 +344,11 @@ fn scale2(mut x: f64, mut e: i32) -> f64 {
     x
 }
 
-/// The power-of-two exponent that brings the largest magnitude `max` near 1, or 0 when `max` is 0, not finite or
-/// already within [SMALL, BIG].
+/// The power-of-two exponent to scale by, or 0 when `max` (the largest magnitude) is 0, not finite or already within
+/// [SMALL, BIG]. A tiny `max` is brought near 1: scaling up loses nothing. A huge one is brought just below BIG,
+/// the least scaling down that keeps squares finite. Squared components then underflow only below about 2^-760 times
+/// the square of `max`'s order (instead of about 2^-510 when scaling `max` to 1); smaller ones are far below the
+/// rounding error of the transform of `max` anyway (#770 review).
 fn shift_for(max: f64) -> i32 {
     if !(max > 0.0 && max.is_finite()) || (SMALL..=BIG).contains(&max) {
         return 0;
@@ -356,8 +359,12 @@ fn shift_for(max: f64) -> i32 {
     } else {
         (max, 0)
     };
-    let e = ((x.to_bits() >> 52) & 0x7ff) as i32 - 1023;
-    -(e - extra)
+    let e = ((x.to_bits() >> 52) & 0x7ff) as i32 - 1023 - extra;
+    if max > BIG {
+        251 - e
+    } else {
+        -e
+    }
 }
 
 /// Accumulates segment power spectra (|X_k|^2, k in 0..=n/2) for one window and detrend.
@@ -372,6 +379,8 @@ pub struct Accumulator {
     detrend: Detrend,
     power: Vec<f64>,
     shift: i32,
+    /// Whether any segment so far had a nonzero power; until then `shift` is free to follow the next segment.
+    nonzero: bool,
     segments: usize,
     seg: Vec<f64>,
     re: Vec<f64>,
@@ -385,6 +394,7 @@ impl Accumulator {
             detrend,
             power: vec![0.0; segment / 2 + 1],
             shift: 0,
+            nonzero: false,
             segments: 0,
             seg: vec![0.0; segment],
             re: vec![0.0; segment],
@@ -420,20 +430,32 @@ impl Accumulator {
         }
         self.im.fill(0.0);
         fft(&mut self.re, &mut self.im, false);
+        // A segment with no power adds nothing; it must not fix the exponent for the segments after it (#770 review).
+        let half = n / 2 + 1;
+        if self.re[..half]
+            .iter()
+            .chain(&self.im[..half])
+            .all(|v| *v == 0.0)
+        {
+            self.segments += 1;
+            return;
+        }
         // This segment's power is stored at 4^(pre + s); bring it and the sums to the smaller of the two exponents
-        // (factors at most 1, exact unless the scaled-down part is negligible next to the other).
+        // (factors at most 1, exact unless the scaled-down part is negligible next to the other). Before the first
+        // segment with power, the sums are all zero and take this segment's exponent.
         let seg_shift = pre + s;
-        let common = if self.segments == 0 {
-            seg_shift
-        } else {
+        let common = if self.nonzero {
             self.shift.min(seg_shift)
+        } else {
+            seg_shift
         };
-        if self.segments > 0 && common != self.shift {
+        if self.nonzero && common != self.shift {
             for p in &mut self.power {
                 *p = scale2(*p, 2 * (common - self.shift));
             }
         }
         self.shift = common;
+        self.nonzero = true;
         let down = 2 * (common - seg_shift);
         for k in 0..=n / 2 {
             let p = self.re[k] * self.re[k] + self.im[k] * self.im[k];
@@ -1380,5 +1402,46 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(msg.contains("keeps 0 frequency bin(s) of 1 Hz"), "{msg}");
+    }
+
+    /// #770 review: a silent segment before a tiny one must not fix the exponent and flush the tiny one to zero.
+    #[test]
+    fn a_silent_segment_does_not_fix_the_exponent() {
+        let p = hann(1024, Scaling::Amplitude);
+        let mut x = vec![0.0; 1024];
+        x.extend(cosine(1024, 64.0, 1e-200));
+        let v = spectrum(&x, 4096.0, p).unwrap().values;
+        let unit = spectrum(&cosine(1024, 64.0, 1.0), 4096.0, p)
+            .unwrap()
+            .values;
+        // Mean power over two segments: amplitude 1e-200 / sqrt(2).
+        assert!(
+            close(v[64] * 2f64.sqrt() / 1e-200, unit[64], 1e-12),
+            "{}",
+            v[64]
+        );
+    }
+
+    /// #770 review: a huge segment is scaled down no further than needed, so a small component far below its peak
+    /// survives. Impulses at 0 and n/2 cancel exactly in the odd bins, which then hold only the tone; at 1e-200 of
+    /// the peak, the tone's squared components would underflow if the peak were scaled to 1.
+    #[test]
+    fn huge_peaks_do_not_flush_small_components() {
+        let n = 1024;
+        let p = Params {
+            segment: n,
+            overlap: 0.0,
+            window: Window::Rectangular,
+            scaling: Scaling::Amplitude,
+            detrend: Detrend::None,
+        };
+        let mut x: Vec<f64> = (0..n)
+            .map(|i| 1e-100 * (2.0 * PI * 33.0 * i as f64 / n as f64).sin())
+            .collect();
+        x[0] = 1e100;
+        x[n / 2] = 1e100;
+        let v = spectrum(&x, 4096.0, p).unwrap().values;
+        assert!(close(v[33], 1e-100, 1e-9), "{}", v[33]);
+        assert!(close(v[2], 2.0 * 2.0 * 1e100 / n as f64, 1e-12), "{}", v[2]);
     }
 }
