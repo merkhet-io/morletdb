@@ -5849,6 +5849,32 @@ END $$"#).unwrap();
         .unwrap()
         .unwrap();
         assert!(err.contains("envelope band"), "{err}");
+        // #760: a band between two bins keeps none, and one bin shows no modulation: both are refused.
+        for (band, kept) in [("3000.1,3000.2", 0), ("3000,3001", 1)] {
+            let err = Spi::get_one::<String>(&format!(
+                "SELECT pg_temp.spectral_error($$SELECT * FROM morlet_envelope_spectrum('envs','A',0,65536,{band},segment=>16384)$$)"
+            ))
+            .unwrap()
+            .unwrap();
+            assert!(
+                err.contains(&format!("keeps {kept} frequency bin(s) of 1 Hz")),
+                "{band}: {err}"
+            );
+        }
+        // #761: a tiny stored carrier keeps its (scaled) modulation instead of zeros.
+        Spi::run(
+            "SELECT morlet_start_recording('envs','tiny',16384,'vib','g');
+             SELECT morlet_append_chunks_raw('envs','tiny',0,morlet_float8_le_bytes(ARRAY(SELECT 1e-200*(1+0.4*sin(2*pi()*90*i/16384.0))
+               *sin(2*pi()*3000*i/16384.0) FROM generate_series(0,16383) i)),16384)",
+        )
+        .unwrap();
+        let tiny = Spi::get_one::<bool>(
+            "SELECT abs(t.spectrum[91]/1e-200-u.spectrum[91])<1e-9*u.spectrum[91] AND t.spectrum[91]>0
+             FROM morlet_envelope_spectrum('envs','tiny',0,16384,2000,4000,segment=>16384) t,
+                  morlet_envelope_spectrum('envs','A',0,16384,2000,4000,segment=>16384) u",
+        )
+        .unwrap();
+        assert_eq!(tiny, Some(true));
     }
 
     /// #661: spectrogram columns average consecutive segments, reduce bins in power and are read one by one.
