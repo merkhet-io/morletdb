@@ -1291,4 +1291,168 @@ mod tests {
         std::fs::create_dir_all(std::path::Path::new(MODEL_FIXTURE).parent().unwrap()).unwrap();
         std::fs::write(MODEL_FIXTURE, model_fixture_text()).unwrap();
     }
+
+    /// A double-double number `hi + lo` (about 106 significant bits), for the reference transform of
+    /// `fft_error_is_within_the_proved_bound`.
+    #[derive(Clone, Copy)]
+    struct Dd(f64, f64);
+
+    fn dd_quick(a: f64, b: f64) -> Dd {
+        let s = a + b;
+        Dd(s, b - (s - a))
+    }
+
+    fn dd_two_sum(a: f64, b: f64) -> Dd {
+        let s = a + b;
+        let bb = s - a;
+        Dd(s, (a - (s - bb)) + (b - bb))
+    }
+
+    impl Dd {
+        fn add(self, o: Dd) -> Dd {
+            let s = dd_two_sum(self.0, o.0);
+            let t = dd_two_sum(self.1, o.1);
+            let v = dd_quick(s.0, s.1 + t.0);
+            dd_quick(v.0, v.1 + t.1)
+        }
+        fn neg(self) -> Dd {
+            Dd(-self.0, -self.1)
+        }
+        fn sub(self, o: Dd) -> Dd {
+            self.add(o.neg())
+        }
+        fn mul(self, o: Dd) -> Dd {
+            let p = self.0 * o.0;
+            let e = self.0.mul_add(o.0, -p);
+            dd_quick(p, e + (self.0 * o.1 + self.1 * o.0))
+        }
+        fn div_f(self, b: f64) -> Dd {
+            let q1 = self.0 / b;
+            let p = Dd(q1 * b, q1.mul_add(b, -(q1 * b)));
+            let r = self.sub(p);
+            dd_quick(q1, r.0 / b)
+        }
+        /// `self - x` for a double `x`, rounded to a double.
+        fn diff(self, x: f64) -> f64 {
+            (x - self.0) - self.1
+        }
+    }
+
+    /// `(cos θ, sin θ)` by their Taylor series in double-double, for `0 ≤ θ ≤ π`.
+    fn dd_cos_sin(x: Dd) -> (Dd, Dd) {
+        let x2 = x.mul(x);
+        let (mut c, mut s, mut tc, mut ts) = (Dd(1.0, 0.0), x, Dd(1.0, 0.0), x);
+        for k in 1..40 {
+            let k = k as f64;
+            tc = tc.mul(x2).div_f((2.0 * k - 1.0) * (2.0 * k)).neg();
+            ts = ts.mul(x2).div_f((2.0 * k) * (2.0 * k + 1.0)).neg();
+            c = c.add(tc);
+            s = s.add(ts);
+        }
+        (c, s)
+    }
+
+    /// The forward radix-2 transform in double-double, with double-double twiddles `(cos, sin)` of length `n / 2`.
+    fn dd_fft(re: &mut [Dd], im: &mut [Dd], cos: &[Dd], sin: &[Dd]) {
+        let n = re.len();
+        let mut j = 0;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut len = 2;
+        while len <= n {
+            let step = n / len;
+            for start in (0..n).step_by(len) {
+                for k in 0..len / 2 {
+                    let (c, s) = (cos[k * step], sin[k * step]);
+                    let (a, b) = (start + k, start + k + len / 2);
+                    let tr = re[b].mul(c).sub(im[b].mul(s));
+                    let ti = re[b].mul(s).add(im[b].mul(c));
+                    re[b] = re[a].sub(tr);
+                    im[b] = im[a].sub(ti);
+                    re[a] = re[a].add(tr);
+                    im[a] = im[a].add(ti);
+                }
+            }
+            len <<= 1;
+        }
+    }
+
+    /// The numerical side of the Lean bound (`formal/lean/Morlet/FftError.lean`, `fft_error_closed`, #749):
+    /// - its twiddle premise: every table entry is within `τ = 2^-50` of the exact twiddle. An entry carries the
+    ///   error of `(2π)_f64` (up to 1.2e-16 at angle π), the rounding of `2π·j` (half an ulp of the angle, up to
+    ///   2.2e-16) and that of `sin_cos`; entries measured up to 4e-16, so 2^-51 = 4.4e-16 would leave no margin;
+    /// - its conclusion: every output bin of the shipped forward `fft` of inputs of modulus at most 1 is within
+    ///   `n · log2(n) · (L + H)` of the exact DFT, with `L` and `H` from `formal/lean/scripts/fft_error_constants.py`.
+    ///
+    /// The reference is an independent double-double transform (about 106 bits), so its own error is negligible
+    /// here. The test reports how far below the bound the measured error is; the bound is for the worst case.
+    #[test]
+    fn fft_error_is_within_the_proved_bound() {
+        const M_MAX: u32 = 17;
+        let tau = 2f64.powi(-50);
+        let l = f64::from_bits(0x3CC8_D413_CCD0_0053); // 0x1.8d413ccd00053p-51, an upper bound of L
+        let mut worst_twiddle = 0.0f64;
+        let h = 2f64.powi(-1073); // an upper bound of H
+        let pi = Dd(std::f64::consts::PI, 1.224_646_799_147_353_2e-16);
+        // exact twiddles of the largest size; entry `j` of size `n` is entry `j * (N / n)` here
+        let big = 1usize << M_MAX;
+        let (cos_big, sin_big): (Vec<Dd>, Vec<Dd>) = (0..big / 2)
+            .map(|j| {
+                let (c, s) = dd_cos_sin(pi.mul(Dd(2.0 * j as f64, 0.0)).div_f(big as f64));
+                (c, s.neg()) // forward: e^(-2πij/n)
+            })
+            .unzip();
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 1.4 // in [-0.7, 0.7]: modulus below 1
+        };
+        for m in 1..=M_MAX {
+            let n = 1usize << m;
+            let stride = big / n;
+            let cos: Vec<Dd> = (0..n / 2).map(|j| cos_big[j * stride]).collect();
+            let sin: Vec<Dd> = (0..n / 2).map(|j| sin_big[j * stride]).collect();
+            // the premise: |table entry - exact twiddle| <= tau
+            let t = twiddles(n, false);
+            for j in 0..n / 2 {
+                let d = cos[j].diff(t.0[j]).hypot(sin[j].diff(t.1[j]));
+                assert!(d <= tau, "n={n} j={j}: twiddle off by {d:e}");
+                worst_twiddle = worst_twiddle.max(d);
+            }
+            let bound = n as f64 * m as f64 * (l + h) * (1.0 + 1e-12);
+            let random: Vec<(f64, f64)> = (0..n).map(|_| (next(), next())).collect();
+            let constant = vec![(0.7, 0.7); n];
+            for input in [random, constant] {
+                let mut re: Vec<f64> = input.iter().map(|v| v.0).collect();
+                let mut im: Vec<f64> = input.iter().map(|v| v.1).collect();
+                let mut rre: Vec<Dd> = re.iter().map(|&v| Dd(v, 0.0)).collect();
+                let mut rim: Vec<Dd> = im.iter().map(|&v| Dd(v, 0.0)).collect();
+                fft(&mut re, &mut im, false);
+                dd_fft(&mut rre, &mut rim, &cos, &sin);
+                let worst = (0..n)
+                    .map(|k| rre[k].diff(re[k]).hypot(rim[k].diff(im[k])))
+                    .fold(0.0f64, f64::max);
+                assert!(
+                    worst <= bound,
+                    "n={n}: error {worst:e} above the proved bound {bound:e}"
+                );
+                if m == M_MAX {
+                    eprintln!("n={n}: largest bin error {worst:.3e}, proved bound {bound:.3e}");
+                }
+            }
+        }
+        eprintln!("largest twiddle error {worst_twiddle:.3e} (premise: {tau:.3e})");
+    }
 }

@@ -38,11 +38,16 @@ represent subnormals, infinities or NaN (it proves the FFT's angles never reach 
 with IEEE results on 700 test cases, not validated exhaustively. The identity is also checked by the Rust test `twiddle_angles_match_for_every_size` for every size up to
 2^17. Over exact arithmetic in any commutative ring with `n = 2^m` and
 `ω^(n/2) = -1`, the FFT (bit reversal then radix-2 stages) computes the DFT; an inverse root `ω'` with
-`ω·ω' = 1` and scaling with `c` satisfying `c·n = 1` recover the input (#741). This is not a floating-point
-error bound.
+`ω·ω' = 1` and scaling with `c` satisfying `c·n = 1` recover the input (#741). With rounded arithmetic (#749), every
+output bin of the forward transform of `n = 2^m` inputs of modulus at most `M` is within `n·log₂n·(L·M + H)` of the
+DFT, **given** the standard rounding model (`|relative error| ≤ u`, plus `η` for underflow) and table entries within
+`τ` of the exact twiddles; for binary64 with `τ = 2^-50`, `L ≈ 6.21·2^-53`. The rounding model is a hypothesis, not
+derived from the binary64 model, and the twiddle premise is checked by the Rust test
+`fft_error_is_within_the_proved_bound` for every table entry up to 2^17, not proved. The bound is a worst case over
+all inputs: for random inputs at `n = 2^17` the measured error is about 2,000 times smaller.
 It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
 use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
-These are manually transcribed models, not proofs of the Rust byte parser or floating-point error bounds;
+These are manually transcribed models, not proofs of the Rust byte parser;
 the shipped codec's complete serialized round trip remains tested and fuzzed, not proven.
 
 ## Anneal proofs of Rust MIR
