@@ -50,9 +50,15 @@ The targets are `bit_reverse` and `fft_stages` in `crates/morlet-core/src/envelo
 `dcf2f57c`. The shipped code was not modified; the run used a copy of the sources outside the repository.
 
 **Versions.** The prebuilt macOS arm64 release assets, each checked against the SHA-256 digest GitHub publishes:
-- Aeneas `nightly-2027.01.01-f06cd91`, which bundles Charon 0.1.343;
-- Charon `nightly-2027.01.01`;
-- hax `cargo-hax-v0.5.1` (the repository moved from `cryspen/hax` to `pereq-dev/hax`; hax.cryspen.com links there).
+
+| Release | Asset | SHA-256 |
+|---|---|---|
+| Aeneas `nightly-2027.01.01-f06cd91` (bundles Charon 0.1.343) | `aeneas-macos-aarch64.tar.gz` | `9e58758990df64a6d907daf2291e701af9cf23e0d73e34a7fc36b94d58a3d189` |
+| Aeneas `nightly-2027.01.01-f06cd91` (Lean library build) | `lean-build-aeneas-arm64-apple-darwin24.6.0.tar.gz` | `66ef4dc6b50bd683160eb15dcb9a3817f3efe16ff250d4d982a4b2998206c7e1` |
+| Charon `nightly-2027.01.01` | `charon-macos-aarch64.tar.gz` | `7b05ded5993359fc0c285abe3196db6bd5c7aacce12643db674695b08ffc85fa` |
+| hax `cargo-hax-v0.5.1` | `cargo-hax-aarch64-apple-darwin.tar.zst` | `fd7716eb410bcdf67b63e54da6857ba523f303c26c5f8fa9f8dcf0c06f91f9f1` |
+
+The hax repository moved from `cryspen/hax` to `pereq-dev/hax`; hax.cryspen.com links there.
 
 Charon needs Rust `nightly-2026-11-25` with `rustc-dev`. Aeneas's Lean library needs Lean `v4.38.0-rc2` and
 Mathlib `v4.38.0-rc2`.
@@ -76,25 +82,39 @@ aeneas -backend lean fft.llbc -dest lean
 
 ### Conclusion
 
-Aeneas cannot generate `fft_stages` today, because it has no floating-point support. This is the only blocker we
-found for the FFT:
-- the loops and in-place slice updates translate;
-- our theorems hold for any butterfly arithmetic (`fft_eq`, `fftNew_is_dft`), so a refinement proof would only need
-  generated code whose `f64` operations are opaque functions applied in the same order. The IEEE semantics would not
-  be needed; mapping `f64` to Lean's `Float`, as the community branch does, would suffice.
+These findings cover only the fragment evaluated: `bit_reverse` and `fft_stages`.
+- **Blocked.** Aeneas cannot generate `fft_stages` today, because it has no floating-point support. That was the
+  first error it reported.
+- **Untested: the stage loops.** Aeneas stopped at that error, so it never reached the loops and in-place slice
+  updates of `fft_stages`. Only `bit_reverse` shows that loops and slice swaps translate. `split_at_mut` and the
+  nested `step_by` loop may raise further issues.
+- **Not evaluated: the rest of `fft`.** That includes the thread-local `RefCell` twiddle cache and the closures in
+  `twiddles`, which the options table above lists as prerequisites for refactoring.
+- **Not evaluated: hax's `legacy-lean` backend.**
 
-Steps 2 and 3 of #750 wait for upstream `f64` support in Aeneas. Changing the shipped code, for example making the
-stages generic over their arithmetic, is out of scope (#750, "Not in scope"). If it is ever wanted, it needs its own
-issue with a benchmark.
+If `fft_stages` were translated with its `f64` operations as opaque functions, applied in the same order, a
+refinement proof would give `generated fft_stages = fftNew` over that element type with Rust's butterfly. What the
+existing theorems then say about the Rust code is limited by their own hypotheses:
+- `fft_eq` (the #737 loop order equals the previous order) holds for any element type and butterfly. It still needs
+  the table entries to equal the old twiddles (`table_entry_eq`, proved in the binary64 model).
+- `fftNew_is_dft` holds in a commutative ring with `n = 2^m`, `ω^(n/2) = -1` and an output index below `n`. Opaque
+  `f64` operations (or Lean's `Float`) form no such ring, so the DFT statement would remain a statement about exact
+  arithmetic, and the rounding error bound (#749) its link to `f64`.
+
+For the loop-order result, the IEEE semantics would not be needed, and mapping `f64` to Lean's `Float`, as the
+community branch does, would suffice.
+
+Steps 2 and 3 of #750 wait for upstream `f64` support in Aeneas, and then for a retry that reaches the stage loops.
+Changing the shipped code, for example making the stages generic over their arithmetic, is out of scope (#750,
+"Not in scope"); if it is ever wanted, it needs its own issue with a benchmark.
 
 The fixture check above stays the link between the FFT model and the code.
 
-`bit_reverse` alone could be done now:
+`bit_reverse` alone could be done now, at about the cost of the whole route for the easier half, so it is not
+started. It would need three things:
 - supply `F64` (any type works, because it only moves values);
 - prove the generated loop equals the permutation `FftDft.rev`;
-- add Mathlib and Lean `v4.38.0-rc2` to a separate Lake project for it.
-
-That is the same cost as the whole route, for the easier half, so it is not started.
+- set up a separate Lake project with Mathlib and Lean `v4.38.0-rc2` for it.
 
 ## Other models
 
