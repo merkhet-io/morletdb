@@ -18,10 +18,14 @@ records what was chosen and why.
 Option 1 now, for the FFT:
 
 - `testdata/fft-model/v1.txt` holds seeded inputs, including signed zeros and magnitudes from 1e-4 to 1e4, for
-  sizes 1 to 128 in both directions. It also holds the twiddle table and the outputs of the shipped `fft`, all as
+  the power-of-two sizes 1, 2, 4, …, 128 in both directions. It also holds the twiddle table and the outputs of the shipped `fft`, all as
   f64 bits.
-- The Rust test `fft_matches_the_lean_model_fixture` (`crates/morlet-core/src/envelope.rs`) fails unless the
-  current `fft` and `twiddles` reproduce the file exactly.
+- The Rust test `fft_matches_the_lean_model_fixture` (`crates/morlet-core/src/envelope.rs`) runs the shipped bit
+  reversal and butterfly stages (`bit_reverse`, `fft_stages`, the two halves of `fft`) on the recorded inputs and
+  the **recorded** table, and fails unless they reproduce the recorded outputs exactly. These halves use only IEEE
+  `+ - * /`, so the test gives the same answer on every platform. The recorded table itself comes from `twiddles`
+  (Rust's `sin_cos`) on the platform that wrote the file, which other platforms need not reproduce bit for bit. The
+  writer runs only with `MORLET_WRITE_FFT_FIXTURE=1`.
 - `Morlet/FftModelCheck.lean` evaluates the model on the same inputs and table:
   - `Fft.fftNew` with `Fft.rustButterfly` over Lean's IEEE `Float`;
   - bit reversal by `FftDft.rev`;
@@ -34,7 +38,7 @@ This checks the index arithmetic, the loop structure, the evaluation order insid
 floating-point operations are not associative), and the permutation. The permutation matters because Rust uses an
 in-place swap loop that the DFT proof (#741) models only as the function `rev`.
 
-It does not check `sin_cos`, which is read from the file, or sizes above 128. The model stores arrays as
+It does not validate the recorded `sin_cos` values: both sides read them from the file. It also does not cover sizes above 128 or sizes that are not powers of two (the FFT accepts only powers of two). The model stores arrays as
 functions, so evaluating it costs about n³. Agreement on 16 cases is evidence, not a proof.
 
 Option 2 stays open if a refinement proof becomes worth its cost: for a kernel that changes rarely and whose

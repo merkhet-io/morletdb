@@ -3,14 +3,14 @@ import Morlet.FftDft
 /-! # The FFT model against Rust's `fft`, bit for bit (issue #740)
 
 A test, not a proof. `testdata/fft-model/v1.txt` holds inputs, the twiddle table and the outputs of
-`morlet_core::envelope::fft` as f64 bits; the Rust test `fft_matches_the_lean_model_fixture` fails unless Rust still
-produces that file. This file evaluates the Lean model on the same inputs and table, over Lean's `Float` (IEEE
+`morlet_core::envelope::fft` as f64 bits; the Rust test `fft_matches_the_lean_model_fixture` fails unless Rust's bit
+reversal and stages, given the recorded table, still produce the recorded outputs. This file evaluates the Lean model on the same inputs and table, over Lean's `Float` (IEEE
 binary64): `Fft.fftNew` with `Fft.rustButterfly` and Lean's `+ - *`, bit reversal by `FftDft.rev` (Rust uses an
 in-place swap loop), and division by `n` for the inverse. The build fails unless every output bit matches. That ties
 the hand-transcribed model to the shipped code on these inputs: index arithmetic, loop structure, evaluation order
-of each butterfly and the permutation. It checks nothing about `sin_cos` (the table is read from the file).
+of each butterfly and the permutation. It does not validate the recorded `sin_cos` values (both sides read the table from the file).
 
-The model stores arrays as functions, so evaluating it costs about `n^3`; the fixture has sizes up to 2^7. -/
+The model stores arrays as functions, so evaluating it costs about `n^3`; the fixture has the power-of-two sizes 1 to 2^7. -/
 namespace Morlet.FftModelCheck
 open Morlet.Fft Morlet.FftDft
 

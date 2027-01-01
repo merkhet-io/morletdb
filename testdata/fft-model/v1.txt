@@ -2,15 +2,15 @@
 case 1 0
 in_re 0000000000000000
 in_im 3fd9a0beae97413a
-cos 
-sin 
+cos
+sin
 out_re 0000000000000000
 out_im 3fd9a0beae97413a
 case 1 1
 in_re 0000000000000000
 in_im c00b2f8868ad0a38
-cos 
-sin 
+cos
+sin
 out_re 0000000000000000
 out_im c00b2f8868ad0a38
 case 2 0
