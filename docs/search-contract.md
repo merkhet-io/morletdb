@@ -27,6 +27,11 @@ z-scored envelopes (representation `xc-envelope-f16-v1`).
 - Values fall in about [0, 2]: 0 is a perfect match at some allowed shift. It is not a metric.
 - Distances are comparable only within one window size and one representation version.
 
+The v1 smoother treats missing samples at the window boundary as zero and keeps every tenth output.
+For a nearly flat envelope the edges can dominate the normalized score. Modulation above the new Nyquist
+frequency can also fold into lower frequencies. Check window offsets and the original waveform before
+interpreting the lag or diagnosing a match. See the [synthetic controls](../evaluation/numerical_review/RESULTS.md).
+
 ## What "exact" means here (#156)
 
 "Exact" has three meanings in MorletDB. Only the first is about samples.
