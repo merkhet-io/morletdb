@@ -1221,7 +1221,11 @@ mod tests {
             let mut head = head.split(' ');
             assert_eq!(head.next(), Some("case"));
             let n: usize = head.next().unwrap().parse().unwrap();
-            let inverse = head.next() == Some("1");
+            let inverse = match head.next() {
+                Some("0") => false,
+                Some("1") => true,
+                other => panic!("fixture case n={n}: inverse must be 0 or 1, not {other:?}"),
+            };
             let fields = (0..6)
                 .map(|_| {
                     let words = lines.next().unwrap().split(' ').nth(1).unwrap_or("");
@@ -1243,7 +1247,15 @@ mod tests {
     fn fft_matches_the_lean_model_fixture() {
         let text = std::fs::read_to_string(MODEL_FIXTURE).expect("testdata/fft-model/v1.txt");
         let cases = parse_model_fixture(&text);
-        assert_eq!(cases.len(), 2 * MODEL_SIZES.len());
+        let keys: Vec<(usize, bool)> = cases.iter().map(|(n, inverse, _)| (*n, *inverse)).collect();
+        let expected: Vec<(usize, bool)> = MODEL_SIZES
+            .iter()
+            .flat_map(|&n| [(n, false), (n, true)])
+            .collect();
+        assert_eq!(
+            keys, expected,
+            "fixture cases must be every size in MODEL_SIZES, both directions, in order"
+        );
         for (n, inverse, f) in cases {
             let (mut re, mut im) = model_inputs(n, inverse);
             assert_eq!(

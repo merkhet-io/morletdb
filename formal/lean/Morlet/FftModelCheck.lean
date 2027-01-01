@@ -45,7 +45,12 @@ def check (path : System.FilePath) : IO Nat := do
   let mut cases := 0
   while i + 6 < lines.size do
     let some (n, inv) := (match (lines[i]!).splitOn " " with
-      | ["case", n, inv] => some (n.toNat!, inv == "1") | _ => none) | throw (IO.userError s!"bad case at {i}")
+      | ["case", n, "0"] => some (n.toNat!, false)
+      | ["case", n, "1"] => some (n.toNat!, true)
+      | _ => none) | throw (IO.userError s!"bad case line {i}: expected `case n 0|1`")
+    let expected := ([1, 2, 4, 8, 16, 32, 64, 128].flatMap fun n => [(n, false), (n, true)])[cases]?
+    if expected != some (n, inv) then
+      throw (IO.userError s!"case {cases} is (n={n}, inverse={inv}), expected {expected}")
     let m := n.log2
     if 2 ^ m != n then throw (IO.userError s!"size {n} is not a power of two")
     let re ← field lines (i + 1) "in_re"
