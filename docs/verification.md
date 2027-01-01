@@ -36,7 +36,10 @@ the table entries equal the old twiddles. That floating-point angle identity (`S
 a Lean model of normal binary64 multiplication, division and integer conversion (#739). The model does not
 represent subnormals, infinities or NaN (it proves the FFT's angles never reach them) and is compared bit for bit
 with IEEE results on 700 test cases, not validated exhaustively. The identity is also checked by the Rust test `twiddle_angles_match_for_every_size` for every size up to
-2^17.
+2^17. Over exact arithmetic in any commutative ring with `n = 2^m` and
+`ω^(n/2) = -1`, the FFT (bit reversal then radix-2 stages) computes the DFT; an inverse root `ω'` with
+`ω·ω' = 1` and scaling with `c` satisfying `c·n = 1` recover the input (#741). This is not a floating-point
+error bound.
 It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
 use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
 These are manually transcribed models, not proofs of the Rust byte parser or floating-point error bounds;
