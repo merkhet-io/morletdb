@@ -52,6 +52,19 @@ window-weighted power of the segments: for stationary signals, such as noise, it
 equal it for any particular interval. A tone between two bins loses amplitude in every window except `flattop` (less than
 0.02 dB there; Hann loses about 1.4 dB). Use `flattop` to read amplitudes, `hann` to separate close frequencies.
 
+**Very small and very large signals.** A segment whose largest magnitude is below 2⁻²⁵² (about 1.4e-76) or above
+2²⁵² is multiplied by a power of two before it is detrended, and the result is scaled back. Squaring therefore neither
+underflows nor overflows: a representable tone, such as one of amplitude 1e-200, keeps a representable `amplitude` or
+`rms` value instead of 0 (#761). Amplitude and RMS bins reduced for display, and envelope spectra, are scaled the same
+way. A power of two changes no digits, and segments in between are not scaled, so their values are exactly what they
+were before this rule. A huge segment is scaled down only to just below 2²⁵², so a component's power is lost only if
+the component is below about 1e-230 times the segment's peak, far below the rounding error of that peak's transform
+(about 1e-16 of it). A value within
+rounding error of the largest double (about 1.8e308) can still become infinite. A `psd` value is a density in
+unit²/Hz and is not rescaled: it loses precision below about 2.2e-308 and becomes 0 below the smallest positive
+double (about 4.9e-324), as a tone of amplitude 1e-200 does. PSD bins reduced for display are summed before they
+are divided, so they can overflow near the largest double.
+
 `window` is a reserved word in PostgreSQL: pass it by name with quotes, `"window" => 'flattop'`.
 
 **Segment.** Give at most one of:
@@ -92,7 +105,11 @@ A carrier amplitude-modulated by `1 + m·sin(2π f t)` gives the value m at f wi
 the carrier and both sidebands well inside its edges and the window and resolution resolve f; the tests check this.
 Bins outside the band, energy leaking across its edges and sidebands that fall outside it change the recovered depth.
 Choose the band around the resonance the impacts excite, for example from the spectrogram. The band must lie within
-`0 <= low < high <= half the sample rate`.
+`0 <= low < high <= half the sample rate`. It must also keep at least two bins `k × bin_width_hz` in `[low, high)`,
+counting neither 0 Hz nor half the sample rate (#760). A band that falls between two bins keeps none, so its envelope is
+empty. A band with one bin keeps a single Fourier component, whose magnitude is constant. Either would give a spectrum
+of zeros whatever the signal, so both are refused with the number of bins kept. Widen the band, or give a longer
+segment for finer bins. A band of two or more bins on a silent interval still gives zeros.
 
 The result row is that of `morlet_spectrum` without `trend_removal` (the envelope always has its mean removed), with
 `band_from_hz` and `band_to_hz` added.
