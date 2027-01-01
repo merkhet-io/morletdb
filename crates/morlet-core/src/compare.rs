@@ -71,7 +71,95 @@ pub fn score_quantile(
     floors: &[f64],
 ) -> Option<f64> {
     let q = score(query, history, spreads, floors)?;
-    let loo: Vec<f64> = (0..history.len())
+    let loo = loo_scores(history, spreads, floors);
+    if loo.len() < 2 {
+        return None;
+    }
+    let below = loo.iter().filter(|s| **s < q).count() as f64;
+    let equal = loo.iter().filter(|s| **s == q).count() as f64;
+    Some((below + 0.5 * equal) / loo.len() as f64)
+}
+
+/// The defined leave-one-out scores, in row order: each history row scored against all other rows.
+///
+/// Bitwise the same as scoring each row against a copy of the others ([`loo_scores_direct`]), in
+/// O(w·n log n) instead of O(w·n² log n) (#763). Each active column is sorted once. Removing one value
+/// from a sorted column of n values leaves a median that depends only on how the removed value
+/// compares with the middle value `b = s[n/2]` of the sorted column `s` (by `f64::total_cmp`, the
+/// order `median` sorts by):
+/// - n even (n - 1 left, odd): `b` when the removed value is below `b`, else `a = s[n/2 - 1]`;
+/// - n odd (n - 1 left, even): `(b + c) / 2`, `(a + c) / 2` or `(a + b) / 2` when it is below, equal to or
+///   above `b`, with `c = s[n/2 + 1]`; the two values are added in the order `median` adds them.
+///
+/// Values equal under `total_cmp` have the same bits, so which copy is removed does not matter. Deviations,
+/// floors and the maximum over columns are computed as in [`calibrated_deviations`] and [`score`]. Rows of
+/// unequal length take the direct path, which keeps its behaviour for such input.
+fn loo_scores(history: &[&[f64]], spreads: &[Option<f64>], floors: &[f64]) -> Vec<f64> {
+    let n = history.len();
+    let w = history.first().map_or(0, |h| h.len());
+    if n < 2 || history.iter().any(|h| h.len() != w) {
+        return loo_scores_direct(history, spreads, floors);
+    }
+    let half = n / 2;
+    // Per column: the usable spread and the middle values (a, b, c) of the sorted column.
+    let cols: Vec<Option<(f64, f64, f64, f64)>> = (0..w)
+        .map(|j| {
+            let spread = spreads
+                .get(j)
+                .copied()
+                .flatten()
+                .filter(|s| *s > 0.0 && s.is_finite())?;
+            let mut col: Vec<f64> = history.iter().map(|h| h[j]).collect();
+            // Selection puts the value of rank n/2 at `b`, smaller ones (by total_cmp) left of it and
+            // larger ones right; its neighbours in sorted order are the largest left, the smallest right.
+            let (left, b, right) = col.select_nth_unstable_by(half, f64::total_cmp);
+            let pick = |keep: std::cmp::Ordering| {
+                move |m: f64, v: &f64| if v.total_cmp(&m) == keep { *v } else { m }
+            };
+            let a = left[1..]
+                .iter()
+                .fold(left[0], pick(std::cmp::Ordering::Greater));
+            // Only odd n uses c; then `right` is not empty.
+            let c = right.split_first().map_or(f64::NAN, |(c0, rest)| {
+                rest.iter().fold(*c0, pick(std::cmp::Ordering::Less))
+            });
+            Some((spread, a, *b, c))
+        })
+        .collect();
+    history
+        .iter()
+        .filter_map(|row| {
+            cols.iter()
+                .enumerate()
+                .filter_map(|(j, col)| {
+                    let (spread, a, b, c) = (*col)?;
+                    let v = row[j];
+                    let below = v.total_cmp(&b);
+                    let med = if n.is_multiple_of(2) {
+                        if below.is_lt() {
+                            b
+                        } else {
+                            a
+                        }
+                    } else {
+                        match below {
+                            std::cmp::Ordering::Less => (b + c) / 2.0,
+                            std::cmp::Ordering::Equal => (a + c) / 2.0,
+                            std::cmp::Ordering::Greater => (a + b) / 2.0,
+                        }
+                    };
+                    let floor = floors.get(j).copied().unwrap_or(0.0);
+                    (med.abs() > floor).then(|| (v - med).abs() / med.abs() / spread)
+                })
+                .reduce(f64::max)
+        })
+        .collect()
+}
+
+/// Leave-one-out scores by scoring each row against a copy of the other rows: the definition
+/// [`loo_scores`] follows, used for rows of unequal length and as the reference in tests.
+fn loo_scores_direct(history: &[&[f64]], spreads: &[Option<f64>], floors: &[f64]) -> Vec<f64> {
+    (0..history.len())
         .filter_map(|i| {
             let others: Vec<&[f64]> = history
                 .iter()
@@ -81,13 +169,7 @@ pub fn score_quantile(
                 .collect();
             score(history[i], &others, spreads, floors)
         })
-        .collect();
-    if loo.len() < 2 {
-        return None;
-    }
-    let below = loo.iter().filter(|s| **s < q).count() as f64;
-    let equal = loo.iter().filter(|s| **s == q).count() as f64;
-    Some((below + 0.5 * equal) / loo.len() as f64)
+        .collect()
 }
 
 #[cfg(test)]
@@ -141,5 +223,79 @@ mod tests {
         let typical = score_quantile(&[102.0], &h, &s, &[]).unwrap();
         assert!(typical < 0.5, "{typical}");
         assert_eq!(score_quantile(&[150.0], &h[..1], &s, &[]), None);
+    }
+
+    fn lcg(seed: &mut u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *seed >> 11
+    }
+
+    /// The sorted-column leave-one-out scores are bit for bit the direct ones (#763), on random histories
+    /// with ties, signed zeros, NaN, negative and tiny values, floors and missing spreads, for every
+    /// history size up to 41 and both parities.
+    #[test]
+    fn leave_one_out_scores_match_the_direct_definition() {
+        let pool = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            2.5,
+            1e-300,
+            -3.75,
+            100.0,
+            f64::NAN,
+            7.0,
+            7.0,
+            0.1,
+        ];
+        let mut seed = 763u64;
+        let mut cases = 0;
+        for n in 0..42usize {
+            for trial in 0..25 {
+                let w = 1 + (lcg(&mut seed) % 6) as usize;
+                let hist: Vec<Vec<f64>> = (0..n)
+                    .map(|_| {
+                        (0..w)
+                            .map(|_| match lcg(&mut seed) % 3 {
+                                0 => pool[(lcg(&mut seed) % pool.len() as u64) as usize],
+                                1 => (lcg(&mut seed) % 7) as f64 - 2.0,
+                                _ => (lcg(&mut seed) % 1000) as f64 / 37.0 - 5.0,
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let h: Vec<&[f64]> = hist.iter().map(|v| v.as_slice()).collect();
+                let spreads: Vec<Option<f64>> = (0..w)
+                    .map(|_| match lcg(&mut seed) % 5 {
+                        0 => None,
+                        1 => Some(0.0),
+                        _ => Some(0.01 + (lcg(&mut seed) % 100) as f64 / 50.0),
+                    })
+                    .collect();
+                let floors: Vec<f64> = if trial % 3 == 0 {
+                    vec![]
+                } else {
+                    (0..w).map(|_| (lcg(&mut seed) % 3) as f64 * 0.5).collect()
+                };
+                let fast = loo_scores(&h, &spreads, &floors);
+                let direct = loo_scores_direct(&h, &spreads, &floors);
+                let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&fast), bits(&direct), "n={n} trial={trial}");
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 42 * 25);
+    }
+
+    /// Rows of unequal length keep the direct path's behaviour.
+    #[test]
+    fn ragged_histories_use_the_direct_path() {
+        let hist = [vec![1.0, 2.0, 3.0], vec![1.5, 2.5, 3.5], vec![2.0, 3.0]];
+        let h: Vec<&[f64]> = hist.iter().map(|v| v.as_slice()).collect();
+        let s = [Some(1.0), Some(1.0)];
+        assert_eq!(loo_scores(&h, &s, &[]), loo_scores_direct(&h, &s, &[]));
     }
 }
