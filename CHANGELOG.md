@@ -1,6 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.12
+
+**The twelfth beta: a faster FFT with identical output, fewer embedded append stalls, and a side-by-side view in
+Studio.** SQL version 0.3.22, unchanged from 0.4.0-beta.11: no `ALTER EXTENSION` is needed. Python SDK 0.1.0b10 (its
+platform wheels carry the embedded edition and `morlet-core`, which both changed; the SDK's Python code is
+unchanged). The chunk format, the embedded file formats, the codec and the stored envelopes
+(`xc-envelope-f16-v1`) are unchanged, so nothing needs rebuilding.
+
+- The FFT in `morlet-core`, which every Fourier transform in the database uses (search envelopes, spectrum,
+  spectrogram, envelope spectrum), is faster with bit-identical output (#737, #738). Butterflies now run block by
+  block instead of one twiddle at a time, and twiddles come from a per-thread table (at most eight tables, by size and
+  direction) instead of `sin_cos` in every stage. A test keeps the previous function as a reference and compares
+  every output bit for all sizes up to 2^17; Lean proves the reordering for any arithmetic, the twiddle identity in a
+  binary64 model (#742), that the FFT computes the DFT and its inverse over exact arithmetic (#743), and the Lean
+  model matches Rust's output bit for bit on a fixture (#744). In the frozen E737 run on a Raspberry Pi 3B+, a full
+  envelope build inside PostgreSQL took 46.3 s instead of 70.0 s (median of 6; backend CPU 33.0 s instead of 63.1 s)
+  with identical envelopes; spectra with 16k-64k segments were 2-2.6x faster in development measurements on small
+  machines, and servers at the default window about 1.4x ([evaluation/fft_737](evaluation/fft_737/RESULTS.md)).
+
+- Studio (`tools/viewer`): a side-by-side view of a query window and a precedent (first slice of #574, #733). Find
+  similar uses the SDK's read-only investigation snapshot (`Client.investigate`, as the MCP server does); each pane
+  keeps its own recording and zero-based half-open sample interval, the scorer lag from `explain_match` can align the
+  precedent's drawing (off by default; data is never resampled), overviews are labelled as overviews and missing raw
+  samples are drawn as unavailable. Without the SDK it falls back to the plain search and says so.
 
 - Embedded edition (#705): WAL checkpoints run on a background thread with its own connection, which holds no lock
   an append waits for; once at most 1 MiB is left, the append connection copies the rest just before its next write
@@ -9,6 +32,9 @@
   append p95 above 425 MB fell from 4.6 s to 0.49 s (one development measurement, of a revision that copied the rest
   right after the commit); single appends can still stall for tens of seconds once the file approaches the device's
   RAM size. Durability is unchanged.
+
+- Formal verification, no runtime change: bit-exact read-back of any sample range across chunk boundaries (#735),
+  and the FFT proofs above (#738, #742-#744). Blog: the FFT work and a partial port to pgrust (#736, #746, #747).
 
 ## 0.4.0-beta.11
 
