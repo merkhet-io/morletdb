@@ -2,7 +2,7 @@
 # hypertable tests (test_bridge_timescale.py). Build it locally; never publish it: TimescaleDB's compression and
 # continuous aggregates are under the Timescale License, and MorletDB images do not include TimescaleDB.
 # The -pg17 tag: TimescaleDB is installed for PostgreSQL 17 below (main release tags have been PostgreSQL 18 since 0.4.0-beta.10; -pg17 tags stay on 17).
-ARG MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:0.4.0-beta.11-pg17@sha256:4545c438f8dc1a30e6721afc9d079abd117d7dc72424909d37b1e6f76aa7f01b
+ARG MORLET_IMAGE=ghcr.io/merkhet-io/morletdb:0.4.0-beta.12-pg17@sha256:3cd99bca264e7d49a9e3166fc0f32a906a8d9ef5e9ac023b77a07676ed20a1fb
 FROM ${MORLET_IMAGE}
 ARG TIMESCALEDB_VERSION=2.32.1~debian12-1712
 RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
