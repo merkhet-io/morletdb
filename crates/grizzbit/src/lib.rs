@@ -2455,3 +2455,244 @@ mod proofs {
         assert_eq!(restored.to_bits(), x.to_bits());
     }
 }
+
+/// The Lean models of the bit layer (`formal/lean/Morlet/BitWriter.lean`, `Bitstream.lean`, #751) against this
+/// code. `testdata/bitstream-model/v1.txt` records writer calls with the bytes `BitWriter` produced, and integer
+/// streams with the bytes `encode_ints` produced and the residuals of the predictor it chose. These tests fail
+/// unless the current code reproduces the recorded bytes and residuals; `Morlet/BitstreamModelCheck.lean` fails
+/// unless the Lean writer model produces the same bytes and the Lean reader model decodes the same residuals.
+#[cfg(test)]
+mod bitstream_model_fixture {
+    use super::*;
+
+    const FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/bitstream-model/v1.txt"
+    );
+
+    fn lcg(seed: &mut u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *seed >> 11
+    }
+
+    /// `(rice, v, n)`: `put(v, n)` or `put_rice(v, n)`.
+    type Op = (bool, u64, u32);
+
+    fn writer_cases() -> Vec<Vec<Op>> {
+        let mut cases: Vec<Vec<Op>> = vec![
+            vec![],
+            vec![
+                (false, 5, 3),
+                (false, 0, 0),
+                (false, u64::MAX, 64),
+                (false, 0x1234_5678_9abc_def0, 33),
+                (false, 1, 1),
+            ],
+            // One-word Rice codes, then ones that take the unary path (q + 1 + k > 32), a long unary run
+            // included, and the largest parameter below the escape.
+            vec![
+                (true, 5, 2),
+                (true, 0, 0),
+                (true, 7, 0),
+                (true, (31 << 3) | 5, 3),
+                (true, 100, 0),
+                (true, (69 << 29) | 0x1234_5678, 29),
+                (true, u64::MAX, 62),
+            ],
+        ];
+        let mut seed = 751u64;
+        for _ in 0..20 {
+            let mut ops = Vec::new();
+            for _ in 0..(lcg(&mut seed) % 60) {
+                let v = lcg(&mut seed) << 11 | lcg(&mut seed);
+                if lcg(&mut seed).is_multiple_of(2) {
+                    ops.push((false, v, (lcg(&mut seed) % 65) as u32));
+                } else {
+                    let k = (lcg(&mut seed) % 30) as u32;
+                    let q = lcg(&mut seed) % 70;
+                    ops.push((true, (q << k) | (v & ((1u64 << k) - 1)), k));
+                }
+            }
+            cases.push(ops);
+        }
+        cases
+    }
+
+    fn write_ops(ops: &[Op]) -> Vec<u8> {
+        let mut w = BitWriter::default();
+        for &(rice, v, n) in ops {
+            if rice {
+                w.put_rice(v, n);
+            } else {
+                w.put(v, n);
+            }
+        }
+        w.finish()
+    }
+
+    /// Inputs covering every partition kind: single samples, extremes, constants, slow random walks (Rice codes,
+    /// several partitions) and full-range noise (escaped partitions of width 64).
+    fn stream_inputs() -> Vec<Vec<i64>> {
+        let mut seed = 20270101u64;
+        let walk = |n: usize, step: u64, seed: &mut u64| {
+            let mut x = 0i64;
+            (0..n)
+                .map(|_| {
+                    x = x.wrapping_add((lcg(seed) % (2 * step + 1)) as i64 - step as i64);
+                    x
+                })
+                .collect::<Vec<i64>>()
+        };
+        let a = walk(300, 40, &mut seed);
+        let b = walk(512, 3, &mut seed);
+        let noise: Vec<i64> = (0..128)
+            .map(|_| (lcg(&mut seed) << 11 ^ lcg(&mut seed)) as i64)
+            .collect();
+        let mut spikes = walk(256, 10, &mut seed);
+        spikes[40] = i64::MAX;
+        spikes[41] = i64::MIN;
+        vec![
+            vec![0],
+            vec![i64::MIN],
+            vec![1, -1, i64::MAX],
+            vec![7; 64],
+            a,
+            b,
+            noise,
+            spikes,
+        ]
+    }
+
+    fn varint_values() -> Vec<u64> {
+        let mut seed = 2027u64;
+        let mut v = vec![0, 1, 127, 128, 300, 16_383, 16_384, 1 << 63, u64::MAX];
+        v.extend((0..8).map(|i| lcg(&mut seed) >> (i * 7)));
+        v
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn join<T: std::fmt::Display>(xs: &[T]) -> String {
+        xs.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The chosen predictor's zigzagged residuals, read from the stream header.
+    fn stream_residuals(x: &[i64], bytes: &[u8]) -> Vec<u64> {
+        let order = (bytes[0] >> 5) as usize;
+        let mut r = vec![0u64; x.len()];
+        residuals(x, order, &mut r);
+        r
+    }
+
+    fn fixture_text() -> String {
+        let mut s = String::from(
+            "# bitstream model fixture v1 (#751): writer cases (ops rice:v:n, bytes); stream cases (x, residuals, bytes); varints\n",
+        );
+        for ops in writer_cases() {
+            let ops_text: Vec<String> = ops
+                .iter()
+                .map(|&(rice, v, n)| format!("{}:{v}:{n}", if rice { "r" } else { "p" }))
+                .collect();
+            s += &format!(
+                "writer\nops {}\nbytes {}\n",
+                ops_text.join(" "),
+                hex(&write_ops(&ops))
+            );
+        }
+        for v in varint_values() {
+            let mut bytes = Vec::new();
+            put_varint(&mut bytes, v);
+            let mut pos = 0;
+            assert_eq!(get_varint(&bytes, &mut pos).unwrap(), v);
+            s += &format!("varint {v} {}\n", hex(&bytes));
+        }
+        for x in stream_inputs() {
+            let mut bytes = Vec::new();
+            encode_ints(&x, &mut bytes);
+            let r = stream_residuals(&x, &bytes);
+            s += &format!(
+                "stream\nx {}\nres {}\nbytes {}\n",
+                join(&x),
+                join(&r),
+                hex(&bytes)
+            );
+        }
+        s
+    }
+
+    /// The current writer and stream encoder reproduce the recorded bytes and residuals, and the fixture covers
+    /// both Rice paths, escaped partitions and several partitions.
+    #[test]
+    fn bit_layer_matches_the_lean_model_fixture() {
+        let text = std::fs::read_to_string(FIXTURE).expect("testdata/bitstream-model/v1.txt");
+        assert_eq!(
+            text,
+            fixture_text(),
+            "bit layer output differs from the Lean model fixture"
+        );
+        let streams: Vec<Vec<u8>> = stream_inputs()
+            .iter()
+            .map(|x| {
+                let mut b = Vec::new();
+                encode_ints(x, &mut b);
+                b
+            })
+            .collect();
+        assert!(
+            streams.iter().any(|b| (b[0] >> 1) & 15 > 0),
+            "no stream with several partitions"
+        );
+        let mut rd_kinds = (false, false);
+        for (x, b) in stream_inputs().iter().zip(&streams) {
+            let mut rd = BitReader::new(b);
+            rd.get(3).unwrap();
+            let porder = rd.get(4).unwrap() as u32;
+            for p in 0..(1usize << porder) {
+                let (lo, hi) = partition_bounds(x.len(), porder, p);
+                let k = rd.get(6).unwrap();
+                if k == ESCAPE {
+                    rd_kinds.0 = true;
+                    let width = rd.get(7).unwrap() as u32;
+                    for _ in lo..hi {
+                        rd.get(width).unwrap();
+                    }
+                } else {
+                    rd_kinds.1 |= k > 0;
+                    for _ in lo..hi {
+                        rd.get_rice(k as u32).unwrap();
+                    }
+                }
+            }
+            assert!(rd.rest_is_padding());
+        }
+        assert!(rd_kinds.0, "no escaped partition");
+        assert!(rd_kinds.1, "no Rice partition with k > 0");
+        let slow = writer_cases()
+            .iter()
+            .flatten()
+            .any(|&(rice, v, k)| rice && (v >> k) + 1 + k as u64 > 32);
+        assert!(slow, "no Rice code on the unary path");
+    }
+
+    /// Writes the fixture, only with `MORLET_WRITE_BITSTREAM_FIXTURE=1`: run once when it is created, never to
+    /// hide a failure.
+    #[test]
+    #[ignore]
+    fn write_the_bitstream_model_fixture() {
+        if std::env::var("MORLET_WRITE_BITSTREAM_FIXTURE").as_deref() != Ok("1") {
+            eprintln!(
+                "set MORLET_WRITE_BITSTREAM_FIXTURE=1 to rewrite testdata/bitstream-model/v1.txt"
+            );
+            return;
+        }
+        std::fs::create_dir_all(std::path::Path::new(FIXTURE).parent().unwrap()).unwrap();
+        std::fs::write(FIXTURE, fixture_text()).unwrap();
+    }
+}

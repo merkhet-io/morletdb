@@ -7,6 +7,7 @@ on:
       - 'crates/grizzbit/**'
       - 'crates/morlet-core/src/envelope*'
       - 'testdata/fft-model/**'
+      - 'testdata/bitstream-model/**'
       - '.github/workflows/lean.yml'
   pull_request:
     paths:
@@ -14,6 +15,7 @@ on:
       - 'crates/grizzbit/**'
       - 'crates/morlet-core/src/envelope*'
       - 'testdata/fft-model/**'
+      - 'testdata/bitstream-model/**'
       - '.github/workflows/lean.yml'
   workflow_dispatch:
 permissions:
@@ -40,3 +42,6 @@ jobs:
       - name: Check the FFT model against Rust's fft (testdata/fft-model)
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Morlet/FftModelCheck.lean
+      - name: Check the bit-layer models against Grizzbit (testdata/bitstream-model)
+        working-directory: formal/lean
+        run: lake env lean -DwarningAsError=true Morlet/BitstreamModelCheck.lean

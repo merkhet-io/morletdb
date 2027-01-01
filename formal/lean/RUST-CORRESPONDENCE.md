@@ -47,7 +47,13 @@ each loop in its own function, and see what Charon and Aeneas accept.
 
 ## Other models
 
-The codec, read-back and envelope models in this directory predate this check and are still related to the Rust
-code only by transcription and by the Rust tests. A similar fixture, with inputs and outputs produced by the Rust
-function and evaluated in Lean, would suit the bit maps and the residual stream next. `bv_decide` proves properties
+The bit layer (#751) has the same kind of check: `testdata/bitstream-model/v1.txt` records writer call sequences
+with the bytes `BitWriter` produced, integer streams with the bytes `encode_ints` produced and the residuals of the
+predictor it chose, and varints. The Rust test `bit_layer_matches_the_lean_model_fixture` fails unless the current
+code reproduces the file; `Morlet/BitstreamModelCheck.lean` fails unless the Lean writer model produces the same
+bytes, the Lean reader model decodes each stream to its residuals, and the varint models agree. The writer is
+`MORLET_WRITE_BITSTREAM_FIXTURE=1`; the file is integer-only, so every platform reproduces it.
+
+The codec maps, read-back and envelope models predate these checks and are still related to the Rust code only by
+transcription and by the Rust tests. A similar fixture would suit the bit maps and the residual stream next. `bv_decide` proves properties
 of the Lean bit maps; it does not compare them with the Rust functions.

@@ -67,7 +67,25 @@ run_cmd do
     `Morlet.FftDft.fftNew_is_dft,
     `Morlet.FftDft.fft_is_dft,
     `Morlet.FftDft.sum_roots_zero,
-    `Morlet.FftDft.fft_inverse]
+    `Morlet.FftDft.fft_inverse,
+    `Morlet.Bitstream.get_put,
+    `Morlet.Bitstream.getUnary_unary,
+    `Morlet.Bitstream.getRice_rice,
+    `Morlet.Bitstream.decPart_encPart,
+    `Morlet.Bitstream.width_ok,
+    `Morlet.Bitstream.decParts_encParts,
+    `Morlet.Bitstream.padding_ok,
+    `Morlet.Bitstream.getVarint_putVarint,
+    `Morlet.Bitstream.truncation_rejected,
+    `Morlet.BitWriter.shl_or_eq,
+    `Morlet.BitWriter.word_lt,
+    `Morlet.BitWriter.pushBits_abs,
+    `Morlet.BitWriter.put_bits,
+    `Morlet.BitWriter.rice_noWrap,
+    `Morlet.BitWriter.putRice_bits,
+    `Morlet.BitWriter.finish_bits,
+    `Morlet.BitWriter.ops_bytes,
+    `Morlet.BitWriter.stream_roundtrip]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
