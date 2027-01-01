@@ -81,6 +81,16 @@ class ParquetContractTests(unittest.TestCase):
         self.assertEqual(specs["lo"][4:], (1.0, "morlet-energy-lowrate-v1"))
         self.assertEqual(specs["hi"][4:], (0.001, "morlet-energy-v1"))
 
+    def test_centered_extractor_keeps_version_and_rate_domain(self):
+        for version, rate in [("morlet-energy-v2", 128.), ("morlet-energy-lowrate-v2", 100.)]:
+            row = {**self.base(), "sample_rate_hz": rate, "start_sample": 0, "samples": self.values,
+                   "extractor": version}
+            self.write([row])
+            self.assertEqual(next(chunks(self.path, Config()))[1][5], version)
+            self.write([{**row, "sample_rate_hz": 128. if rate == 100. else 100.}])
+            with self.assertRaisesRegex(ValueError, "sample_rate_hz"):
+                list(chunks(self.path, Config()))
+
     def test_low_rate_requires_explicit_lowrate_extractor(self):
         rows = [{**self.base(), "sample_rate_hz": 100., "start_sample": 0, "samples": self.values}]
         self.write(rows)

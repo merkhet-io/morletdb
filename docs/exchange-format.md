@@ -43,6 +43,10 @@ and normalization it was stored with, and the SHA-256 of its samples (little-end
   file, nor MorletDB's compressed chunks.
 - **Not the derived data.** Segment features and search envelopes are rebuilt on import (`morlet_import.py`
   builds envelopes; `parquet_import.py` stores samples and features only).
+- **Extractor selection (#771)** — `morlet_import.py` honors an explicit `--extractor`, otherwise it
+  uses the exported recording's extractor, including `none`. It checks that chunks agree with each other
+  and the manifest. Without a declaration it falls back to the sample rate. For `parquet_import.py`,
+  per-recording columns override command-line defaults. Centered v2 features need SQL 0.3.23 or later.
 - **Settings:** an import uses the importer's window, stride and normalization; the values a recording was
   stored with are in the file's metadata.
 
