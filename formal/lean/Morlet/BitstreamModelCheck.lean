@@ -81,10 +81,12 @@ def check (path : System.FilePath) : IO (Nat × Nat × Nat) := do
       let n := xs.length
       let res ← (← rest lines (i + 2) "res").mapM num
       let bits := bytesBits (← hexBytes ((← rest lines (i + 3) "bytes").headD ""))
-      let ok := match decStream n bits with
-        | some (_, _, r) => r == res
-        | none => false
-      if !ok then
+      -- the header as the first seven bits, read independently of `decStream`
+      let some (order, porder) := (do
+          let (o, t) ← get 3 bits
+          let (p, _) ← get 4 t
+          pure (o, p)) | throw (IO.userError s!"stream case {streams}: no header")
+      if decStream n bits != some (order, porder, res) then
         throw (IO.userError s!"stream case {streams} (n={n}): model does not decode Rust's bytes to the residuals")
       streams := streams + 1
       i := i + 4
