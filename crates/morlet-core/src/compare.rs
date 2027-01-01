@@ -82,8 +82,11 @@ pub fn score_quantile(
 
 /// The defined leave-one-out scores, in row order: each history row scored against all other rows.
 ///
-/// Bitwise the same as scoring each row against a copy of the others ([`loo_scores_direct`]), in
-/// O(w·n log n) instead of O(w·n² log n) (#763). Each active column is sorted once. Removing one value
+/// Bitwise the same as scoring each row against a copy of the others ([`loo_scores_direct`]), in O(w·n)
+/// for rows of equal width instead of O(w·n² log n) (#763): per active column one selection
+/// (`select_nth_unstable_by`) and a linear scan of each side of it, no sort. Rows of unequal width take
+/// the direct path, which keeps its O(w·n² log n). The caller's query score ([`score`]) still sorts each
+/// column once, O(w·n log n), which is now the larger cost. Removing one value
 /// from a sorted column of n values leaves a median that depends only on how the removed value
 /// compares with the middle value `b = s[n/2]` of the sorted column `s` (by `f64::total_cmp`, the
 /// order `median` sorts by):
