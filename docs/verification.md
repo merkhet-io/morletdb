@@ -47,7 +47,7 @@ closed form is checked for), `L ≈ 6.21·2^-53` and `H ≈ 2.83·2^-1075`. The 
 derived from the binary64 model, and the twiddle premise is checked by the Rust test
 `fft_error_is_within_the_proved_bound` for every table entry up to 2^17, not proved. The bound is a worst case over
 all inputs: for random inputs at `n = 2^17` the measured error is about 2,000 times smaller.
-It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The five bitvector decision proofs
+It is pinned to Lean 4.32.0, builds in CI and audits transitive axioms. The six bitvector decision proofs
 use Lean's native certificate checker, so their trust includes the compiler/runtime as documented there.
 Grizzbit's bit layer (#751, step 1) is modelled too: the bit writer, including Rust's 64-bit accumulator and
 32-bit word emission, the bit reader, Rice codes, escaped partitions, zero padding and varints. A stream written
@@ -61,9 +61,16 @@ bytes is rejected, and every sample the decoder returns is finite and within ±1
 checksum function and every grid-value function shared by encoder and decoder, so it does not depend on CRC-32C or on
 float64 rounding; the encoder's search is not modelled, only the bytes it can write. `Morlet/ChunkModelCheck.lean`
 decodes the 16 version-2/3 golden chunks under the model to their recorded samples.
+Version 6, the float32 codings (#751, step 3), is modelled the same way: the float32 grid with its corrections in
+`ord32` space, sign and magnitude with sign runs, and streams with the LPC predictor. Decoding a sealed version-6
+chunk returns its samples bit for bit for every encoder choice the format allows (`chunk6_roundtrip`), for every
+LPC order, precision, shift and coefficient list the writer can write, and for every checksum and float32 grid-value
+function shared by encoder and decoder. One `bv_decide` proof covers all 2^32 float32 patterns: `from_ord32` inverts
+`ord32`, a correction never overflows, and sign plus magnitude restore the pattern. The same check file decodes the
+10 version-6 golden chunks, several with LPC streams.
 These are manually transcribed models, not proofs of the Rust byte parser (that needs Rust-to-Lean extraction,
-#750). Versions 5 and 6 and the version dispatch are not yet modelled; for them the shipped round trip remains
-tested and fuzzed, not proven.
+#750). Version 5 and the version dispatch are not yet modelled; for them the shipped round trip remains tested and
+fuzzed, not proven.
 
 ## Anneal proofs of Rust MIR
 
@@ -226,8 +233,9 @@ parser. The codec's own checksum verification is what is under test.
     any sample, and integer coding is lossless at the level of the predictor and zigzag.
   - The integer stream's Rice and bit coding is proven in a Lean model of the writer and reader (#751, step 1),
     and its composition with headers, lengths, prediction and the checksum into a version-2/3 chunk round trip in
-    a Lean model of those bytes (#751, step 2). Both are compared with the Rust code by fixtures and golden chunks,
-    not by a refinement proof. Versions 5 and 6 are tested and fuzzed, not proven.
+    a Lean model of those bytes (#751, step 2), and for version 6 with LPC streams (#751, step 3). All are compared
+    with the Rust code by fixtures and golden chunks, not by a refinement proof. Version 5 is tested and fuzzed, not
+    proven.
 - **Kani harnesses attempted and dropped.** Each was attempted and exceeded a 20-minute limit without a
   verdict, so none was dropped for failing:
   - the bit writer and reader with symbolic widths;

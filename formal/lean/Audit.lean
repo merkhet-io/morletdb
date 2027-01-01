@@ -2,7 +2,7 @@ import Morlet
 import Lean
 
 /-! Check transitive axiom dependencies of every theorem in the project namespace.
-The five bv_decide declarations explicitly trust Lean's compiled LRAT checker. -/
+The six bv_decide declarations explicitly trust Lean's compiled LRAT checker. -/
 open Lean in
 run_cmd do
   let env ← getEnv
@@ -12,7 +12,8 @@ run_cmd do
     `Morlet.Codec.orderedBits_right_inverse._native.bv_decide.ax_1_5,
     `Morlet.Codec.zigzag_left_inverse._native.bv_decide.ax_1_5,
     `Morlet.Codec.zigzag_right_inverse._native.bv_decide.ax_1_5,
-    `Morlet.Codec.residual_inverse._native.bv_decide.ax_1_5]
+    `Morlet.Codec.residual_inverse._native.bv_decide.ax_1_5,
+    `Morlet.ChunkV6.f32_bits._native.bv_decide.ax_1_5]
   let expected := [
     `Morlet.Codec.orderedBits_left_inverse,
     `Morlet.Codec.orderedBits_right_inverse,
@@ -112,7 +113,22 @@ run_cmd do
     `Morlet.Chunk.chunk_roundtrip,
     `Morlet.Chunk.checksum_mismatch,
     `Morlet.Chunk.decode_valid,
-    `Morlet.Chunk.decBody_bad_kind]
+    `Morlet.Chunk.decBody_bad_kind,
+    `Morlet.Lpc.lpc_roundtrip,
+    `Morlet.Lpc.ints_roundtrip_lpc,
+    `Morlet.ChunkV6.f32_bits,
+    `Morlet.ChunkV6.fromOrd32_ord32,
+    `Morlet.ChunkV6.corr6_corrections,
+    `Morlet.ChunkV6.expand_runsFrom,
+    `Morlet.ChunkV6.checkRuns_ofNat,
+    `Morlet.ChunkV6.decBody6_encBody6,
+    `Morlet.ChunkV6.chunk6_roundtrip,
+    `Morlet.ChunkV6.checksum_mismatch6,
+    `Morlet.ChunkV6.decode6_valid,
+    `Morlet.ChunkV6.decBody6_bad_kind,
+    `Morlet.ChunkV6.decSignMag_bad_sign,
+    `Morlet.ChunkV6.checkRuns_sum,
+    `Morlet.ChunkV6.corr6_out_of_range]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()

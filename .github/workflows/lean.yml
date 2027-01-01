@@ -50,6 +50,6 @@ jobs:
       - name: Check the bit-layer models against Grizzbit (testdata/bitstream-model)
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Morlet/BitstreamModelCheck.lean
-      - name: Check the chunk model against the golden chunks (testdata/rawcodec)
+      - name: Check the chunk models (versions 2, 3, 6) against the golden chunks (testdata/rawcodec)
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Morlet/ChunkModelCheck.lean
