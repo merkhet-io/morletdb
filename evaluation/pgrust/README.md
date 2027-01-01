@@ -11,6 +11,9 @@ under the released SQL 0.3.22. 19 of the 70 native functions were provided, two 
 
 - PostgreSQL 18.7 from the MorletDB 0.4.0-beta.11 image, against pgrust built from source with its `release` profile
   (Rust 1.96, thin LTO, `codegen-units = 1`). pgrust's official Linux builds are also profile-guided; this one was not.
+- pgrust reports itself as **PostgreSQL 18.6** (`select version()`): it follows 18.6, not 18.7. The two sides are
+  therefore different PostgreSQL minor versions as well as different implementations. The comparison is between
+  the two servers as released, not a controlled comparison of one version.
 - Docker Desktop on an Apple silicon Mac, 4 CPUs and 4 GB per container, `shared_buffers` 1 GB, `fsync` and
   `synchronous_commit` on, `max_parallel_workers_per_gather` 2. Load average about 9.5 throughout.
 - `bench.py`: 6 recordings of 1,048,576 synthetic integer-valued float64 samples, a fresh database per run. Three runs
@@ -33,6 +36,14 @@ under the released SQL 0.3.22. 19 of the 70 native functions were provided, two 
 
 The screened search, MorletDB's default, took 11.9 ms in the single `pg-screen` run.
 
+`results.jsonl` also holds p95 latencies. `bench.py` takes the nearest-rank value at index ⌊0.95·(n−1)⌋ of the
+sorted sample, without interpolation, so for small samples (30 reads of 1,048,576 samples) it reads slightly low.
+The tables above use only medians.
+
+The `version` field in `results.jsonl` was cut at 60 characters by the script used for these runs, so the platform
+triple is incomplete. What remains names both servers, their versions and pgrust's build (`df8a9bb`); both ran as
+aarch64 Linux containers. The script now keeps the full string.
+
 Every timed read was compared with its source bit for bit. The hashes of the stored chunks, the envelopes and the
 search hits (distances compared as hexadecimal floats) are the same in all seven runs.
 
@@ -47,6 +58,16 @@ kept):
 | One envelope distance | 7.0–8.7 µs | 8.5–8.7 µs |
 | Insert one row and commit | 0.19–0.31 ms | 0.20–0.21 ms |
 | `SELECT 1` | 0.066–0.068 ms | 0.056–0.058 ms |
+
+## Changes to the scripts after the measurement
+
+After review, both scripts were changed so that they clean up after themselves; the timed statements are unchanged.
+The numbers above come from the earlier versions in commit `efb8aee8`.
+- `core.py` now runs in its own database, dropped afterwards, instead of the server's `postgres` database. The
+  commit test still writes to an ordinary, WAL-logged table. Its docstring now states all three timing policies.
+- `bench.py` drops its database and closes its connections even after an error, and keeps the full version string.
+- A smoke run of both against the 0.4.0-beta.11 image produced the same chunk and envelope hashes as the recorded
+  runs and left no database behind, including after a forced error.
 
 ## Limits
 
