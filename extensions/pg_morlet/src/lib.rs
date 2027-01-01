@@ -221,7 +221,7 @@ fn morlet_features(samples: Vec<Option<f64>>, sample_rate_hz: f64) -> Vec<f64> {
         .features()
 }
 
-/// Version-selected features. Rate domains of the supported versions are disjoint.
+/// Version-selected features. Both generations have disjoint standard and low-rate domains.
 #[pg_extern(name = "morlet_features", immutable, parallel_safe, strict)]
 fn morlet_features_versioned(
     samples: Vec<Option<f64>>,
@@ -1099,6 +1099,23 @@ fn morlet_simple_values(samples: Vec<Option<f64>>, sample_rate_hz: f64) -> Vec<f
 /// encoded collection in one raw read and computes here, instead of joining float8[] pieces in PL/pgSQL (#414).
 #[pg_extern(immutable, parallel_safe, strict)]
 fn morlet_simple_values_raw(raw: &[u8], sample_rate_hz: f64) -> Vec<f64> {
+    morlet_core::values::simple(&segment_samples(raw), sample_rate_hz)
+        .unwrap_or_else(|e| pgrx::error!("{}", e))
+}
+
+#[pg_extern(immutable, parallel_safe, strict)]
+fn morlet_centered_values_raw(raw: &[u8], sample_rate_hz: f64) -> Vec<f64> {
+    morlet_core::values::centered(&segment_samples(raw), sample_rate_hz)
+        .unwrap_or_else(|e| pgrx::error!("{}", e))
+}
+
+#[pg_extern(immutable, parallel_safe, strict)]
+fn morlet_centered_values(samples: Vec<Option<f64>>, sample_rate_hz: f64) -> Vec<f64> {
+    morlet_core::values::centered(&checked_samples(samples), sample_rate_hz)
+        .unwrap_or_else(|e| pgrx::error!("{}", e))
+}
+
+fn segment_samples(raw: &[u8]) -> Vec<f64> {
     if !raw.len().is_multiple_of(8) {
         pgrx::error!("raw samples must be a multiple of 8 bytes (little-endian float64)");
     }
@@ -1106,7 +1123,7 @@ fn morlet_simple_values_raw(raw: &[u8], sample_rate_hz: f64) -> Vec<f64> {
         .chunks_exact(8)
         .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
         .collect();
-    morlet_core::values::simple(&samples, sample_rate_hz).unwrap_or_else(|e| pgrx::error!("{}", e))
+    samples
 }
 
 /// calibrated-v1 summary of one query against history rows (flattened, `width` values
@@ -1127,7 +1144,9 @@ fn morlet_calibrated_score(
         width,
         spreads,
         morlet_core::values::RULES_V1,
-    )
+        true,
+    )[..4]
+        .to_vec()
 }
 
 /// morlet_calibrated_score under a value-rules version (simple-v1 or simple-v2, study V2, #387).
@@ -1139,7 +1158,27 @@ fn morlet_calibrated_score_rules(
     spreads: Vec<Option<f64>>,
     rules: &str,
 ) -> Vec<Option<f64>> {
-    calibrated_score(query, history, width, spreads, rules)
+    calibrated_score(query, history, width, spreads, rules, true)[..4].to_vec()
+}
+
+/// First four fields retain the legacy order. The fifth reports the
+/// denominator, NULL when ranking was skipped or over budget.
+#[pg_extern(immutable, parallel_safe, strict)]
+fn morlet_score_details(
+    query: Vec<Option<f64>>,
+    history: Vec<Option<f64>>,
+    width: i32,
+    spreads: Vec<Option<f64>>,
+    rules: &str,
+    rank: bool,
+) -> Vec<Option<f64>> {
+    calibrated_score(query, history, width, spreads, rules, rank)
+}
+
+#[cfg(any(test, feature = "pg_test"))]
+thread_local! {
+    // Requested and skipped ranking passes in the current test backend.
+    static RANK_PASSES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 fn calibrated_score(
@@ -1148,6 +1187,7 @@ fn calibrated_score(
     width: i32,
     spreads: Vec<Option<f64>>,
     rules: &str,
+    rank: bool,
 ) -> Vec<Option<f64>> {
     let q = checked_samples(query);
     let flat = checked_samples(history);
@@ -1177,8 +1217,15 @@ fn calibrated_score(
     } else {
         Vec::new()
     };
-    let dev = morlet_core::compare::calibrated_deviations(&q, &rows, &spreads, &floors);
-    let top = dev
+    let rank = rank && rows.len() <= 2000;
+    #[cfg(any(test, feature = "pg_test"))]
+    {
+        let (ranked, skipped) = RANK_PASSES.get();
+        RANK_PASSES.set((ranked + usize::from(rank), skipped + usize::from(!rank)));
+    }
+    let summary = morlet_core::compare::summary(&q, &rows, &spreads, &floors, rank);
+    let top = summary
+        .deviations
         .iter()
         .enumerate()
         .filter_map(|(i, d)| d.map(|d| (i, d)))
@@ -1186,14 +1233,11 @@ fn calibrated_score(
         .map(|(i, _)| (i + 1) as f64)
         .unwrap_or(0.0);
     vec![
-        morlet_core::compare::score(&q, &rows, &spreads, &floors),
-        if rows.len() <= 2000 {
-            morlet_core::compare::score_quantile(&q, &rows, &spreads, &floors)
-        } else {
-            None
-        },
+        summary.score,
+        summary.quantile,
         Some(top),
         Some(rows.len() as f64),
+        summary.defined.map(|n| n as f64),
     ]
 }
 
@@ -2579,7 +2623,7 @@ SET LOCAL ROLE xm_reader"#,
     fn default_v1_still_rejects_seismic_rates() {
         Spi::run("SELECT morlet_create_stream_collection('public','v1_streams'); SELECT morlet_start_recording('v1_streams','S1',100,'HHZ','counts')").unwrap();
     }
-    #[pg_test(error = "morlet-energy-lowrate-v1 requires a finite sample_rate_hz in [1,128)")]
+    #[pg_test(error = "low-rate Morlet extraction requires a finite sample_rate_hz in [1,128)")]
     fn lowrate_rejects_v1_rates() {
         Spi::run("SELECT morlet_create_stream_collection('public','lowrate_bad'); SELECT morlet_start_recording('lowrate_bad','S1',4096,'x','g','{}',512,256,'zscore','morlet-energy-lowrate-v1')").unwrap();
     }
@@ -3894,6 +3938,95 @@ END $$"#).unwrap();
     }
 
     #[pg_test]
+    fn centered_context_is_opt_in_and_queryable() {
+        Spi::run(r#"
+            SELECT morlet_create_stream_collection('public','ctr');
+            SELECT morlet_enable_context('ctr');
+            SELECT morlet_enable_centered_values('ctr');
+            SELECT morlet_enable_centered_values('ctr');
+            SELECT morlet_start_recording('ctr','r',4096,'ch','V','{}',512,256,'none','morlet-energy-v2');
+            SELECT morlet_append_chunk('ctr','r',0,array_fill(0.1::float8,ARRAY[512]));
+            SELECT morlet_append_chunk('ctr','r',512,array_fill(0.1::float8,ARRAY[512]));
+            SELECT morlet_add_context('ctr','b','[{"recording_id":"r","key":"phase","value":"a","start_sample":0,"end_sample":512},{"recording_id":"r","key":"phase","value":"a","start_sample":512,"end_sample":1024}]');
+            SELECT morlet_build_context_segments('ctr','r',ARRAY['phase']);
+            SELECT morlet_build_context_values('ctr','r');
+        "#).unwrap();
+        assert_eq!(Spi::get_one::<bool>("SELECT count(*)=2 AND bool_and(representation='simple-centered-v1' AND vals[3]=0 AND vals[8]=0 AND vals[4]>0 AND vals=morlet_centered_values(array_fill(0.1::float8,ARRAY[512]),4096)) FROM ctr_ctx_values").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT hist_n=1 AND quantile_n=0 AND score_quantile IS NULL FROM morlet_compare_summary_detail('ctr',(SELECT min(segment_id) FROM ctr_ctx_segments),min_history=>1)").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT extractor_version='morlet-energy-v2' AND indexed_segments=3 FROM morlet_stream_status('ctr','r')").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT morlet_features(array_fill(0.1::float8,ARRAY[513]),100,'morlet-energy-lowrate-v2')=array_fill(0::float8,ARRAY[15])").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT skewness IS NULL AND kurtosis IS NULL FROM morlet_interval_indicators('ctr','r',0,3)").unwrap(),Some(true));
+        assert_eq!(
+            Spi::get_one::<bool>(
+                "SELECT spectrum[2]=0 FROM morlet_spectrum('ctr','r',0,1024,segment=>512)"
+            )
+            .unwrap(),
+            Some(true)
+        );
+        assert_eq!(Spi::get_one::<bool>("SELECT bool_and(spectrum[2]=0) FROM morlet_spectrogram('ctr','r',0,1024,segment=>512)").unwrap(),Some(true));
+    }
+
+    #[pg_test(
+        error = r#"check constraint "morlet_values_centered_v1" of relation "cal_ctx_values" is violated by some row"#
+    )]
+    fn legacy_rows_cannot_be_relabelled() {
+        cal_fixture();
+        Spi::run("SELECT morlet_enable_centered_values('cal')").unwrap();
+    }
+
+    #[pg_test(error = "envelope band contains no usable positive FFT bins at this resolution")]
+    fn envelope_band_needs_fft_support() {
+        Spi::run("SELECT * FROM morlet_envelope_spectrum_raw(morlet_float8_le_bytes(array_fill(0::float8,ARRAY[4096])),4096,4096,0,'hann','amplitude',700.1,700.2)").unwrap();
+    }
+
+    #[pg_test]
+    fn spectral_resolution_and_scale_in_sql() {
+        Spi::run(r#"
+            SELECT morlet_create_stream_collection('public','precision_test');
+            SELECT morlet_start_recording('precision_test','r',4096,'ch','V','{}',512,256,'none','none');
+            SELECT morlet_append_chunk('precision_test','r',0,array_fill(0::float8,ARRAY[4096]));
+            SELECT morlet_append_chunk('precision_test','r',4096,ARRAY(
+              SELECT 1e-200::float8*cos(2*pi()*128*i/4096) FROM generate_series(0,4095) i ORDER BY i));
+            SELECT morlet_append_chunk('precision_test','r',8192,ARRAY[100000000.,100000000.00000001]::float8[]);
+        "#).unwrap();
+        assert_eq!(Spi::get_one::<bool>("SELECT skewness=0 AND kurtosis=1 AND abs(rms-1e8)<1e-7 AND abs(crest_factor-1)<1e-14 FROM morlet_interval_indicators('precision_test','r',8192,8194)").unwrap(),Some(true));
+        for f in ["morlet_spectrum", "morlet_spectrogram"] {
+            let options = if f == "morlet_spectrogram" {
+                ",max_bins=>2049"
+            } else {
+                ""
+            };
+            assert_eq!(Spi::get_one::<bool>(&format!("SELECT abs(spectrum[129]/1e-200::float8-1)<1e-11 FROM {f}('precision_test','r',4096,8192,segment=>4096{options})")).unwrap(),Some(true));
+        }
+        // Exactly the lower endpoint is kept. Silence has measurable zero power.
+        assert_eq!(Spi::get_one::<bool>("SELECT spectrum=array_fill(0::float8,ARRAY[2049]) FROM morlet_envelope_spectrum('precision_test','r',0,4096,700,701,segment=>4096)").unwrap(),Some(true));
+        Spi::run(r#"
+            DO $test$ DECLARE b float8[];
+            BEGIN
+              FOREACH b SLICE 1 IN ARRAY ARRAY[[0.,1.],[2047.1,2048.],[700.1,700.2]]::float8[][] LOOP
+                BEGIN
+                  PERFORM * FROM morlet_envelope_spectrum('precision_test','r',0,4096,b[1],b[2],segment=>4096);
+                  RAISE EXCEPTION 'accepted an empty band %',b;
+                EXCEPTION WHEN OTHERS THEN
+                  IF SQLERRM NOT LIKE '%no usable positive FFT bins%' THEN RAISE; END IF;
+                END;
+              END LOOP;
+            END $test$;
+        "#).unwrap();
+    }
+
+    #[pg_test]
+    fn score_denominator_and_budget() {
+        assert_eq!(Spi::get_one::<bool>("SELECT morlet_score_details(ARRAY[2,1],ARRAY[0,1,0,2,0,3],2,ARRAY[1,NULL]::float8[],'simple-v1',true)=ARRAY[NULL,NULL,0,3,0]::float8[]").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT morlet_score_details(ARRAY[2,1],ARRAY[1,1,1,2,1,3],2,ARRAY[0.5,NULL]::float8[],'simple-v1',true)=ARRAY[2,1,1,3,3]::float8[]").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT morlet_score_details(ARRAY[1.5],ARRAY[0,0,1,1],1,ARRAY[1],'simple-v1',true)=ARRAY[2,1,1,4,2]::float8[]").unwrap(),Some(true));
+        assert_eq!(Spi::get_one::<bool>("SELECT (morlet_score_details(ARRAY[1],ARRAY[0,0,1,1],1,ARRAY[1],'simple-v1',false))[5] IS NULL").unwrap(),Some(true));
+        for n in [2000, 2001] {
+            assert_eq!(Spi::get_one::<bool>(&format!("SELECT v[1]=0 AND v[3]=2 AND v[4]={n} AND v[2] IS NOT DISTINCT FROM CASE WHEN {n}=2000 THEN 0.5::float8 END AND v[5] IS NOT DISTINCT FROM CASE WHEN {n}=2000 THEN 2000::float8 END FROM (SELECT morlet_score_details(ARRAY[1,1],array_fill(1::float8,ARRAY[2*{n}]),2,ARRAY[1,1],'simple-v1',true) v) t")).unwrap(),Some(true));
+        }
+    }
+
+    #[pg_test]
     fn context_segments_values_and_compare_to_history() {
         context_fixture();
         // Identical retry is a no-op.
@@ -4100,7 +4233,9 @@ END $$"#).unwrap();
         assert_eq!(Spi::get_one::<bool>("SELECT (morlet_value_spreads('cal',(SELECT min(segment_id) FROM cal_ctx_segments)))[3]>0").unwrap(), Some(true));
         let anomalous = "(SELECT segment_id FROM cal_ctx_segments WHERE recording_id='A6')";
         let normal = "(SELECT segment_id FROM cal_ctx_segments WHERE recording_id='A3')";
+        super::RANK_PASSES.set((0, 0));
         assert_eq!(Spi::get_one::<String>(&format!("SELECT status||':'||hist_n||':'||score_quantile||':'||(duration_relative_deviation=0) FROM morlet_compare_summary('cal',{anomalous})")).unwrap().unwrap(), "ok:5:1:true");
+        assert_eq!(super::RANK_PASSES.get(), (1, 1));
         assert_eq!(Spi::get_one::<bool>(&format!("SELECT a.score>5*n.score AND n.score_quantile<1 FROM morlet_compare_summary('cal',{anomalous}) a, morlet_compare_summary('cal',{normal}) n")).unwrap(), Some(true));
         // The evaluated score is the plain maximum relative deviation; calibrated is reported alongside.
         assert_eq!(Spi::get_one::<bool>(&format!("SELECT abs(s.score-c.relative_deviation)<1e-12 AND s.calibrated_score>0 FROM morlet_compare_summary('cal',{anomalous}) s, morlet_compare_to_history('cal',{anomalous}) c WHERE c.value_name='std'")).unwrap(), Some(true));
@@ -5022,6 +5157,14 @@ END $$"#).unwrap();
     )]
     fn interval_search_explains_raw_only_recordings() {
         Spi::run("SELECT morlet_create_stream_collection('public','raw_search'); SELECT morlet_start_recording('raw_search','r',4096,'x','g','{}',512,256,'zscore','none'); SELECT morlet_append_chunk('raw_search','r',0,array_fill(1.0::float8,ARRAY[2048])); SELECT * FROM morlet_search_interval('raw_search','r',0,512)").unwrap();
+    }
+
+    #[pg_test(error = "incompatible stream representation")]
+    fn legacy_query_cannot_score_centered_features() {
+        Spi::run("SELECT morlet_create_stream_collection('public','centered_stream');
+            SELECT morlet_start_recording('centered_stream','a',4096,'x','V','{}',512,256,'none','morlet-energy-v2');
+            SELECT morlet_append_chunk('centered_stream','a',0,array_fill(0.1::float8,ARRAY[512]));
+            SELECT * FROM morlet_search_streams('centered_stream',array_fill(0.::float8,ARRAY[512]),4096,'x','V','{}','none',10,4096,'morlet-energy-v1')").unwrap();
     }
 
     #[pg_test(error = "incompatible stream representation")]
@@ -8618,6 +8761,13 @@ END $$"#).unwrap();
         let rows = || cap_text("SELECT count(*)::text FROM cap_cap_indicators");
         assert_eq!(rows(), "0");
         let first = cap_text("SELECT pg_temp.cmp(12)");
+        Spi::run("UPDATE cap_cap_indicators SET version='v1', indicators[1]=100").unwrap();
+        assert_eq!(
+            cap_text("SELECT pg_temp.cmp(12)"),
+            first,
+            "ignore stale version for query and history"
+        );
+        Spi::run("DELETE FROM cap_cap_indicators WHERE version='v1'").unwrap();
         assert_eq!(rows(), "12", "the capture and its 11 predecessors");
         assert_eq!(
             cap_text("SELECT pg_temp.cmp(12)"),

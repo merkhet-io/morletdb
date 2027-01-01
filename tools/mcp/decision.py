@@ -91,6 +91,15 @@ def quantised_step(values):
     return step
 
 
+def _value_representation(conn, vals_t):
+    """Match morlet_value_representation, including on pre-0.3.23 databases without that helper."""
+    centered = conn.execute(
+        "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint "
+        "WHERE conrelid=%s::regclass AND contype='c' AND convalidated "
+        "AND conname='morlet_values_centered_v1')", (vals_t,)).fetchone()[0]
+    return "simple-centered-v1" if centered else "simple-v1"
+
+
 def value_rules(conn, collection):
     """The collection's value-comparison rules (morlet_value_rules, SQL 0.3.9); simple-v1 on older servers. Whether
     the server has the function is looked up once per connection; the rules themselves on every call, since
@@ -175,7 +184,7 @@ def _jcontains(a, b):
 
 
 class _Pool:
-    """One collection's history pool: current segments with simple-v1 values, active labels, and indexes."""
+    """One collection's history pool: current segments with segment values, active labels, and indexes."""
 
     def __init__(self, top, rows, labels):
         self.top, self.labels = top, labels               # top: the highest segment id seen when last checked
@@ -188,7 +197,7 @@ class _Pool:
 
     def digests(self):
         """The digests of the rows this pool holds, computed as HistoryCache._visible computes them in SQL: the ids
-        of the current segments in id order, each marked v (with simple-v1 values) or p (still without), and the ids
+        of the current segments in id order, each marked v (with segment values) or p (still without), and the ids
         of the active labels in id order."""
         segs = sorted([(sid, "v") for sid in self.segs] + [(sid, "p") for sid in self.pending])
         labels = sorted(lid for ls in self.labels.values() for lid, *_ in ls)
@@ -245,7 +254,7 @@ class _Pool:
 
 
 class HistoryCache:
-    """Keeps each collection's history pool (current context segments with simple-v1 values, and active labels) in
+    """Keeps each collection's history pool (current context segments with segment values, and active labels) in
     memory between calls of decision_states(..., history_cache=...), for a process that decides cut after cut (#403).
 
     A pool is only ever used for the rows the current caller can read (#494). What a caller can read depends on its
@@ -253,7 +262,7 @@ class HistoryCache:
     privileges, and all of them can change on the same connection between two calls. So every call first reads,
     under the caller's own privileges and in the same snapshot as any new rows, a digest of exactly the rows the
     uncached history query would see: the ids of the current segments whose recording is visible, each marked with
-    whether its simple-v1 values are visible, and the ids of the active labels. That query names every column the
+    whether its segment values are visible, and the ids of the active labels. That query names every column the
     history query reads, so a caller who may not read one gets the same error as without the cache. The pool is
     used only if its own digest (of the rows it holds) equals the caller's; otherwise new segments, and values built
     since for segments still waiting for them, are fetched alone and added, labels are reloaded if theirs differ,
@@ -270,7 +279,7 @@ class HistoryCache:
         self._pools.clear()
 
     @staticmethod
-    def _visible(conn, collection, seg_t, vals_t, labels_t):
+    def _visible(conn, collection, seg_t, vals_t, labels_t, rep):
         """The pool's key, the highest visible segment id, and the digests of the rows the caller can read (as
         _Pool.digests computes them). The always-true ROW(...) IS NULL OR true terms name the columns the history
         query reads, so that PostgreSQL checks the caller's privilege on each of them."""
@@ -281,22 +290,22 @@ class HistoryCache:
             f"%s::regclass::oid, (SELECT coalesce(max(segment_id), 0) FROM {seg_t}), "
             f"(SELECT {hexdigest.format(seg, 's.segment_id')} "
             f"FROM {seg_t} s JOIN {collection} r ON r.recording_id = s.recording_id "
-            f"LEFT JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = 'simple-v1' "
+            f"LEFT JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = %s "
             f"WHERE NOT s.stale AND (ROW(s.start_sample, s.end_sample, s.context, s.occurrence, s.spec, v.vals, "
             f"r.sample_rate_hz, r.channel, r.unit) IS NULL OR true)), "
             f"(SELECT {hexdigest.format('label_id::text', 'label_id')} FROM {labels_t} WHERE NOT retracted "
             f"AND (ROW(recording_id, start_sample, end_sample, label) IS NULL OR true))",
-            (collection, seg_t, vals_t, labels_t)).fetchone()
-        return tuple(row[:5]), row[5], (row[6], row[7])
+            (collection, seg_t, vals_t, labels_t, rep)).fetchone()
+        return (*row[:5], rep), row[5], (row[6], row[7])
 
     @staticmethod
-    def _fetch(conn, collection, seg_t, vals_t, after, extra):
+    def _fetch(conn, collection, seg_t, vals_t, rep, after, extra):
         return conn.execute(
             f"SELECT s.segment_id, s.recording_id, s.start_sample, s.end_sample, s.context, s.occurrence, s.spec, "
             f"s.stale, v.vals, r.sample_rate_hz, r.channel, r.unit FROM {seg_t} s "
             f"JOIN {collection} r ON r.recording_id = s.recording_id "
-            f"LEFT JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = 'simple-v1' "
-            f"WHERE s.segment_id > %s OR s.segment_id = ANY(%s) ORDER BY s.segment_id", (after, list(extra)),
+            f"LEFT JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = %s "
+            f"WHERE s.segment_id > %s OR s.segment_id = ANY(%s) ORDER BY s.segment_id", (rep, after, list(extra)),
             binary=True).fetchall()
 
     @staticmethod
@@ -307,25 +316,27 @@ class HistoryCache:
             out.setdefault(rid, []).append((lid, a, b, lab))
         return out
 
-    def pool(self, conn, collection, seg_t, vals_t, labels_t):
+    def pool(self, conn, collection, seg_t, vals_t, labels_t, rep=None):
         """The collection's pool as the caller can read it now, brought up to date in one snapshot."""
         own_tx = conn.autocommit and not conn.info.transaction_status
         with conn.transaction():
             if own_tx:
                 conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            key, top, digest = self._visible(conn, collection, seg_t, vals_t, labels_t)
+            if rep is None:
+                rep = _value_representation(conn, vals_t)
+            key, top, digest = self._visible(conn, collection, seg_t, vals_t, labels_t, rep)
             p = self._pools.get(key)
             if p is not None and p.digest == digest:
                 return p
             if p is not None:
                 if p.digest[1] != digest[1]:              # labels differ: reload them; the rows carry them
                     p.labels, p.memo = self._labels(conn, labels_t), {}
-                if p.add(self._fetch(conn, collection, seg_t, vals_t, p.top, p.pending)):
+                if p.add(self._fetch(conn, collection, seg_t, vals_t, rep, p.top, p.pending)):
                     p.top, p.digest = top, p.digests()
                     if p.digest == digest:
                         return p
             # a new pool, read under the caller's privileges in this call
-            p = self._pools[key] = _Pool(top, self._fetch(conn, collection, seg_t, vals_t, 0, ()),
+            p = self._pools[key] = _Pool(top, self._fetch(conn, collection, seg_t, vals_t, rep, 0, ()),
                                          self._labels(conn, labels_t))
             return p
 
@@ -357,7 +368,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
 
     match_keys: context keys the history must share (empty: all of the segment's context keys).
     exclude_labels: history segments overlapping these labels are left out (for example known-bad parts).
-    values: the simple-v1 value names to report (default: all); the summary score uses pg_morlet's defaults.
+    values: the segment value names to report (default: all); the summary score uses pg_morlet's defaults.
     neighbors: how many nearest earlier cases to include (0: none).
     reliable_history: below this many history segments the state says so (history.small, history.note): with few
     earlier segments one unusual segment, or a short transient in this one, can dominate the deviations.
@@ -386,6 +397,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
     wanted = None if values is None else set(values)
     baselines = {int(k): [int(b) for b in v if int(b) != int(k)] for k, v in (baselines or {}).items()}
     seg_t, vals_t, labels_t, names = _relations(conn, collection)
+    rep = _value_representation(conn, vals_t)
     rms_i = names.index("rms")
     score_i = [i for i, n in enumerate(names) if n in SUMMARY_VALUES]
 
@@ -393,8 +405,8 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
                                "unit", "spec"), r)) for r in conn.execute(
         f"SELECT s.segment_id, s.recording_id, s.start_sample, s.end_sample, s.context, s.occurrence, s.stale, "
         f"v.vals, r.sample_rate_hz, r.channel, r.unit, s.spec FROM {seg_t} s "
-        f"LEFT JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = 'simple-v1' "
-        f"JOIN {collection} r ON r.recording_id = s.recording_id WHERE s.segment_id = ANY(%s)", (ids,))}
+        f"LEFT JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = %s "
+        f"JOIN {collection} r ON r.recording_id = s.recording_id WHERE s.segment_id = ANY(%s)", (rep, ids))}
     for sid in ids:                                       # morlet_comparable_segment's checks
         q = queries.get(sid)
         if q is None:
@@ -402,7 +414,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
         if q["stale"]:
             raise ValueError(f"segment {sid} is stale; rebuild context segments")
         if q["vals"] is None:
-            raise ValueError(f"segment {sid} has no simple-v1 values (morlet_build_context_values)")
+            raise ValueError(f"segment {sid} has no {rep} values (morlet_build_context_values)")
 
     def match(q, keys):                                   # morlet_context_match
         if not keys:
@@ -420,7 +432,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
             groups.setdefault(json.dumps(match(queries[sid], keys), sort_keys=True), []).append(sid)
         out: dict[int, list] = {sid: [] for sid in ids}
         if history_cache is not None:                     # from memory (HistoryCache), same rows
-            pool = history_cache.pool(conn, collection, seg_t, vals_t, labels_t)
+            pool = history_cache.pool(conn, collection, seg_t, vals_t, labels_t, rep)
             for sid in ids:
                 out[sid] = HistoryCache.history(pool, queries[sid], match(queries[sid], keys))
             return {sid: _History(hs, len(names)) for sid, hs in out.items()}
@@ -431,7 +443,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
                     f"JOIN {seg_t} s ON s.context @> %s::jsonb AND NOT s.stale "
                     f"JOIN {collection} r ON r.recording_id = s.recording_id AND r.sample_rate_hz = qr.sample_rate_hz "
                     f"AND r.channel = qr.channel AND r.unit = qr.unit "
-                    f"JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = 'simple-v1' "
+                    f"JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = %s "
                     f"WHERE q.segment_id = ANY(%s) AND s.segment_id <> q.segment_id AND (s.spec = q.spec) IS TRUE "
                     f"AND NOT (s.recording_id = q.recording_id AND s.start_sample < q.end_sample "
                     f"AND q.start_sample < s.end_sample) "
@@ -442,7 +454,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
                     f"AS ends, array_agg(label ORDER BY label_id) AS labels FROM {labels_t} "
                     f"WHERE NOT retracted AND recording_id IN (SELECT recording_id FROM h) GROUP BY recording_id) "
                     f"SELECT h.*, l.ids, l.starts, l.ends, l.labels FROM h LEFT JOIN l USING (recording_id)",
-                    (m, qs), binary=True):
+                    (m, rep, qs), binary=True):
                 qid, sid_, rid, start, end_, vals, lids, ls, le, labs = row
                 labels = () if lids is None else tuple(
                     (lid, lab) for lid, a, b, lab in zip(lids, ls, le, labs) if a < end_ and start < b)
@@ -501,9 +513,9 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
     all_base = sorted({b for bs in baselines.values() for b in bs})
     base_rows = {r[0]: {"vals": r[1], "rate": r[2], "channel": r[3], "unit": r[4]} for r in conn.execute(
         f"SELECT s.segment_id, v.vals, r.sample_rate_hz, r.channel, r.unit FROM {seg_t} s "
-        f"JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = 'simple-v1' "
+        f"JOIN {vals_t} v ON v.segment_id = s.segment_id AND v.representation = %s "
         f"JOIN {collection} r ON r.recording_id = s.recording_id WHERE s.segment_id = ANY(%s)",
-        (all_base,))} if all_base else {}
+        (rep, all_base))} if all_base else {}
 
     states = []
     for sid in ids:
@@ -600,7 +612,7 @@ def decision_states(conn, collection: str, segment_ids: Iterable[int], *, match_
 
 
 def _own_baseline(names, q, base, ids):
-    """Each simple-v1 value's deviation from the median of the given reference segments of the same channel."""
+    """Each segment value's deviation from the median of the given reference segments of the same channel."""
     missing = sorted(b for b, r in zip(ids, base) if r is None or r["vals"] is None)
     if missing:
         raise ValueError(f"baseline segments without values or not visible: {missing}")
@@ -650,7 +662,7 @@ _RELATIONS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
 def _relations(conn, collection):
-    """The collection's context tables and the simple-v1 value names, looked up once per connection: the names
+    """The collection's context tables and the segment value names, looked up once per connection: the names
     follow from the collection's name, and a System 1 worker asks for them on every cut (#403)."""
     try:
         per_conn = _RELATIONS.setdefault(conn, {})
@@ -676,7 +688,7 @@ def segment_at(conn, collection: str, recording_id: str, sample: int) -> int:
 
 
 def finish_recordings(connections, collection: str, jobs: Iterable[dict]) -> list[dict]:
-    """Context, segments and simple-v1 values for several recordings at once, for example the channels of a cut that
+    """Context, segments and segment values for several recordings at once, for example the channels of a cut that
     has just ended (#414). Each job is {"recording_id", "batch_id", "context": [rows as for morlet_add_context],
     "segment_keys": [...], "occurrence_keys": [...]}. Jobs are spread over the given connections (one thread per
     connection, each job in its own transaction on one connection), so a Pi's four cores build four recordings at

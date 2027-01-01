@@ -1,8 +1,8 @@
 //! Spectra, spectrograms and condition indicators of stored sample intervals (#661).
 //!
 //! Everything is computed on request from the samples exactly as stored, in float64, so the same inputs give the same
-//! output on one build. Floating-point summation can differ in the last bits between platforms; nothing here is a
-//! persisted representation.
+//! output on one build. Floating-point summation can differ in the last bits between platforms. Consumers caching
+//! indicators must version their results separately from the samples.
 //!
 //! Spectrum: Welch's method. The interval is cut into segments of `segment` samples (a power of two) that overlap by
 //! `overlap` (a fraction in [0, 1)), each segment is detrended and multiplied by the window, and the power spectra of
@@ -11,10 +11,11 @@
 //!   `2 * sqrt(mean |X_k|^2) / sum(w)` (DC and Nyquist are not doubled);
 //! - `Scaling::Rms`: the same divided by sqrt(2) (DC and Nyquist unchanged), the RMS of that sinusoid;
 //! - `Scaling::Psd`: the one-sided power spectral density in unit^2/Hz: `2 * mean |X_k|^2 / (rate * sum(w^2))`
-//!   (DC and Nyquist not doubled), so summing it times `rate / segment` gives the variance (Parseval).
+//!   (DC and Nyquist not doubled), so summing it times `rate / segment` gives window-weighted mean square (Parseval).
 //!
 //! Windows are periodic (DFT-even), as used for spectral analysis: rectangular, Hann, Hamming, 4-term Blackman-Harris
 //! and the 5-term flat top, whose amplitude error for a tone between bins is below 0.02 dB.
+use crate::center::{mean_parts, neumaier, origin, sum};
 use crate::envelope::fft;
 use std::f64::consts::PI;
 use std::fmt;
@@ -64,6 +65,7 @@ pub enum SpectrumError {
     Name(&'static str, String),
     Band,
     EnvelopeBand,
+    EmptyEnvelopeBand,
 }
 
 impl fmt::Display for SpectrumError {
@@ -95,6 +97,7 @@ impl fmt::Display for SpectrumError {
             Self::NonFinite => f.write_str("the interval contains a NaN or infinite sample"),
             Self::Name(what, v) => write!(f, "unknown {what} {v:?}"),
             Self::Band => f.write_str("bands must be pairs [low, high) with 0 <= low < high"),
+            Self::EmptyEnvelopeBand => f.write_str("envelope band contains no usable positive FFT bins at this resolution"),
             Self::EnvelopeBand => {
                 f.write_str("the envelope band must be [low, high) with 0 <= low < high <= half the sample rate")
             }
@@ -312,11 +315,41 @@ pub fn segment_starts(samples: usize, segment: usize, overlap: f64) -> Vec<usize
     out
 }
 
+// Keep the ordinary accumulation order. Values whose squares would be
+// subnormal or could overflow the sum contribute separately in norm units.
+#[derive(Clone, Copy, Default)]
+struct Squares {
+    ordinary: f64,
+    exceptional: f64,
+}
+
+impl Squares {
+    fn add(&mut self, a: f64, b: f64) {
+        let peak = a.abs().max(b.abs());
+        // Even MAX_WORK_SAMPLES pairs below 1e145 fit in the ordinary sum.
+        if peak == 0. || (1e-150..1e145).contains(&peak) {
+            self.ordinary += a * a + b * b;
+        } else {
+            self.exceptional = self.exceptional.hypot(a.hypot(b));
+        }
+    }
+
+    fn rms(self, count: f64) -> f64 {
+        if self.exceptional == 0.
+            && (self.ordinary == 0. || self.ordinary / count >= f64::MIN_POSITIVE)
+        {
+            (self.ordinary / count).sqrt()
+        } else {
+            self.ordinary.sqrt().hypot(self.exceptional) / count.sqrt()
+        }
+    }
+}
+
 /// Accumulates segment power spectra (|X_k|^2, k in 0..=n/2) for one window and detrend.
 pub struct Accumulator {
     window: Vec<f64>,
     detrend: Detrend,
-    power: Vec<f64>,
+    power: Vec<Squares>,
     segments: usize,
     re: Vec<f64>,
     im: Vec<f64>,
@@ -327,7 +360,7 @@ impl Accumulator {
         Self {
             window: window.coefficients(segment),
             detrend,
-            power: vec![0.0; segment / 2 + 1],
+            power: vec![Squares::default(); segment / 2 + 1],
             segments: 0,
             re: vec![0.0; segment],
             im: vec![0.0; segment],
@@ -337,19 +370,33 @@ impl Accumulator {
     pub fn add(&mut self, seg: &[f64]) {
         let n = self.window.len();
         debug_assert_eq!(seg.len(), n);
-        let (a, b) = match self.detrend {
-            Detrend::None => (0.0, 0.0),
-            Detrend::Mean => (seg.iter().sum::<f64>() / n as f64, 0.0),
-            Detrend::Linear => linear_fit(seg),
+        let (base, mean) = match self.detrend {
+            Detrend::None => (0., 0.),
+            _ => mean_parts(seg),
         };
         let mid = (n as f64 - 1.0) / 2.0;
+        let slope = if self.detrend == Detrend::Linear {
+            let xy = sum(seg
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| (i as f64 - mid) * ((v - base) - mean)));
+            let n = n as f64;
+            // Sum of squared, centered sample coordinates.
+            if n > 1. {
+                xy / (n * (n * n - 1.) / 12.)
+            } else {
+                0.
+            }
+        } else {
+            0.
+        };
         for (i, ((re, &v), &w)) in self.re.iter_mut().zip(seg).zip(&self.window).enumerate() {
-            *re = (v - a - b * (i as f64 - mid)) * w;
+            *re = ((v - base) - mean - slope * (i as f64 - mid)) * w;
         }
         self.im.fill(0.0);
         fft(&mut self.re, &mut self.im, false);
         for k in 0..=n / 2 {
-            self.power[k] += self.re[k] * self.re[k] + self.im[k] * self.im[k];
+            self.power[k].add(self.re[k], self.im[k]);
         }
         self.segments += 1;
     }
@@ -362,14 +409,22 @@ impl Accumulator {
         let m = self.segments.max(1) as f64;
         (0..=n / 2)
             .map(|k| {
-                let p = self.power[k] / m;
+                let power = self.power[k];
                 let edge = k == 0 || k == n / 2;
                 match scaling {
-                    Scaling::Amplitude => p.sqrt() / s1 * if edge { 1.0 } else { 2.0 },
+                    Scaling::Amplitude => power.rms(m) / s1 * if edge { 1.0 } else { 2.0 },
                     Scaling::Rms => {
-                        p.sqrt() / s1 * if edge { 1.0 } else { std::f64::consts::SQRT_2 }
+                        power.rms(m) / s1 * if edge { 1.0 } else { std::f64::consts::SQRT_2 }
                     }
-                    Scaling::Psd => p / (rate * s2) * if edge { 1.0 } else { 2.0 },
+                    Scaling::Psd => {
+                        let factor = if edge { 1. } else { 2. };
+                        if power.exceptional == 0. {
+                            (power.ordinary / m) / (rate * s2) * factor
+                        } else {
+                            let density = power.rms(m) / rate.sqrt() * (factor / s2).sqrt();
+                            density * density
+                        }
+                    }
                 }
             })
             .collect()
@@ -384,20 +439,6 @@ impl Accumulator {
         let s2: f64 = self.window.iter().map(|w| w * w).sum();
         rate * s2 / (s1 * s1)
     }
-}
-
-/// Least-squares line around the segment's centre: (value at the centre, slope per sample).
-fn linear_fit(seg: &[f64]) -> (f64, f64) {
-    let n = seg.len() as f64;
-    let mid = (n - 1.0) / 2.0;
-    let mean = seg.iter().sum::<f64>() / n;
-    let (mut sxy, mut sxx) = (0.0, 0.0);
-    for (i, v) in seg.iter().enumerate() {
-        let x = i as f64 - mid;
-        sxy += x * (v - mean);
-        sxx += x * x;
-    }
-    (mean, if sxx > 0.0 { sxy / sxx } else { 0.0 })
 }
 
 /// Welch spectrum of an interval.
@@ -426,7 +467,8 @@ pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, 
 /// kept as an analytic signal (bins outside it are zeroed, the negative frequencies dropped, the positive ones doubled:
 /// a rectangular filter in the frequency domain of the segment), its magnitude is the envelope, and the envelope's
 /// spectrum (mean removed, windowed, power averaged) is scaled as `spectrum` does. A carrier amplitude-modulated by
-/// `1 + m sin(2 pi f t)` gives the value m at f with amplitude scaling, whatever the carrier.
+/// `1 + m sin(2 pi f t)` gives |A|m at f for a resolved sinusoidal carrier of amplitude A, 0 ≤ m ≤ 1 and
+/// both sidebands inside the band. One retained bin has constant magnitude, so it cannot resolve modulation.
 pub fn envelope_spectrum(
     samples: &[f64],
     rate: f64,
@@ -447,21 +489,26 @@ pub fn envelope_spectrum(
     }; // the envelope always has its mean removed
     let n = params.segment;
     let df = rate / n as f64;
+    let keep = |k: usize| {
+        let f = k as f64 * df;
+        k > 0 && k < n / 2 && f >= lo && f < hi
+    };
+    if !(1..n / 2).any(keep) {
+        return Err(SpectrumError::EmptyEnvelopeBand);
+    }
     let mut acc = Accumulator::new(n, params.window, Detrend::Mean);
     let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
     let mut env = vec![0.0; n];
     for s in segment_starts(samples.len(), n, params.overlap) {
         let seg = &samples[s..s + n];
-        let mean = seg.iter().sum::<f64>() / n as f64;
+        let (base, mean) = mean_parts(seg);
         for (r, v) in re.iter_mut().zip(seg) {
-            *r = v - mean;
+            *r = (v - base) - mean;
         }
         im.fill(0.0);
         fft(&mut re, &mut im, false);
         for k in 0..n {
-            let f = k as f64 * df;
-            let keep = k > 0 && k < n / 2 && f >= lo && f < hi;
-            let g = if keep { 2.0 } else { 0.0 };
+            let g = if keep(k) { 2.0 } else { 0.0 };
             re[k] *= g;
             im[k] *= g;
         }
@@ -483,7 +530,7 @@ pub fn envelope_spectrum(
 }
 
 /// Reduce `values` to at most `max_bins` runs of adjacent bins. Amplitude-like values are combined as the root of the
-/// summed squares (the amplitude carrying the run's power). Densities (PSD) are the run's power divided by the width of
+/// summed squares of displayed values. Use integrated PSD for physical power. Densities (PSD) are the run's power divided by the width of
 /// `factor` bins, so the reduced values times `factor` times the bin width integrate to the same power as before (#672).
 /// Returns the reduced values and the factor (bins per output value); value j covers input bins
 /// [j * factor, min((j + 1) * factor, n)): the last value may cover fewer than `factor`, and its density is still
@@ -497,7 +544,13 @@ pub fn reduce_bins(values: &[f64], scaling: Scaling, max_bins: usize) -> (Vec<f6
         .chunks(factor)
         .map(|c| match scaling {
             Scaling::Psd => c.iter().sum::<f64>() / factor as f64,
-            _ => c.iter().map(|v| v * v).sum::<f64>().sqrt(),
+            _ => {
+                let mut squares = Squares::default();
+                for &v in c {
+                    squares.add(v, 0.);
+                }
+                squares.rms(1.)
+            }
         })
         .collect();
     (out, factor)
@@ -518,18 +571,12 @@ pub struct Indicators {
     pub kurtosis: f64,
 }
 
-fn neumaier(sum: &mut f64, comp: &mut f64, v: f64) {
-    let t = *sum + v;
-    if sum.abs() >= v.abs() {
-        *comp += (*sum - t) + v;
-    } else {
-        *comp += (v - t) + *sum;
-    }
-    *sum = t;
+/// Condition indicators and the common scaled moment implementation for centered segment values.
+pub fn indicators(samples: &[f64]) -> Result<Indicators, SpectrumError> {
+    moments(samples).map(|(i, _)| i)
 }
 
-/// Condition indicators of an interval. Two passes with compensated sums: the mean first, then the central moments.
-pub fn indicators(samples: &[f64]) -> Result<Indicators, SpectrumError> {
+pub(crate) fn moments(samples: &[f64]) -> Result<(Indicators, f64), SpectrumError> {
     if samples.is_empty() || samples.len() > MAX_SPECTRUM_SAMPLES {
         return Err(SpectrumError::TooManySamples(samples.len()));
     }
@@ -552,18 +599,19 @@ pub fn indicators(samples: &[f64]) -> Result<Indicators, SpectrumError> {
         0
     };
     let up = |v: f64, k: i32| v * 2f64.powi(k / 2) * 2f64.powi(k - k / 2);
+    let base = up(origin(lo, hi), -e);
     let (mut s, mut c, mut sq, mut csq) = (0.0, 0.0, 0.0, 0.0);
     for &v in samples {
         let y = up(v, -e);
-        neumaier(&mut s, &mut c, y);
+        neumaier(&mut s, &mut c, y - base);
         neumaier(&mut sq, &mut csq, y * y);
     }
     let mean_y = (s + c) / n;
-    let mean = up(mean_y, e);
+    let mean = up(base + mean_y, e);
     let rms = up(((sq + csq) / n).sqrt(), e);
     let (mut m2, mut c2, mut m3, mut c3, mut m4, mut c4) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for &v in samples {
-        let d = up(v, -e) - mean_y;
+        let d = (up(v, -e) - base) - mean_y;
         let d2 = d * d;
         neumaier(&mut m2, &mut c2, d2);
         neumaier(&mut m3, &mut c3, d2 * d);
@@ -575,16 +623,19 @@ pub fn indicators(samples: &[f64]) -> Result<Indicators, SpectrumError> {
     } else {
         (f64::NAN, f64::NAN)
     };
-    Ok(Indicators {
-        sample_count: samples.len(),
-        mean,
-        peak,
-        peak_to_peak: hi - lo,
-        rms,
-        crest_factor: if rms > 0.0 { peak / rms } else { f64::NAN },
-        skewness,
-        kurtosis,
-    })
+    Ok((
+        Indicators {
+            sample_count: samples.len(),
+            mean,
+            peak,
+            peak_to_peak: hi - lo,
+            rms,
+            crest_factor: if rms > 0.0 { peak / rms } else { f64::NAN },
+            skewness,
+            kurtosis,
+        },
+        up(m2.sqrt(), e),
+    ))
 }
 
 /// RMS in frequency bands from a PSD spectrum: sqrt(sum of PSD * resolution) over the bins whose centre lies in
@@ -639,6 +690,115 @@ mod tests {
 
     fn close(a: f64, b: f64, rel: f64) -> bool {
         (a - b).abs() <= rel * b.abs().max(1e-300)
+    }
+
+    #[test]
+    fn shape_uses_relative_residuals() {
+        let flat = indicators(&[0.1; 3]).unwrap();
+        assert_eq!(flat.mean, 0.1);
+        assert!(flat.skewness.is_nan() && flat.kurtosis.is_nan());
+        for v in [1e8_f64, -1e8, 1e-200, 1e300] {
+            let i = indicators(&[v, v.next_up()]).unwrap();
+            assert_eq!(i.skewness, 0.);
+            assert_eq!(i.kurtosis, 1.);
+        }
+        let i = indicators(&[1e9, 1., 1., 1.]).unwrap();
+        assert!(close(i.kurtosis, 7. / 3., 1e-14));
+    }
+
+    #[test]
+    fn detrend_constant_ramp_and_dc_power() {
+        for window in [Window::Rectangular, Window::Hann] {
+            let mut p = params(4096, window, Scaling::Amplitude);
+            for mode in [Detrend::Mean, Detrend::Linear] {
+                p.detrend = mode;
+                let s = spectrum(&[100_000_000.1; 8192], 4096., p).unwrap();
+                assert!(s.values.iter().all(|&x| x == 0.));
+            }
+            let ramp: Vec<_> = (0..4096).map(|i| 1e8 + i as f64 / 1024.).collect();
+            assert!(spectrum(&ramp, 4096., p)
+                .unwrap()
+                .values
+                .iter()
+                .all(|&x| x == 0.));
+            // Exact bin 1024 cosine one representable step above and below a large baseline.
+            let a = 1e8_f64;
+            let x = [a.next_up(), a, a.next_down(), a].repeat(2048);
+            p.detrend = Detrend::Mean;
+            let s = spectrum(&x, 4096., p).unwrap();
+            assert!(close(s.values[1024], a.next_up() - a, 1e-12));
+            p.detrend = Detrend::None;
+            p.scaling = Scaling::Psd;
+            let dc = spectrum(&[2.; 4096], 4096., p).unwrap();
+            assert!(close(dc.values.iter().sum(), 4., 1e-12));
+        }
+    }
+
+    #[test]
+    fn tiny_amplitude_and_window_gain() {
+        let mut p = params(4096, Window::Hann, Scaling::Amplitude);
+        p.overlap = 0.;
+        for a in [1., 1e-200] {
+            let mut x = tone(4096, 4096., 128., a, 0.);
+            let s = spectrum(&x, 4096., p).unwrap();
+            assert!(close(s.values[128], a, 1e-12));
+            assert!(close(
+                reduce_bins(&s.values, p.scaling, 1).0[0],
+                a * 1.5_f64.sqrt(),
+                1e-12
+            ));
+            let rms = spectrum(
+                &x,
+                4096.,
+                Params {
+                    scaling: Scaling::Rms,
+                    ..p
+                },
+            )
+            .unwrap();
+            assert!(close(rms.values[128], a / 2f64.sqrt(), 1e-12));
+            let psd = spectrum(
+                &x,
+                4096.,
+                Params {
+                    scaling: Scaling::Psd,
+                    ..p
+                },
+            )
+            .unwrap();
+            assert!(close(psd.values.iter().sum(), a * a / 2., 1e-12));
+            x.extend(tone(4096, 4096., 128., 1., 0.));
+            assert!(close(
+                spectrum(&x, 4096., p).unwrap().values[128],
+                ((1. + a * a) / 2.).sqrt(),
+                1e-12
+            ));
+        }
+    }
+
+    #[test]
+    fn envelope_band_support_and_carrier_amplitude() {
+        let p = params(4096, Window::Hann, Scaling::Amplitude);
+        let zero = [0.; 4096];
+        for band in [(0., 1.), (700.1, 700.2), (2047.1, 2048.)] {
+            assert_eq!(
+                envelope_spectrum(&zero, 4096., band, p).unwrap_err(),
+                SpectrumError::EmptyEnvelopeBand
+            );
+        }
+        assert!(envelope_spectrum(&zero, 4096., (700., 701.), p)
+            .unwrap()
+            .values
+            .iter()
+            .all(|&x| x == 0.));
+        for a in [1e-200, 1., 3.] {
+            let mut x = tone(4096, 4096., 800., a, 0.);
+            for (v, c) in x.iter_mut().zip(tone(4096, 4096., 32., 0.2, 0.)) {
+                *v *= 1. + c;
+            }
+            let e = envelope_spectrum(&x, 4096., (700., 900.), p).unwrap();
+            assert!(close(e.values[32], a * 0.2, 1e-11));
+        }
     }
 
     #[test]

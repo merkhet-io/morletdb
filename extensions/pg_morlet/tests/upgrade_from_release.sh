@@ -193,6 +193,7 @@ case "$OLD_VERSION" in
   0.3.18) BLOCKER="public.morlet_spectrum(regclass, text, bigint, bigint, integer, double precision, integer, double precision, text, text, text)" ;;
   0.3.19) BLOCKER="" ;;  # 0.3.19 -> 0.3.20 only replaces existing functions: nothing new to block
   0.3.20) BLOCKER="public.morlet_enable_captures(regclass)" ;;
+  0.3.22) BLOCKER="public.morlet_value_representation(regclass)" ;;
   0.3.21) BLOCKER="public.morlet_capture_append_guard()" ;;
   0.3.10) BLOCKER="public.morlet_history_comparison(regclass, bigint, text[], jsonb, text[], integer, integer, boolean, boolean)" ;;
   0.3.3) BLOCKER="public.morlet_search_envelope_probes(regclass, text, bigint, bigint, jsonb, integer, double precision, boolean, boolean, integer, integer, integer, timestamp with time zone, timestamp with time zone, boolean, integer)" ;;
