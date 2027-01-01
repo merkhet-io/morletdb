@@ -47,7 +47,19 @@ run_cmd do
     `Morlet.Fft.table_index_lt,
     `Morlet.Fft.table_step_mul,
     `Morlet.Fft.table_angle_eq,
-    `Morlet.Fft.table_entry_eq]
+    `Morlet.Fft.table_entry_eq,
+    `Morlet.Binary64.rne_spec,
+    `Morlet.Binary64.log2_mul_pow,
+    `Morlet.Binary64.round_nat,
+    `Morlet.Binary64.round_one_pow2,
+    `Morlet.Binary64.ofNat_pow2,
+    `Morlet.Binary64.mul_pow2,
+    `Morlet.Binary64.div_pow2,
+    `Morlet.Binary64.scalesExactly,
+    `Morlet.Binary64.angle_ne_out,
+    `Morlet.Binary64.twoPi_eq,
+    `Morlet.Binary64.twoPi_angle_ne_out,
+    `Morlet.Binary64.table_entry_eq_binary64]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()

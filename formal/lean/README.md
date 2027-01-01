@@ -20,8 +20,8 @@ The [CI workflow](../../.github/workflows/lean.yml) builds the project and runs 
 
 ## What is proved
 
-The audit requires 34 named theorems. Names below are qualified by `Morlet.Codec`,
-`Morlet.Envelope`, `Morlet.Readback`, or `Morlet.Fft`.
+The audit requires 46 named theorems. Names below are qualified by `Morlet.Codec`,
+`Morlet.Envelope`, `Morlet.Readback`, `Morlet.Fft`, or `Morlet.Binary64`.
 
 | Rust / contract | Lean model and principal results | Scope |
 |---|---|---|
@@ -32,7 +32,8 @@ The audit requires 34 named theorems. Names below are qualified by `Morlet.Codec
 | Off-grid ordered words plus residuals | `float_word_stream_roundtrip` | Composition of the bit map and residual stream inverse. **Not** the serialized chunk round trip: Rice/varint packing, headers and checksums are outside this model. |
 | `crates/grizzbit/src/lib.rs`: raw little-endian payload and float/grid reconstruction | `raw_payload_roundtrip`, `chunk_roundtrip` | Raw payload bytes are packed and read in the model. Float and grid streams reconstruct every original word from residuals. The grid word and predictors agree on both sides by construction. |
 | `extensions/pg_morlet/src/lib.rs`: `for_interval_slices`, `morlet_decode_interval_raw` | `bit_exact_range_readback`, `bit_exact_raw_range_readback` | On consecutive chunks, encoding, decoding and concatenating their locally clipped slices equals slicing the original recording. The same holds for the little-endian byte result. |
-| `crates/morlet-core/src/envelope.rs`: `fft` (loop order and twiddle table, #737) | `interchange`, `butterfly_comm`, `blocks_disjoint`, `stage_eq`, `fft_eq`; `table_index_lt`, `table_step_mul`, `table_angle_eq`, `table_entry_eq` | Each radix-2 stage with the block loop outside equals the previous order with the twiddle index outside, for **any** element type and **any** butterfly function, so the equality is bitwise for Rust's IEEE-754 arithmetic without any assumption about it; the whole transform follows for a shared bit reversal and final scaling. The table index is in range and its angle `sign·2π·(k·2^e)/(len·2^e)` equals the old `sign·2π·k/len` **given** `ScalesExactly` (exact scaling of a product and a quotient by powers of two in binary64, stated only on the bounded domain the FFT uses: `k < 2^16`, `e ≤ 16`, `m ≤ 2^17`), which is a hypothesis here, not a Lean proof; the Rust test `twiddle_angles_match_for_every_size` checks that angle identity bit for bit for every size and stage used (n ≤ 2^17), and `fft_is_bitwise_identical_to_the_reference` compares whole transforms. The model indexes the array by natural numbers and enumerates block starts as `i·len`. The per-thread table cache is not modeled; the Rust test reuses cached tables in both directions. |
+| `crates/morlet-core/src/envelope.rs`: `fft` (loop order and twiddle table, #737) | `interchange`, `butterfly_comm`, `blocks_disjoint`, `stage_eq`, `fft_eq`; `table_index_lt`, `table_step_mul`, `table_angle_eq`, `table_entry_eq` | Each radix-2 stage with the block loop outside equals the previous order with the twiddle index outside, for **any** element type and **any** butterfly function, so the equality is bitwise for Rust's IEEE-754 arithmetic without any assumption about it; the whole transform follows for a shared bit reversal and final scaling. The table index is in range and its angle `sign·2π·(k·2^e)/(len·2^e)` equals the old `sign·2π·k/len` **given** `ScalesExactly` (exact scaling of a product and a quotient by powers of two in binary64, stated only on the bounded domain the FFT uses: `k < 2^16`, `e ≤ 16`, `m ≤ 2^17`); the next row proves that hypothesis in a binary64 model. The Rust test `twiddle_angles_match_for_every_size` checks that angle identity bit for bit for every size and stage used (n ≤ 2^17), and `fft_is_bitwise_identical_to_the_reference` compares whole transforms. The model indexes the array by natural numbers and enumerates block starts as `i·len`. The per-thread table cache is not modeled; the Rust test reuses cached tables in both directions. |
+| IEEE-754 binary64 `*`, `/` and `as f64` in the twiddle angle `sign * 2.0 * PI * j as f64 / n as f64` (#739) | `Binary64`: `rne_spec`, `log2_mul_pow`, `round_nat`, `round_one_pow2`, `ofNat_pow2`, `mul_pow2`, `div_pow2`, `scalesExactly`, `angle_ne_out`, `twoPi_eq`, `twoPi_angle_ne_out`, `table_entry_eq_binary64` | A model of normal binary64 numbers and signed zeros: the exact product or quotient of the significands is rounded to 53 bits, to nearest with ties to even (`rne_spec`), and exponents add; integers convert the same way (exact below 2^53). Overflow, subnormal results, infinities, NaN and division by zero are one absorbing value `out`, which `angle_ne_out` shows never occurs on the FFT's domain. In this model `ScalesExactly` holds for every normal constant with exponent in -800..=800 (`scalesExactly`), Rust's `sign * 2.0 * PI` is ∓2π exactly (`twoPi_eq`, with `std::f64::consts::PI`), and `table_entry_eq_binary64` is `table_entry_eq` with **no floating-point hypothesis**. The model is a transcription of IEEE 754, not derived from it: `Binary64Check.lean` (generated by `scripts/binary64_cases.py`) compares it bit for bit with IEEE results on 600+ products, quotients, exact ties, integer conversions above 2^53 and angle expressions, and fails the build on any difference. `sin_cos` is not modelled; both tables pass it the same double. |
 | `crates/morlet-core/src/envelope.rs`: `distance`, `max_lagged_sum` | `dot`, `bestThrough`, `distance`; symmetry, `lag_sum_le_best`, `bestThrough_upper`, `distance_antitone` | Exact **rational** envelope entries, overlap dot products, maximum over both lag signs, full-length denominator. Symmetry requires equal lengths; distance monotonicity requires a positive denominator. Rust also requires lag < length; these statements hold even for the model's zero-padded extension beyond that limit. |
 | `crates/morlet-core/src/envelope_screen.rs`: `Screener::admit`, `prune`, `finish` | `rejected_has_better_witnesses`, `top_kept`, `threshold_tie_kept` | Given valid finite rational lower/upper bounds and m **distinct** upper-bound witnesses at or below the threshold, keeping lower ≤ threshold retains every tie-inclusive top-m item. The Rust heap's witness invariant and its computed floating-point bounds are not proved here. |
 
@@ -71,7 +72,7 @@ See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/
 
 `Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
 dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the five
-exact generated native-check axiom names. It requires all 34 named theorems and all five native-check
+exact generated native-check axiom names. It requires all 46 named theorems and all five native-check
 axioms to exist; generated auxiliary theorems are also audited. Review changes to this allowlist like changes to a proof assumption.
 
 ## Remaining proof obligations, in order
@@ -89,10 +90,11 @@ axioms to exist; generated auxiliary theorems are also audited. Review changes t
 5. Prove the screen's IEEE-754 error bound, including `SLACK`, `KAPPA`, overflow/underflow and infinite
    fallback bounds. Then prove heap/merge witness invariants and instantiate `top_kept` for Rust's screen.
    Approximate HNSW candidate selection cannot acquire exhaustive-search guarantees from this theorem.
-6. Prove `Morlet.Fft.ScalesExactly` from an IEEE-754 binary64 model (exact power-of-two scaling of products
-   and quotients in the normal range) instead of checking its consequence in Rust. `fft_eq` proves that the
-   reordered FFT equals the previous one; it does not prove that either computes the discrete Fourier
-   transform, or bound its rounding error.
+6. `Morlet.Fft.ScalesExactly` is proved in the binary64 model of `Morlet/Binary64.lean` (#739). That model
+   is checked against IEEE results by tests, not derived from a formal IEEE 754 specification. `fft_eq` proves
+   that the reordered FFT equals the previous one; it does not prove that either computes the discrete Fourier
+   transform (#741), or bound its rounding error. The Lean models are not mechanically tied to the Rust
+   code (#740).
 
 The existing [verification inventory](../../docs/verification.md) and
 [search contract](../../docs/search-contract.md) remain the authoritative statements about shipped behavior.
