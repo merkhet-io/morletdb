@@ -424,6 +424,12 @@ fn max_lagged_sum(a: &[f64], b: &[f64], first: usize, last: usize) -> f64 {
 }
 
 /// In-place iterative radix-2 FFT; `inverse` includes the 1/n scaling. Also used by `spectrum`.
+///
+/// Bitwise the same as the plain form kept in the tests (`fft_reference`), only faster (#737): the butterflies of
+/// one block run together, so each stage reads the arrays once in order, and the twiddles come from a table per
+/// size and direction. A twiddle at stage `len`, index `k`, is table entry `j = k * (n / len)`, computed as
+/// `sign * 2π * j / n`; `j / n` and `k / len` differ only by a power of two, so the angle, its `sin_cos`, and
+/// every butterfly are the same values in the same order.
 pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
     let n = re.len();
     let mut j = 0;
@@ -439,20 +445,23 @@ pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
             im.swap(i, j);
         }
     }
-    let sign = if inverse { 1.0 } else { -1.0 };
+    let table = twiddles(n, inverse);
+    let (cos, sin) = (&table.0[..], &table.1[..]);
     let mut len = 2;
     while len <= n {
         let half = len / 2;
-        for k in 0..half {
-            let (s, c) = (sign * 2.0 * std::f64::consts::PI * k as f64 / len as f64).sin_cos();
-            for start in (0..n).step_by(len) {
-                let (a, b) = (start + k, start + k + half);
-                let tr = re[b] * c - im[b] * s;
-                let ti = re[b] * s + im[b] * c;
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
+        let step = n / len;
+        for start in (0..n).step_by(len) {
+            let (lo, hi) = re[start..start + len].split_at_mut(half);
+            let (lo_im, hi_im) = im[start..start + len].split_at_mut(half);
+            for k in 0..half {
+                let (c, s) = (cos[k * step], sin[k * step]);
+                let tr = hi[k] * c - hi_im[k] * s;
+                let ti = hi[k] * s + hi_im[k] * c;
+                hi[k] = lo[k] - tr;
+                hi_im[k] = lo_im[k] - ti;
+                lo[k] += tr;
+                lo_im[k] += ti;
             }
         }
         len <<= 1;
@@ -463,6 +472,34 @@ pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
             im[i] /= n as f64;
         }
     }
+}
+
+type Twiddles = std::rc::Rc<(Vec<f64>, Vec<f64>)>;
+
+thread_local! {
+    /// Twiddle tables by (size, inverse): builders and spectra transform many windows of one size.
+    static TWIDDLES: std::cell::RefCell<Vec<(usize, bool, Twiddles)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// cos and sin of `sign * 2π * j / n` for j < n/2, with the same expression as the plain form's angles.
+fn twiddles(n: usize, inverse: bool) -> Twiddles {
+    TWIDDLES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((_, _, t)) = cache.iter().find(|(m, inv, _)| *m == n && *inv == inverse) {
+            return t.clone();
+        }
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let (sin, cos): (Vec<f64>, Vec<f64>) = (0..n / 2)
+            .map(|j| (sign * 2.0 * std::f64::consts::PI * j as f64 / n as f64).sin_cos())
+            .unzip();
+        let t = std::rc::Rc::new((cos, sin));
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((n, inverse, t.clone()));
+        t
+    })
 }
 
 /// IEEE 754 binary16, round to nearest even, directly from f64 (as numpy's astype).
@@ -718,6 +755,109 @@ mod tests {
         }
         for h in (0..0x7c00u16).step_by(7) {
             assert_eq!(f64_to_f16(f16_to_f64(h)), h);
+        }
+    }
+
+    /// The FFT before #737 (twiddle loop outside, `sin_cos` per stage); kept as the bitwise reference.
+    fn fft_reference(re: &mut [f64], im: &mut [f64], inverse: bool) {
+        let n = re.len();
+        let mut j = 0;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let mut len = 2;
+        while len <= n {
+            let half = len / 2;
+            for k in 0..half {
+                let (s, c) = (sign * 2.0 * std::f64::consts::PI * k as f64 / len as f64).sin_cos();
+                for start in (0..n).step_by(len) {
+                    let (a, b) = (start + k, start + k + half);
+                    let tr = re[b] * c - im[b] * s;
+                    let ti = re[b] * s + im[b] * c;
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
+                }
+            }
+            len <<= 1;
+        }
+        if inverse {
+            for i in 0..n {
+                re[i] /= n as f64;
+                im[i] /= n as f64;
+            }
+        }
+    }
+
+    #[test]
+    fn fft_is_bitwise_identical_to_the_reference() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            // Mixed magnitudes and signs, including exact and signed zeros.
+            match state % 11 {
+                0 => 0.0,
+                1 => -0.0,
+                r => ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 10f64.powi(r as i32 - 5),
+            }
+        };
+        for bits in 1..=16 {
+            let n = 1usize << bits;
+            for inverse in [false, true] {
+                for real_input in [false, true] {
+                    let x: Vec<f64> = (0..n).map(|_| next()).collect();
+                    let y: Vec<f64> = (0..n)
+                        .map(|_| if real_input { 0.0 } else { next() })
+                        .collect();
+                    let (mut re, mut im) = (x.clone(), y.clone());
+                    let (mut re_ref, mut im_ref) = (x, y);
+                    fft(&mut re, &mut im, inverse);
+                    fft_reference(&mut re_ref, &mut im_ref, inverse);
+                    for k in 0..n {
+                        assert_eq!(
+                            re[k].to_bits(),
+                            re_ref[k].to_bits(),
+                            "re n={n} inverse={inverse} k={k}"
+                        );
+                        assert_eq!(
+                            im[k].to_bits(),
+                            im_ref[k].to_bits(),
+                            "im n={n} inverse={inverse} k={k}"
+                        );
+                    }
+                }
+            }
+        }
+        // Cached tables serve later calls of either direction unchanged.
+        let x: Vec<f64> = (0..4096).map(|i| (i as f64 * 0.37).sin()).collect();
+        for _ in 0..3 {
+            for inverse in [true, false] {
+                let (mut re, mut im) = (x.clone(), vec![0.0; 4096]);
+                let (mut re_ref, mut im_ref) = (x.clone(), vec![0.0; 4096]);
+                fft(&mut re, &mut im, inverse);
+                fft_reference(&mut re_ref, &mut im_ref, inverse);
+                assert!(re
+                    .iter()
+                    .zip(&re_ref)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(im
+                    .iter()
+                    .zip(&im_ref)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
         }
     }
 
