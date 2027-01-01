@@ -424,7 +424,20 @@ fn max_lagged_sum(a: &[f64], b: &[f64], first: usize, last: usize) -> f64 {
 }
 
 /// In-place iterative radix-2 FFT; `inverse` includes the 1/n scaling. Also used by `spectrum`.
+///
+/// Bitwise the same as the plain form kept in the tests (`fft_reference`), only faster (#737): the butterflies of
+/// one block run together, so each stage reads the arrays once in order, and the twiddles come from a table per
+/// size and direction. A twiddle at stage `len`, index `k`, is table entry `j = k * (n / len)`, computed as
+/// `sign * 2π * j / n`; `j / n` and `k / len` differ only by a power of two, so the angle, its `sin_cos`, and
+/// every butterfly are the same values in the same order.
 pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
+    bit_reverse(re, im);
+    let table = twiddles(re.len(), inverse);
+    fft_stages(re, im, inverse, &table.0, &table.1);
+}
+
+/// Bit-reversal permutation of both arrays, in place.
+fn bit_reverse(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
@@ -439,20 +452,28 @@ pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
             im.swap(i, j);
         }
     }
-    let sign = if inverse { 1.0 } else { -1.0 };
+}
+
+/// The butterfly stages and the inverse's division by `n`, after bit reversal, with the table `cos`/`sin` of
+/// `sign * 2π * j / n` for `j < n/2`. Separate from `fft` so a test can supply a recorded table: these stages use
+/// only IEEE `+ - * /`, so their bits do not depend on the platform's `sin_cos`.
+fn fft_stages(re: &mut [f64], im: &mut [f64], inverse: bool, cos: &[f64], sin: &[f64]) {
+    let n = re.len();
     let mut len = 2;
     while len <= n {
         let half = len / 2;
-        for k in 0..half {
-            let (s, c) = (sign * 2.0 * std::f64::consts::PI * k as f64 / len as f64).sin_cos();
-            for start in (0..n).step_by(len) {
-                let (a, b) = (start + k, start + k + half);
-                let tr = re[b] * c - im[b] * s;
-                let ti = re[b] * s + im[b] * c;
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
+        let step = n / len;
+        for start in (0..n).step_by(len) {
+            let (lo, hi) = re[start..start + len].split_at_mut(half);
+            let (lo_im, hi_im) = im[start..start + len].split_at_mut(half);
+            for k in 0..half {
+                let (c, s) = (cos[k * step], sin[k * step]);
+                let tr = hi[k] * c - hi_im[k] * s;
+                let ti = hi[k] * s + hi_im[k] * c;
+                hi[k] = lo[k] - tr;
+                hi_im[k] = lo_im[k] - ti;
+                lo[k] += tr;
+                lo_im[k] += ti;
             }
         }
         len <<= 1;
@@ -463,6 +484,34 @@ pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
             im[i] /= n as f64;
         }
     }
+}
+
+type Twiddles = std::rc::Rc<(Vec<f64>, Vec<f64>)>;
+
+thread_local! {
+    /// Twiddle tables by (size, inverse): builders and spectra transform many windows of one size.
+    static TWIDDLES: std::cell::RefCell<Vec<(usize, bool, Twiddles)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// cos and sin of `sign * 2π * j / n` for j < n/2, with the same expression as the plain form's angles.
+fn twiddles(n: usize, inverse: bool) -> Twiddles {
+    TWIDDLES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((_, _, t)) = cache.iter().find(|(m, inv, _)| *m == n && *inv == inverse) {
+            return t.clone();
+        }
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let (sin, cos): (Vec<f64>, Vec<f64>) = (0..n / 2)
+            .map(|j| (sign * 2.0 * std::f64::consts::PI * j as f64 / n as f64).sin_cos())
+            .unzip();
+        let t = std::rc::Rc::new((cos, sin));
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((n, inverse, t.clone()));
+        t
+    })
 }
 
 /// IEEE 754 binary16, round to nearest even, directly from f64 (as numpy's astype).
@@ -721,6 +770,136 @@ mod tests {
         }
     }
 
+    /// The FFT before #737 (twiddle loop outside, `sin_cos` per stage); kept as the bitwise reference.
+    fn fft_reference(re: &mut [f64], im: &mut [f64], inverse: bool) {
+        let n = re.len();
+        let mut j = 0;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let mut len = 2;
+        while len <= n {
+            let half = len / 2;
+            for k in 0..half {
+                let (s, c) = (sign * 2.0 * std::f64::consts::PI * k as f64 / len as f64).sin_cos();
+                for start in (0..n).step_by(len) {
+                    let (a, b) = (start + k, start + k + half);
+                    let tr = re[b] * c - im[b] * s;
+                    let ti = re[b] * s + im[b] * c;
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
+                }
+            }
+            len <<= 1;
+        }
+        if inverse {
+            for i in 0..n {
+                re[i] /= n as f64;
+                im[i] /= n as f64;
+            }
+        }
+    }
+
+    #[test]
+    fn fft_is_bitwise_identical_to_the_reference() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            // Mixed magnitudes and signs, including exact and signed zeros.
+            match state % 11 {
+                0 => 0.0,
+                1 => -0.0,
+                r => ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 10f64.powi(r as i32 - 5),
+            }
+        };
+        // Up to spectrum::MAX_SEGMENT (2^17), the largest transform any caller requests.
+        for bits in 1..=17 {
+            let n = 1usize << bits;
+            for inverse in [false, true] {
+                for real_input in [false, true] {
+                    let x: Vec<f64> = (0..n).map(|_| next()).collect();
+                    let y: Vec<f64> = (0..n)
+                        .map(|_| if real_input { 0.0 } else { next() })
+                        .collect();
+                    let (mut re, mut im) = (x.clone(), y.clone());
+                    let (mut re_ref, mut im_ref) = (x, y);
+                    fft(&mut re, &mut im, inverse);
+                    fft_reference(&mut re_ref, &mut im_ref, inverse);
+                    for k in 0..n {
+                        assert_eq!(
+                            re[k].to_bits(),
+                            re_ref[k].to_bits(),
+                            "re n={n} inverse={inverse} k={k}"
+                        );
+                        assert_eq!(
+                            im[k].to_bits(),
+                            im_ref[k].to_bits(),
+                            "im n={n} inverse={inverse} k={k}"
+                        );
+                    }
+                }
+            }
+        }
+        // Cached tables serve later calls of either direction unchanged.
+        let x: Vec<f64> = (0..4096).map(|i| (i as f64 * 0.37).sin()).collect();
+        for _ in 0..3 {
+            for inverse in [true, false] {
+                let (mut re, mut im) = (x.clone(), vec![0.0; 4096]);
+                let (mut re_ref, mut im_ref) = (x.clone(), vec![0.0; 4096]);
+                fft(&mut re, &mut im, inverse);
+                fft_reference(&mut re_ref, &mut im_ref, inverse);
+                assert!(re
+                    .iter()
+                    .zip(&re_ref)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(im
+                    .iter()
+                    .zip(&im_ref)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+        }
+    }
+
+    /// The floating-point step of the Lean proof (`formal/lean/Morlet/Fft.lean`, `table_angle_eq`): the table
+    /// angle of entry `k * 2^e` over `n` equals the old angle of `k` over `len = n / 2^e`, bit for bit, for every
+    /// size up to `spectrum::MAX_SEGMENT`, every stage and both directions.
+    #[test]
+    fn twiddle_angles_match_for_every_size() {
+        assert_eq!(crate::spectrum::MAX_SEGMENT, 1 << 17);
+        for m in 1..=17u32 {
+            let n = 1usize << m;
+            for p in 0..m {
+                let (len, e) = (1usize << (p + 1), m - p - 1);
+                for k in 0..len / 2 {
+                    let j = k << e;
+                    for sign in [-1.0f64, 1.0] {
+                        let old = sign * 2.0 * std::f64::consts::PI * k as f64 / len as f64;
+                        let new = sign * 2.0 * std::f64::consts::PI * j as f64 / n as f64;
+                        assert_eq!(
+                            old.to_bits(),
+                            new.to_bits(),
+                            "n={n} len={len} k={k} sign={sign}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn fft_roundtrip_and_tone() {
         let n = 1024;
@@ -963,5 +1142,153 @@ mod tests {
             .map(|t| burst((t + 1500) % n) * (t as f64 * 0.9).sin())
             .collect();
         assert!(distance(&ea, &envelope(&late).unwrap(), lag).unwrap() > 0.5);
+    }
+
+    // Shared with the Lean model check `formal/lean/Morlet/FftModelCheck.lean` (#740): inputs, the twiddle
+    // table and the outputs of this `fft`, as hex f64 bits. The Lean check evaluates `Fft.fftNew` with
+    // `Fft.rustButterfly` over IEEE doubles and bit reversal `FftDft.rev` on the same inputs and table, and
+    // fails unless every output bit matches. This test fails unless Rust's bit reversal and stages, given the
+    // recorded table, still produce the recorded outputs (platform independent: IEEE `+ - * /` only). The
+    // recorded table comes from `twiddles` on the platform that wrote the file; neither side validates it.
+    const MODEL_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/fft-model/v1.txt"
+    );
+    const MODEL_SIZES: [usize; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+
+    fn model_inputs(n: usize, inverse: bool) -> (Vec<f64>, Vec<f64>) {
+        let mut state = 0x7374_3740 ^ (n as u64) << 1 ^ inverse as u64;
+        let mut next = || {
+            // splitmix64
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut sample = |i: usize| match i % 17 {
+            0 => 0.0,
+            5 => -0.0,
+            _ => {
+                let u = (next() >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                u * 10f64.powi((next() % 9) as i32 - 4)
+            }
+        };
+        let re = (0..n).map(&mut sample).collect();
+        let im = (0..n).map(|i| sample(i + 3)).collect();
+        (re, im)
+    }
+
+    fn hex(v: &[f64]) -> String {
+        v.iter().map(|x| format!("{:016x}", x.to_bits())).collect()
+    }
+
+    fn model_fixture_text() -> String {
+        let mut out = String::from(
+            "# fft model fixture v1 (#740): n inverse, then in_re in_im cos sin out_re out_im\n",
+        );
+        for &n in &MODEL_SIZES {
+            for inverse in [false, true] {
+                let (mut re, mut im) = model_inputs(n, inverse);
+                let (in_re, in_im) = (re.clone(), im.clone());
+                let table = twiddles(n, inverse);
+                fft(&mut re, &mut im, inverse);
+                out.push_str(&format!("case {n} {}\n", inverse as u8));
+                for (name, v) in [
+                    ("in_re", &in_re),
+                    ("in_im", &in_im),
+                    ("cos", &table.0),
+                    ("sin", &table.1),
+                    ("out_re", &re),
+                    ("out_im", &im),
+                ] {
+                    if v.is_empty() {
+                        out.push_str(&format!("{name}\n"));
+                    } else {
+                        out.push_str(&format!("{name} {}\n", hex(v)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Parses the fixture into (n, inverse, [in_re, in_im, cos, sin, out_re, out_im]).
+    fn parse_model_fixture(text: &str) -> Vec<(usize, bool, Vec<Vec<f64>>)> {
+        let mut lines = text.lines().skip(1);
+        let mut cases = Vec::new();
+        while let Some(head) = lines.next() {
+            let mut head = head.split(' ');
+            assert_eq!(head.next(), Some("case"));
+            let n: usize = head.next().unwrap().parse().unwrap();
+            let inverse = match head.next() {
+                Some("0") => false,
+                Some("1") => true,
+                other => panic!("fixture case n={n}: inverse must be 0 or 1, not {other:?}"),
+            };
+            let fields = (0..6)
+                .map(|_| {
+                    let words = lines.next().unwrap().split(' ').nth(1).unwrap_or("");
+                    (0..words.len() / 16)
+                        .map(|i| {
+                            f64::from_bits(
+                                u64::from_str_radix(&words[16 * i..16 * i + 16], 16).unwrap(),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            cases.push((n, inverse, fields));
+        }
+        cases
+    }
+
+    #[test]
+    fn fft_matches_the_lean_model_fixture() {
+        let text = std::fs::read_to_string(MODEL_FIXTURE).expect("testdata/fft-model/v1.txt");
+        let cases = parse_model_fixture(&text);
+        let keys: Vec<(usize, bool)> = cases.iter().map(|(n, inverse, _)| (*n, *inverse)).collect();
+        let expected: Vec<(usize, bool)> = MODEL_SIZES
+            .iter()
+            .flat_map(|&n| [(n, false), (n, true)])
+            .collect();
+        assert_eq!(
+            keys, expected,
+            "fixture cases must be every size in MODEL_SIZES, both directions, in order"
+        );
+        for (n, inverse, f) in cases {
+            let (mut re, mut im) = model_inputs(n, inverse);
+            assert_eq!(
+                (hex(&re), hex(&im)),
+                (hex(&f[0]), hex(&f[1])),
+                "inputs, n={n}"
+            );
+            // Bit reversal and stages as in `fft`, with the recorded table: independent of the platform's
+            // `sin_cos`, which only the Lean-side comparison's inputs come from.
+            bit_reverse(&mut re, &mut im);
+            fft_stages(&mut re, &mut im, inverse, &f[2], &f[3]);
+            assert_eq!(
+                (hex(&re), hex(&im)),
+                (hex(&f[4]), hex(&f[5])),
+                "fft no longer reproduces the Lean model fixture, n={n} inverse={inverse}"
+            );
+        }
+        // Where the platform's sin_cos gives the recorded table, the full `fft` reproduces the file too.
+        if model_fixture_text() == text {
+            eprintln!("fft model fixture: this platform also reproduces the recorded twiddles");
+        }
+    }
+
+    /// Writes the fixture, only with `MORLET_WRITE_FFT_FIXTURE=1`: run once when it is created, never to hide a
+    /// failure. Selecting ignored tests alone does not touch the checked-in file.
+    #[test]
+    #[ignore]
+    fn write_the_lean_model_fixture() {
+        if std::env::var("MORLET_WRITE_FFT_FIXTURE").as_deref() != Ok("1") {
+            eprintln!("set MORLET_WRITE_FFT_FIXTURE=1 to rewrite testdata/fft-model/v1.txt");
+            return;
+        }
+        std::fs::create_dir_all(std::path::Path::new(MODEL_FIXTURE).parent().unwrap()).unwrap();
+        std::fs::write(MODEL_FIXTURE, model_fixture_text()).unwrap();
     }
 }
