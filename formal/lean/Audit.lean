@@ -59,7 +59,15 @@ run_cmd do
     `Morlet.Binary64.angle_ne_out,
     `Morlet.Binary64.twoPi_eq,
     `Morlet.Binary64.twoPi_angle_ne_out,
-    `Morlet.Binary64.table_entry_eq_binary64]
+    `Morlet.Binary64.table_entry_eq_binary64,
+    `Morlet.FftDft.fold_local,
+    `Morlet.FftDft.stageNew_spec,
+    `Morlet.FftDft.rev_rev,
+    `Morlet.FftDft.stages_inv,
+    `Morlet.FftDft.fftNew_is_dft,
+    `Morlet.FftDft.fft_is_dft,
+    `Morlet.FftDft.sum_roots_zero,
+    `Morlet.FftDft.fft_inverse]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
