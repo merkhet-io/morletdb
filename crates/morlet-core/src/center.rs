@@ -34,8 +34,34 @@ pub(crate) fn mean_parts(samples: &[f64]) -> (f64, f64) {
         hi = hi.max(v);
     }
     let base = origin(lo, hi);
-    (
-        base,
-        sum(samples.iter().map(|&x| x - base)) / samples.len() as f64,
-    )
+    let n = samples.len() as f64;
+    let delta = if lo.abs().max(hi.abs()) > f64::MAX / (2. * n) {
+        // Leave headroom for compensation. Scaling by a power of two preserves
+        // the significand of a large delta, including for non-power-of-two n.
+        let scale = 2. * samples.len().next_power_of_two() as f64;
+        let scaled_sum = sum(samples.iter().map(|&x| (x - base) / scale));
+        (scaled_sum / n * scale).clamp(lo - base, hi - base)
+    } else {
+        sum(samples.iter().map(|&x| x - base)) / n
+    };
+    (base, delta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mean_stays_finite_when_the_sum_would_overflow() {
+        let m = f64::MAX;
+        for sign in [1., -1.] {
+            let x = sign * m;
+            assert_eq!(mean_parts(&[0., x, x, 0.]), (0., x / 2.));
+            assert_eq!(mean_parts(&[x, x, x, -x]), (0., x / 2.));
+            assert_eq!(mean_parts(&[x, x, x]), (x, 0.));
+            let (base, delta) = mean_parts(&[0., x, x]);
+            assert_eq!(base, 0.);
+            assert_eq!(delta, x / 3. * 2.);
+        }
+    }
 }

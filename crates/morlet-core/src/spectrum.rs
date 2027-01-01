@@ -916,6 +916,24 @@ mod tests {
     }
 
     #[test]
+    fn extreme_finite_samples_can_be_detrended() {
+        // Symmetry about the midpoint gives a zero slope. After centering,
+        // each four-sample period is a pure cosine with a quarter-cycle bin.
+        let x = [0., f64::MAX, f64::MAX, 0.].repeat(256);
+        let mut p = params(1024, Window::Rectangular, Scaling::Amplitude);
+        for detrend in [Detrend::Mean, Detrend::Linear] {
+            p.detrend = detrend;
+            let bins = spectrum(&x, 4096., p).unwrap().values;
+            assert!(bins.iter().all(|v| v.is_finite()));
+            assert!(close(
+                bins[256] / f64::MAX,
+                std::f64::consts::FRAC_1_SQRT_2,
+                1e-14
+            ));
+        }
+    }
+
+    #[test]
     fn tiny_amplitude_and_window_gain() {
         let mut p = params(4096, Window::Hann, Scaling::Amplitude);
         p.overlap = 0.;
