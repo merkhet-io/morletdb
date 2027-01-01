@@ -148,8 +148,12 @@ theorem lohi_lt (m p i k : Nat) (hp : p < m) (hi' : i < 2 ^ (m - p - 1)) (hk : k
   rw [Nat.succ_mul, hm] at h
   simp only [lo, hi]; omega
 
-/-- The twiddle index `k * step` of stage `p` is below `n / 2 = 2^(m-1)`. -/
-theorem twiddle_index_lt (m p k : Nat) (hp : p < m) (hk : k < 2 ^ p) : k * 2 ^ (m - p - 1) < 2 ^ (m - 1) := by
+/-- The twiddle index `k * step` of stage `p` is below `n / 2` (`2^m / 2`, which is `0` for `m = 0`: a one-point
+transform reads no twiddle). -/
+theorem twiddle_index_lt (m p k : Nat) (hp : p < m) (hk : k < 2 ^ p) : k * 2 ^ (m - p - 1) < 2 ^ m / 2 := by
+  have h0 : 2 ^ m / 2 = 2 ^ (m - 1) := by
+    rw [show m = (m - 1) + 1 by omega, Nat.pow_succ, Nat.mul_div_cancel _ (by decide)]; rfl
+  rw [h0]
   have h1 : 2 ^ p * 2 ^ (m - p - 1) = 2 ^ (m - 1) := by rw [← Nat.pow_add]; congr 1; omega
   have h2 := Nat.mul_le_mul_right (2 ^ (m - p - 1)) (show k + 1 ≤ 2 ^ p by omega)
   have h3 : 0 < 2 ^ (m - p - 1) := Nat.two_pow_pos _
@@ -455,7 +459,7 @@ def errB (u η r τ M0 : K) : Nat → K
 length-`2^m` transform is within `errB m` of the exact result, which has modulus at most `2^m·M0`. -/
 theorem run_error {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) (hu : 0 ≤ u) (hη : 0 ≤ η) (hr : 0 ≤ r)
     (hr2 : 2 ≤ r * r) (M0 : K) (wt ct : Nat → K × K) (m : Nat)
-    (hw : ∀ j, j < 2 ^ (m - 1) → sq (wt j) = 1) (hc : ∀ j, j < 2 ^ (m - 1) → Bnd (csub (ct j) (wt j)) τ)
+    (hw : ∀ j, j < 2 ^ m / 2 → sq (wt j) = 1) (hc : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct j) (wt j)) τ)
     (y : Arr (K × K)) (hy : ∀ j, j < 2 ^ m → Bnd (y j) M0) :
     ∀ j, j < 2 ^ m → Bnd (csub (run (compBf fl) ct m m y j) (run exactBf wt m m y j)) (errB u η r τ M0 m) ∧
       Bnd (run exactBf wt m m y j) ((2 : K) ^ m * M0) := by
@@ -477,7 +481,7 @@ theorem run_error {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) (hu 
 `errB m` of the exact transform with exact twiddles. -/
 theorem fft_error {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) (hu : 0 ≤ u) (hη : 0 ≤ η) (hr : 0 ≤ r)
     (hr2 : 2 ≤ r * r) (M0 : K) (wt ct : Nat → K × K) (m : Nat)
-    (hw : ∀ j, j < 2 ^ (m - 1) → sq (wt j) = 1) (hc : ∀ j, j < 2 ^ (m - 1) → Bnd (csub (ct j) (wt j)) τ)
+    (hw : ∀ j, j < 2 ^ m / 2 → sq (wt j) = 1) (hc : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct j) (wt j)) τ)
     (x : Arr (K × K)) (hx : ∀ t, t < 2 ^ m → Bnd (x t) M0) :
     ∀ k, k < 2 ^ m → Bnd (csub (fftNew (compBf fl) ct m (fun x j => x (FftDft.rev m j)) id x k)
       (fftNew exactBf wt m (fun x j => x (FftDft.rev m j)) id x k)) (errB u η r τ M0 m) :=
@@ -565,7 +569,7 @@ theorem fft_error_closed {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u �
     (wt ct : Nat → K × K) (m : Nat)
     (h1 : (cA u r τ - 2) * (m : K) * L + cB u r τ ≤ 2 * L)
     (h2 : (cA u r τ - 2) * (m : K) * H + cC u η r ≤ 2 * H)
-    (hw : ∀ j, j < 2 ^ (m - 1) → sq (wt j) = 1) (hc : ∀ j, j < 2 ^ (m - 1) → Bnd (csub (ct j) (wt j)) τ)
+    (hw : ∀ j, j < 2 ^ m / 2 → sq (wt j) = 1) (hc : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct j) (wt j)) τ)
     (x : Arr (K × K)) (hx : ∀ t, t < 2 ^ m → Bnd (x t) M0) :
     ∀ k, k < 2 ^ m → Bnd (csub (fftNew (compBf fl) ct m (fun x j => x (FftDft.rev m j)) id x k)
       (fftNew exactBf wt m (fun x j => x (FftDft.rev m j)) id x k)) ((2 : K) ^ m * ((m : K) * (L * M0 + H))) :=
@@ -689,7 +693,7 @@ computed with rounded arithmetic is within `errB m` of `X[u] = Σ_{t<n} x[t]·ω
 theorem fft_error_dft {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) (hu : 0 ≤ u) (hη : 0 ≤ η)
     (hr : 0 ≤ r) (hr2 : 2 ≤ r * r) (M0 : K) (ω : K × K) (m : Nat) (hω1 : sq ω = 1)
     (hω : 0 < m → cpow ω (2 ^ (m - 1)) = ((-1 : K), 0))
-    (ct : Nat → K × K) (hc : ∀ j, j < 2 ^ (m - 1) → Bnd (csub (ct j) (cpow ω j)) τ)
+    (ct : Nat → K × K) (hc : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct j) (cpow ω j)) τ)
     (x : Arr (K × K)) (hx : ∀ t, t < 2 ^ m → Bnd (x t) M0) :
     ∀ k, k < 2 ^ m → Bnd (csub (fftNew (compBf fl) ct m (fun x j => x (FftDft.rev m j)) id x k)
       (@FftDft.dft (K × K) cxRing ω (2 ^ m) x k)) (errB u η r τ M0 m) := by

@@ -1402,6 +1402,7 @@ mod tests {
         let tau = 2f64.powi(-50);
         let l = f64::from_bits(0x3CC8_D413_CCD0_0053); // 0x1.8d413ccd00053p-51, an upper bound of L
         let mut worst_twiddle = 0.0f64;
+        let mut worst_ratio = 0.0f64;
         let h = 2f64.powi(-1073); // an upper bound of H
         let pi = Dd(std::f64::consts::PI, 1.224_646_799_147_353_2e-16);
         // exact twiddles of the largest size; entry `j` of size `n` is entry `j * (N / n)` here
@@ -1431,6 +1432,7 @@ mod tests {
                 assert!(d <= tau, "n={n} j={j}: twiddle off by {d:e}");
                 worst_twiddle = worst_twiddle.max(d);
             }
+            // The theorem's bound n·m·(L + H), evaluated in f64; the margin covers that evaluation's rounding.
             let bound = n as f64 * m as f64 * (l + h) * (1.0 + 1e-12);
             let random: Vec<(f64, f64)> = (0..n).map(|_| (next(), next())).collect();
             let constant = vec![(0.7, 0.7); n];
@@ -1448,11 +1450,13 @@ mod tests {
                     worst <= bound,
                     "n={n}: error {worst:e} above the proved bound {bound:e}"
                 );
+                worst_ratio = worst_ratio.max(worst / bound);
                 if m == M_MAX {
                     eprintln!("n={n}: largest bin error {worst:.3e}, proved bound {bound:.3e}");
                 }
             }
         }
         eprintln!("largest twiddle error {worst_twiddle:.3e} (premise: {tau:.3e})");
+        eprintln!("largest error / bound over all sizes: {worst_ratio:.3e}");
     }
 }

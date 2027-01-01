@@ -41,7 +41,8 @@ with IEEE results on 700 test cases, not validated exhaustively. The identity is
 `ω·ω' = 1` and scaling with `c` satisfying `c·n = 1` recover the input (#741). With rounded arithmetic (#749), every
 output bin of the forward transform of `n = 2^m` inputs of modulus at most `M` is within `n·log₂n·(L·M + H)` of the
 DFT, **given** the standard rounding model (`|relative error| ≤ u`, plus `η` for underflow) and table entries within
-`τ` of the exact twiddles; for binary64 with `τ = 2^-50`, `L ≈ 6.21·2^-53`. The rounding model is a hypothesis, not
+`τ` of the exact twiddles; for binary64 with `τ = 2^-50` and `n ≤ 2^17` (the sizes the FFT accepts and the
+closed form is checked for), `L ≈ 6.21·2^-53` and `H ≈ 2.83·2^-1075`. The rounding model is a hypothesis, not
 derived from the binary64 model, and the twiddle premise is checked by the Rust test
 `fft_error_is_within_the_proved_bound` for every table entry up to 2^17, not proved. The bound is a worst case over
 all inputs: for random inputs at `n = 2^17` the measured error is about 2,000 times smaller.
