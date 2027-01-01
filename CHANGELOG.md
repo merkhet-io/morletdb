@@ -12,9 +12,12 @@ unchanged). The chunk format, the embedded file formats, the codec and the store
   spectrogram, envelope spectrum), is faster with bit-identical output (#737, #738). Butterflies now run block by
   block instead of one twiddle at a time, and twiddles come from a per-thread table (at most eight tables, by size and
   direction) instead of `sin_cos` in every stage. A test keeps the previous function as a reference and compares
-  every output bit for all sizes up to 2^17; Lean proves the reordering for any arithmetic, the twiddle identity in a
-  binary64 model (#742), that the FFT computes the DFT and its inverse over exact arithmetic (#743), and the Lean
-  model matches Rust's output bit for bit on a fixture (#744). In the frozen E737 run on a Raspberry Pi 3B+, a full
+  every output bit for all sizes up to 2^17 on the platform it runs on. The Lean proofs state their premises: the
+  reordering equals the old order for any arithmetic, given table entries equal to the old twiddles (`fft_eq`); those
+  angles are equal in a binary64 model of round-to-nearest-even for every size up to 2^17 (#742); over a commutative
+  ring with n = 2^m and ω^(n/2) = −1 the FFT computes the DFT, and with ω·ω′ = 1 and c·n = 1 the inverse inverts it
+  (#743); and the Lean model matches Rust's output bit for bit on a fixture (#744). The values of `sin_cos` come from
+  the platform and are outside every proof. In the frozen E737 run on a Raspberry Pi 3B+, a full
   envelope build inside PostgreSQL took 46.3 s instead of 70.0 s (median of 6; backend CPU 33.0 s instead of 63.1 s)
   with identical envelopes; spectra with 16k-64k segments were 2-2.6x faster in development measurements on small
   machines, and servers at the default window about 1.4x ([evaluation/fft_737](evaluation/fft_737/RESULTS.md)).

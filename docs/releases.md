@@ -73,9 +73,13 @@ a leading v; GHCR image tags do not.
   stored envelopes are unchanged.
   - **Faster FFT, identical output (#738):** search envelopes, spectra and spectrograms are computed bit for bit as
     before, faster; a full envelope build on a Raspberry Pi 3B+ took 46.3 s instead of 70.0 s in the frozen E737 run.
-    Backed by a reference test up to 2^17 and Lean proofs (#742-#744).
-  - **Embedded edition:** WAL checkpoints on a background thread, so appends on slow storage stall far less (#705,
-    #734); single appends can still stall once the file approaches the device's RAM size.
+    The identical output on each platform is checked by a test that compares every bit with the previous function,
+    for all sizes up to 2^17. The Lean proofs have stated premises: the reordering equals the old order given the
+    same twiddles, the twiddle angles are equal in a binary64 model up to 2^17 (#742), and the FFT computes the DFT
+    over exact arithmetic (#743); `sin_cos` values come from the platform and are outside them.
+  - **Embedded edition:** WAL checkpoints run on a background thread, so appends no longer wait for their locks and
+    stall far less on slow storage (#705, #734). The checkpoints still compete with appends for the same storage I/O,
+    and single appends can still stall once the file approaches the device's RAM size.
   - **Studio:** a side-by-side view of a query window and a precedent, built on the investigation snapshot (#733).
 - **0.4.0-beta.11:** SQL version 0.3.22 (run `ALTER EXTENSION pg_morlet UPDATE`; the update replaces three functions,
   adds two and installs capture append guards, which takes a brief table lock: run it away from active ingestion);

@@ -1,6 +1,6 @@
 # Roadmap: from beta to 1.0
 
-Status: updated 2026-12-18, at release 0.4.0-beta.11. The gates and their evidence are tracked in
+Status: content updated 2026-12-18, at release 0.4.0-beta.11; the current release is 0.4.0-beta.12. The gates and their evidence are tracked in
 [#201](https://github.com/merkhet-io/morletdb/issues/201); this page summarizes them. Documenting a gate does not
 satisfy it. The [architecture](architecture.md) describes what exists, the [support boundaries](../SUPPORT.md) what
 the beta supports.
