@@ -814,7 +814,8 @@ mod tests {
                 r => ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 10f64.powi(r as i32 - 5),
             }
         };
-        for bits in 1..=16 {
+        // Up to spectrum::MAX_SEGMENT (2^17), the largest transform any caller requests.
+        for bits in 1..=17 {
             let n = 1usize << bits;
             for inverse in [false, true] {
                 for real_input in [false, true] {
@@ -857,6 +858,32 @@ mod tests {
                     .iter()
                     .zip(&im_ref)
                     .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+        }
+    }
+
+    /// The floating-point step of the Lean proof (`formal/lean/Morlet/Fft.lean`, `table_angle_eq`): the table
+    /// angle of entry `k * 2^e` over `n` equals the old angle of `k` over `len = n / 2^e`, bit for bit, for every
+    /// size up to `spectrum::MAX_SEGMENT`, every stage and both directions.
+    #[test]
+    fn twiddle_angles_match_for_every_size() {
+        assert_eq!(crate::spectrum::MAX_SEGMENT, 1 << 17);
+        for m in 1..=17u32 {
+            let n = 1usize << m;
+            for p in 0..m {
+                let (len, e) = (1usize << (p + 1), m - p - 1);
+                for k in 0..len / 2 {
+                    let j = k << e;
+                    for sign in [-1.0f64, 1.0] {
+                        let old = sign * 2.0 * std::f64::consts::PI * k as f64 / len as f64;
+                        let new = sign * 2.0 * std::f64::consts::PI * j as f64 / n as f64;
+                        assert_eq!(
+                            old.to_bits(),
+                            new.to_bits(),
+                            "n={n} len={len} k={k} sign={sign}"
+                        );
+                    }
+                }
             }
         }
     }
