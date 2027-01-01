@@ -51,8 +51,10 @@ The bit layer (#751) has the same kind of check: `testdata/bitstream-model/v1.tx
 with the bytes `BitWriter` produced, integer streams with the bytes `encode_ints` produced and the residuals of the
 predictor it chose, and varints. The Rust test `bit_layer_matches_the_lean_model_fixture` fails unless the current
 code reproduces the file; `Morlet/BitstreamModelCheck.lean` fails unless the Lean writer model produces the same
-bytes, the Lean reader model decodes each stream to its residuals, and the varint models agree. The writer is
-`MORLET_WRITE_BITSTREAM_FIXTURE=1`; the file is integer-only, so every platform reproduces it.
+bytes, the Lean reader model decodes each stream to its residuals, and the varint models agree. The file is
+rewritten only by the ignored test `write_the_bitstream_model_fixture` with the variable set
+(`MORLET_WRITE_BITSTREAM_FIXTURE=1 cargo test -p grizzbit --lib write_the_bitstream_model_fixture -- --ignored`);
+the file is integer-only, so every platform reproduces it.
 
 The codec maps, read-back and envelope models predate these checks and are still related to the Rust code only by
 transcription and by the Rust tests. A similar fixture would suit the bit maps and the residual stream next. `bv_decide` proves properties

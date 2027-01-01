@@ -15,7 +15,8 @@ written in `Nat`, and the lemmas `shl_or_eq` and `word_lt` show the two agree on
 **Results.** `put_bits` (`put`), `putRice_bits` (`put_rice`, both the one-word fast path and the unary path) and
 `finish_bits`; `ops_bytes` composes them: the bytes of a writer that performs a list of `put`/`put_rice` calls and
 then `finish` are the concatenated bit sequences of `Morlet/Bitstream.lean`, padded with zeros to a whole byte.
-`stream_roundtrip` then reads a whole entropy-coded stream (header, partitions, padding) back from those bytes. -/
+`stream_roundtrip` then reads a whole entropy-coded stream (header with Rust's limits, the partitions
+`partition_bounds` prescribes, padding) back from those bytes. -/
 
 namespace Morlet.BitWriter
 open Morlet.Bitstream
@@ -223,8 +224,10 @@ theorem rice_noWrap (v k : Nat) (hv : v < 2 ^ 64) (hk : k ≤ 62) (h : k = 0 →
       (show 1 ≤ k by omega))) (by decide)
     omega
 
-/-- **`put_rice` appends the Rice code of `v`**, on both paths (`k ≤ 64`, and Rust's `u64` test does not wrap). -/
-theorem putRice_bits (w : W) (v k : Nat) (hw : Inv w) (hk : k ≤ 64) (_hq : RiceNoWrap v k) :
+/-- **`put_rice` appends the Rice code of `v`**, on both paths, within Rust's domain: `v` is a `u64`, `k < 64` (Rust
+evaluates `v >> k` first, and `u64` shifts agree with `Nat` shifts only below 64), and the `u64` fast-path test does
+not wrap. -/
+theorem putRice_bits (w : W) (v k : Nat) (hw : Inv w) (_hv : v < 2 ^ 64) (hk : k < 64) (_hq : RiceNoWrap v k) :
     abs (putRice w v k) = abs w ++ rice v k ∧ Inv (putRice w v k) := by
   unfold putRice rice
   by_cases h : (v >>> k) + 1 + k ≤ 32
@@ -244,7 +247,7 @@ theorem putRice_bits (w : W) (v k : Nat) (hw : Inv w) (hk : k ≤ 64) (_hq : Ric
     simp
   · rw [if_neg h]
     have u := putUnary_bits (v >>> k) w hw
-    have p := put_bits _ v k u.2 hk
+    have p := put_bits _ v k u.2 (by omega)
     refine ⟨?_, p.2⟩
     rw [p.1, u.1]; simp
 
@@ -305,9 +308,11 @@ def Op.bits : Op → List Bool
   | .put v n => bitsOf v n
   | .rice v k => Bitstream.rice v k
 
+/-- The calls Rust can make: `u64` values, `put` widths up to 64, Rice parameters below 64, and no wrap in
+`put_rice`'s test. -/
 def Op.ok : Op → Prop
-  | .put _ n => n ≤ 64
-  | .rice v k => k ≤ 64 ∧ RiceNoWrap v k
+  | .put v n => v < 2 ^ 64 ∧ n ≤ 64
+  | .rice v k => v < 2 ^ 64 ∧ k < 64 ∧ RiceNoWrap v k
 
 def step (w : W) : Op → W
   | .put v n => put w v n
@@ -324,8 +329,8 @@ theorem run_bits (ops : List Op) : ∀ w : W, Inv w → (∀ o ∈ ops, o.ok) �
     have ho := hok o List.mem_cons_self
     have hs : abs (step w o) = abs w ++ o.bits ∧ Inv (step w o) := by
       cases o with
-      | put v n => exact put_bits w v n hw ho
-      | rice v k => exact putRice_bits w v k hw ho.1 ho.2
+      | put v n => exact put_bits w v n hw ho.2
+      | rice v k => exact putRice_bits w v k hw ho.1 ho.2.1 ho.2.2
     have r := ih (step w o) hs.2 (fun o' h => hok o' (List.mem_cons_of_mem _ h))
     refine ⟨?_, r.2⟩
     simp only [run, List.foldl_cons] at r ⊢
@@ -370,24 +375,39 @@ theorem partsOps_bits (ps : List (Nat × Nat × List Nat)) :
   | nil => rfl
   | cons p ps ih => simp only [List.flatMap_cons, List.flatMap_append, encParts]; rw [partOps_bits, ih]
 
-/-- A stream as `decode_stream` reads it, before prediction: the 3-bit predictor, the 4-bit partition order, the
-partitions of the given sizes, then only padding (`rest_is_padding`, else "trailing data"). -/
-def decStream (counts : List Nat) (s : List Bool) : Option (Nat × Nat × List Nat) :=
+/-- A stream of `n` values as `decode_stream` reads it without LPC (`decode_ints`, versions 2 and 3), before
+prediction: the 3-bit predictor order and 4-bit partition order, rejected when the order exceeds `MAX_ORDER = 4`,
+the partition order exceeds `MAX_PARTITION_ORDER = 8` or `n >> porder` is 0 ("predictor header"); then the
+`2^porder` partitions with the sizes `partition_bounds` gives; then only padding (`rest_is_padding`, else "trailing
+data"). -/
+def decStream (n : Nat) (s : List Bool) : Option (Nat × Nat × List Nat) :=
   match get 3 s with
   | none => none
   | some (order, t) => match get 4 t with
     | none => none
-    | some (porder, u) => match decParts counts u with
-      | none => none
-      | some (vs, rest) => if restIsPadding rest then some (order, porder, vs) else none
+    | some (porder, u) =>
+      if 4 < order ∨ 8 < porder ∨ n >>> porder = 0 then none
+      else match decParts (partCounts n porder) u with
+        | none => none
+        | some (vs, rest) => if restIsPadding rest then some (order, porder, vs) else none
 
-/-- **Round trip through bytes.** A stream written by Rust's writer — header, partitions meeting `PartOk`, `finish`
-— reads back, from the bytes it produced, as the header and the concatenated partition values. `hz` excludes the
-one input on which Rust's `put_rice` test wraps (`RiceNoWrap`), which the encoder never produces. -/
-theorem stream_roundtrip (order porder : Nat) (ho : order < 8) (hp : porder < 16)
-    (ps : List (Nat × Nat × List Nat)) (h : ∀ p ∈ ps, PartOk p.1 p.2.1 p.2.2)
-    (hz : ∀ p ∈ ps, p.1 = 0 → 2 ^ 64 - 1 ∉ p.2.2) :
-    decStream (ps.map (fun p => p.2.2.length))
+/-- A stream cut inside its 7-bit header is rejected. -/
+theorem decStream_truncated (n : Nat) (s : List Bool) (h : s.length < 7) : decStream n s = none := by
+  unfold decStream
+  by_cases h3 : 3 ≤ s.length
+  · have e : Bitstream.get 3 s = some (valOf (s.take 3), s.drop 3) := by simp [Bitstream.get, h3]
+    rw [e]; dsimp only
+    rw [get_none 4 (s.drop 3) (by simp; omega)]
+  · rw [get_none 3 s (by omega)]
+
+/-- **Round trip through bytes.** A stream of `n` values written by Rust's writer — a header Rust's decoder accepts,
+the partitions `partition_bounds` prescribes for `n` and `porder` (`hc`), each meeting `PartOk`, then `finish` —
+reads back, from the bytes it produced, as the header and the concatenated partition values. `hz` excludes the one
+input on which Rust's `put_rice` test wraps (`RiceNoWrap`), which the encoder never produces. -/
+theorem stream_roundtrip (n order porder : Nat) (ho : order ≤ 4) (hp : porder ≤ 8) (hn : 0 < n >>> porder)
+    (ps : List (Nat × Nat × List Nat)) (hc : ps.map (fun p => p.2.2.length) = partCounts n porder)
+    (h : ∀ p ∈ ps, PartOk p.1 p.2.1 p.2.2) (hz : ∀ p ∈ ps, p.1 = 0 → 2 ^ 64 - 1 ∉ p.2.2) :
+    decStream n
       (bytesBits (finish (run empty (.put order 3 :: .put porder 4 ::
         ps.flatMap (fun p => partOps p.1 p.2.1 p.2.2))))) =
       some (order, porder, (ps.map (fun p => p.2.2)).flatten) := by
@@ -395,27 +415,31 @@ theorem stream_roundtrip (order porder : Nat) (ho : order < 8) (hp : porder < 16
     intro o hoM
     simp only [List.mem_cons, List.mem_flatMap] at hoM
     rcases hoM with rfl | rfl | ⟨p, hpM, hop⟩
-    · simp [Op.ok]
-    · simp [Op.ok]
+    · exact ⟨Nat.lt_of_le_of_lt ho (by decide), by decide⟩
+    · exact ⟨Nat.lt_of_le_of_lt hp (by decide), by decide⟩
     · obtain ⟨hk, hv, hesc⟩ := h p hpM
+      have hk64 : p.1 < 2 ^ 64 := Nat.lt_of_le_of_lt hk (by decide)
       unfold partOps at hop
       simp only [List.mem_cons] at hop
       rcases hop with rfl | hop
-      · simp [Op.ok]
+      · exact ⟨hk64, by decide⟩
       · by_cases he : p.1 = ESCAPE
-        · simp only [he, if_true, List.mem_cons, List.mem_map] at hop
-          rcases hop with rfl | ⟨v, _, rfl⟩
-          · simp [Op.ok]
-          · simp only [Op.ok]; exact (hesc he).1
+        · obtain ⟨hw, _⟩ := hesc he
+          simp only [he, if_true, List.mem_cons, List.mem_map] at hop
+          rcases hop with rfl | ⟨v, hvM, rfl⟩
+          · exact ⟨Nat.lt_of_le_of_lt hw (by decide), by decide⟩
+          · exact ⟨hv v hvM, hw⟩
         · simp only [he, if_false, List.mem_map] at hop
           obtain ⟨v, hvM, rfl⟩ := hop
           unfold ESCAPE at hk he
-          refine ⟨by omega, rice_noWrap v p.1 (hv v hvM) (by omega) fun h0 heq => hz p hpM h0 (heq ▸ hvM)⟩
+          exact ⟨hv v hvM, by omega,
+            rice_noWrap v p.1 (hv v hvM) (by omega) fun h0 heq => hz p hpM h0 (heq ▸ hvM)⟩
   obtain ⟨pad, hbytes, hpad, _⟩ := ops_bytes _ hok
   rw [hbytes]
   simp only [List.flatMap_cons, Op.bits, partsOps_bits, List.append_assoc]
   simp only [decStream, get_put, Nat.mod_eq_of_lt (show order < 2 ^ 3 by omega),
-    Nat.mod_eq_of_lt (show porder < 2 ^ 4 by omega), decParts_encParts ps _ h]
+    Nat.mod_eq_of_lt (show porder < 2 ^ 4 by omega)]
+  rw [if_neg (by intro h'; rcases h' with h' | h' | h' <;> omega), ← hc, decParts_encParts ps _ h]
   have : restIsPadding (List.replicate pad false) = true := by simp [restIsPadding]; omega
   simp [this]
 

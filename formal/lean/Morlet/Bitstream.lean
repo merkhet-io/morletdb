@@ -14,8 +14,10 @@ This file proves, on bit sequences (`List Bool`, most significant bit first):
 - a partition, and a list of partitions, decode to the values written (`decPart_encPart`, `decParts_encParts`),
   for the escape width the encoder chooses (`width_ok`);
 - padding to a whole byte is accepted (`padding_ok`);
-- varints round-trip for every `u64` (`getVarint_putVarint`), and truncated input is rejected at every layer
-  (`truncation_rejected`).
+- varints round-trip for every `u64` (`getVarint_putVarint`);
+- truncated input is rejected: a field with too few bits (`get_none`), a unary or Rice code without its one bit or
+  remainder (`getUnary_zeros`, `getRice_truncated`), a partition without its parameter (`decPart_truncated`), a
+  varint without its last byte (`getVarint_truncated`); `decStream_truncated` in `BitWriter.lean` covers the header.
 
 The reader functions return `none` where Rust returns a `CodecError`; they are total, as Rust's are. The bit-level
 model is stated in `Nat`: every value is below `2^64`, which the theorems assume where Rust's `u64` needs it.
@@ -112,7 +114,9 @@ theorem shiftLeft_or_mod (v k : Nat) : v >>> k <<< k ||| v % 2 ^ k = v := by
   · have : k + (i - k) = i := by omega
     simp [h, this]; omega
 
-theorem getRice_rice (v k : Nat) (s : List Bool) (hv : v < 2 ^ 64) : getRice k (rice v k ++ s) = some (v, s) := by
+/-- Within Rust's domain: `v` is a `u64` and `k < 64`, where `u64` shifts agree with `Nat` shifts. -/
+theorem getRice_rice (v k : Nat) (s : List Bool) (hv : v < 2 ^ 64) (_hk : k < 64) :
+    getRice k (rice v k ++ s) = some (v, s) := by
   have hq : ¬ (2 ^ 64 - 1) >>> k < v >>> k := by
     simp only [Nat.shiftRight_eq_div_pow]
     exact Nat.not_lt.mpr (Nat.div_le_div_right (by omega))
@@ -167,13 +171,13 @@ theorem decFixed_enc (width : Nat) (vs : List Nat) (s : List Bool) (hv : ∀ v �
       Nat.mod_eq_of_lt hv0]
     rw [ih (fun w hw => hv w (List.mem_cons_of_mem _ hw))]; rfl
 
-theorem decRice_enc (k : Nat) (vs : List Nat) (s : List Bool) (hv : ∀ v ∈ vs, v < 2 ^ 64) :
+theorem decRice_enc (k : Nat) (vs : List Nat) (s : List Bool) (hv : ∀ v ∈ vs, v < 2 ^ 64) (hk : k < 64) :
     decRice k vs.length (vs.flatMap (fun v => rice v k) ++ s) = some (vs, s) := by
   induction vs with
   | nil => rfl
   | cons v vs ih =>
     simp only [List.length_cons, List.flatMap_cons, List.append_assoc, decRice,
-      getRice_rice v k _ (hv v List.mem_cons_self)]
+      getRice_rice v k _ (hv v List.mem_cons_self) hk]
     rw [ih (fun w hw => hv w (List.mem_cons_of_mem _ hw))]; rfl
 
 /-- The conditions `write_partitions` meets: `k` fits in 6 bits; an escaped partition has a width of at most 64
@@ -192,7 +196,7 @@ theorem decPart_encPart (k width : Nat) (vs : List Nat) (s : List Bool) (h : Par
     simp only [decPart, encPart, if_pos he, List.append_assoc, get_put, hk6, hw7, if_neg (show ¬ 64 < width by omega)]
     exact decFixed_enc width vs s hvw
   · simp only [decPart, encPart, if_neg he, List.append_assoc, get_put, hk6]
-    exact decRice_enc k vs s hv
+    exact decRice_enc k vs s hv (by unfold ESCAPE at hk he; omega)
 
 /-- The escape width the encoder chooses, `64 - max.leading_zeros()`: the bit length of the largest value. -/
 def width (m : Nat) : Nat := if m = 0 then 0 else m.log2 + 1
@@ -233,6 +237,11 @@ theorem decParts_encParts (ps : List (Nat × Nat × List Nat)) (s : List Bool)
     simp only [List.map_cons, encParts, List.append_assoc, decParts,
       decPart_encPart k w vs _ (h _ List.mem_cons_self)]
     rw [ih (fun q hq => h q (List.mem_cons_of_mem _ hq))]; rfl
+
+/-- `partition_bounds(n, porder, p)` for every partition `p`: the sizes of the `2^porder` partitions of `n` values,
+`((p + 1)·n >> porder) - (p·n >> porder)`. -/
+def partCounts (n porder : Nat) : List Nat :=
+  (List.range (2 ^ porder)).map fun p => ((p + 1) * n) >>> porder - (p * n) >>> porder
 
 /-- `BitReader::rest_is_padding`: fewer than 8 bits remain and all are zero. -/
 def restIsPadding (s : List Bool) : Bool := s.length < 8 && s.all (· == false)
@@ -322,13 +331,45 @@ theorem getVarint_putVarint (v : Nat) (s : List Nat) (hv : v < 2 ^ 64) :
   have := getVarintAux_put v 0 0 s (by decide) (by decide) (by simpa using hv)
   simpa [getVarint] using this
 
-/-- Truncated input is an error at every layer: too few bits for a field, no terminating bit for a unary code, no
-byte ending a varint. -/
-theorem truncation_rejected (n : Nat) (s : List Bool) (h : s.length < n) (q : Nat) :
-    get n s = none ∧ getUnary (List.replicate q false) = none ∧ getVarint [] = none := by
-  refine ⟨get_none n s h, ?_, by rw [getVarint, getVarintAux.eq_def]; rfl⟩
+/-! ## Truncated input is rejected
+
+Rust returns `CodecError::Corrupt` ("truncated bitstream", "truncated", "varint"); the models return `none`. -/
+
+theorem getUnary_zeros (q : Nat) : getUnary (List.replicate q false) = none := by
   induction q with
   | zero => rfl
   | succ q ih => simp [List.replicate_succ, getUnary, ih]
+
+/-- A Rice code is rejected when its unary part has no terminating one bit, or when fewer than `k` remainder bits
+follow it. -/
+theorem getRice_truncated (k q : Nat) (t : List Bool) (ht : t.length < k) :
+    getRice k (List.replicate q false) = none ∧ getRice k (List.replicate q false ++ true :: t) = none := by
+  refine ⟨by simp only [getRice, getUnary_zeros], ?_⟩
+  simp only [getRice, getUnary_unary]
+  split
+  · rfl
+  · rw [get_none k t ht]
+
+/-- A partition is rejected when its 6-bit parameter is cut off. -/
+theorem decPart_truncated (c : Nat) (s : List Bool) (h : s.length < 6) : decPart c s = none := by
+  simp only [decPart, get_none 6 s h]
+
+theorem getVarintAux_cont (bs : List Nat) (h : ∀ b ∈ bs, 128 ≤ b) : ∀ shift acc, getVarintAux shift acc bs = none := by
+  induction bs with
+  | nil => intro shift acc; rw [getVarintAux.eq_def]; split <;> rfl
+  | cons b bs ih =>
+    intro shift acc
+    rw [getVarintAux.eq_def]
+    by_cases hs : 64 ≤ shift
+    · rw [if_pos hs]
+    · rw [if_neg hs]
+      dsimp only
+      rw [if_neg (show ¬ b < 128 by have := h b List.mem_cons_self; omega)]
+      exact ih (fun x hx => h x (List.mem_cons_of_mem _ hx)) _ _
+
+/-- A varint is rejected when no byte ends it: the empty input, and any run of continuation bytes (`≥ 0x80`), in
+particular a varint cut before its last byte. -/
+theorem getVarint_truncated (bs : List Nat) (h : ∀ b ∈ bs, 128 ≤ b) : getVarint bs = none :=
+  getVarintAux_cont bs h 0 0
 
 end Morlet.Bitstream

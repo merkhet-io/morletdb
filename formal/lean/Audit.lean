@@ -76,7 +76,11 @@ run_cmd do
     `Morlet.Bitstream.decParts_encParts,
     `Morlet.Bitstream.padding_ok,
     `Morlet.Bitstream.getVarint_putVarint,
-    `Morlet.Bitstream.truncation_rejected,
+    `Morlet.Bitstream.get_none,
+    `Morlet.Bitstream.getUnary_zeros,
+    `Morlet.Bitstream.getRice_truncated,
+    `Morlet.Bitstream.decPart_truncated,
+    `Morlet.Bitstream.getVarint_truncated,
     `Morlet.BitWriter.shl_or_eq,
     `Morlet.BitWriter.word_lt,
     `Morlet.BitWriter.pushBits_abs,
@@ -85,6 +89,7 @@ run_cmd do
     `Morlet.BitWriter.putRice_bits,
     `Morlet.BitWriter.finish_bits,
     `Morlet.BitWriter.ops_bytes,
+    `Morlet.BitWriter.decStream_truncated,
     `Morlet.BitWriter.stream_roundtrip]
   for name in expected do
     match env.find? name with
