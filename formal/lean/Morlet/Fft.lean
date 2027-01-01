@@ -13,10 +13,10 @@ the old one:
 * `fft_eq`: the whole transform (shared bit reversal, all stages, shared scaling) is equal under the same
   per-stage condition.
 * `table_index_lt`, `table_step_mul`: the table index is in range and matches the old stage geometry.
-* `table_angle_eq`: the table angle equals the old angle, given two floating-point facts about scaling by powers
-  of two (`ScalesExactly`). Those facts are **hypotheses here, not proved in Lean**; the Rust test
-  `twiddle_angles_match_for_every_size` checks the resulting angle identity bit for bit for every size and
-  stage the code can use (n ≤ 2^17). `sin_cos` is then applied to identical inputs.
+* `table_angle_eq`, `table_entry_eq`: the table angle equals the old angle for every size up to 2^17, given two
+  floating-point facts about scaling by powers of two on that bounded domain (`ScalesExactly`). Those facts are
+  **hypotheses here, not proved in Lean**; the Rust test `twiddle_angles_match_for_every_size` checks the
+  resulting angle identity bit for bit on exactly that domain. `sin_cos` is then applied to identical inputs.
 
 The model indexes the work array by natural numbers (the Rust slices have length n; every position used is below
 n) and writes block starts as `i * len` for `i < n / len`, which is what `(0..n).step_by(len)` enumerates. -/
@@ -217,30 +217,37 @@ theorem table_step_mul (m p : Nat) (hp : p < m) : 2 ^ (m - p - 1) * 2 ^ (p + 1) 
   congr 1
   omega
 
-/-- The two floating-point facts the angle argument uses, for the constant `c = sign * 2.0 * PI`:
+/-- The two floating-point facts the angle argument uses, for the constant `c = sign * 2.0 * PI`, **only on the
+domain the FFT uses** (`k < 2^16`, `e ≤ 16`, `m ≤ 2^17`, from sizes up to `spectrum::MAX_SEGMENT = 2^17`):
 multiplying `c` by `k * 2^e` is the product by `k` scaled by `2^e`, and dividing a value scaled by `2^e` by
-`m * 2^e` is dividing the unscaled value by `m`. In IEEE-754 binary64 both hold exactly when no result
-overflows or becomes subnormal and the integers convert exactly (here `k, m ≤ 2^17`, `e ≤ 17`, `|c| ≈ 2π`).
-This file does not prove them; the Rust test checks the resulting angle identity for every instance used. -/
+`m * 2^e` is dividing the unscaled value by `m`. In IEEE-754 binary64 both hold there: every integer converts
+exactly, and no product or quotient overflows or becomes subnormal (`|c·k·2^e| < 2^36`, nonzero results are at
+least `|c|/2^17`). This file does not prove them from a binary64 model; the Rust test
+`twiddle_angles_match_for_every_size` checks the resulting angle identity bit for bit on exactly this domain. -/
 structure ScalesExactly {F : Type} (mul div : F → F → F) (ofNat : Nat → F) (scale : F → Nat → F) (c : F) :
     Prop where
-  mul_pow2 : ∀ k e, mul c (ofNat (k * 2 ^ e)) = scale (mul c (ofNat k)) e
-  div_pow2 : ∀ k m e, div (scale (mul c (ofNat k)) e) (ofNat (m * 2 ^ e)) = div (mul c (ofNat k)) (ofNat m)
+  mul_pow2 : ∀ k e, k < 2 ^ 16 → e ≤ 16 → mul c (ofNat (k * 2 ^ e)) = scale (mul c (ofNat k)) e
+  div_pow2 : ∀ k m e, k < 2 ^ 16 → m ≤ 2 ^ 17 → e ≤ 16 →
+    div (scale (mul c (ofNat k)) e) (ofNat (m * 2 ^ e)) = div (mul c (ofNat k)) (ofNat m)
 
 /-- The angle of table entry `j = k * 2^e` over `n = len * 2^e` is the old angle of `k` over `len`, written as
 Rust evaluates `sign * 2.0 * PI * j as f64 / n as f64`. -/
 theorem table_angle_eq {F : Type} (mul div : F → F → F) (ofNat : Nat → F) (scale : F → Nat → F) (c : F)
-    (h : ScalesExactly mul div ofNat scale c) (k len e : Nat) :
+    (h : ScalesExactly mul div ofNat scale c) (k len e : Nat)
+    (hk : k < 2 ^ 16) (hlen : len ≤ 2 ^ 17) (he : e ≤ 16) :
     div (mul c (ofNat (k * 2 ^ e))) (ofNat (len * 2 ^ e)) = div (mul c (ofNat k)) (ofNat len) := by
-  rw [h.mul_pow2, h.div_pow2]
+  rw [h.mul_pow2 k e hk he, h.div_pow2 k len e hk hlen he]
 
-/-- Composition: with the table built from the same angle expression and the same `sin_cos`, every entry the
-new stage reads equals the old twiddle, so `fft_eq` applies. -/
+/-- Composition: for every transform size `2^m ≤ 2^17`, stage `p` and butterfly index `k < 2^p`, the table entry
+the new stage reads (same angle expression, same `sin_cos`) equals the old twiddle, so `fft_eq` applies. -/
 theorem table_entry_eq {F : Type} (mul div : F → F → F) (ofNat : Nat → F) (scale : F → Nat → F) (c : F)
-    (sinCos : F → F × F) (h : ScalesExactly mul div ofNat scale c) (m p k : Nat) (hp : p < m) :
+    (sinCos : F → F × F) (h : ScalesExactly mul div ofNat scale c) (m p k : Nat)
+    (hm : m ≤ 17) (hp : p < m) (hk : k < 2 ^ p) :
     sinCos (div (mul c (ofNat (k * 2 ^ (m - p - 1)))) (ofNat (2 ^ m))) =
       sinCos (div (mul c (ofNat k)) (ofNat (2 ^ (p + 1)))) := by
+  have hk16 : k < 2 ^ 16 := Nat.lt_of_lt_of_le hk (Nat.pow_le_pow_right (by decide) (by omega))
+  have hlen : 2 ^ (p + 1) ≤ 2 ^ 17 := Nat.pow_le_pow_right (by decide) (by omega)
   rw [← table_step_mul m p hp, Nat.mul_comm (2 ^ (m - p - 1)) (2 ^ (p + 1)),
-    table_angle_eq mul div ofNat scale c h]
+    table_angle_eq mul div ofNat scale c h k (2 ^ (p + 1)) (m - p - 1) hk16 hlen (by omega)]
 
 end Morlet.Fft
