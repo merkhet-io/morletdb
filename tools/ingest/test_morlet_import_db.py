@@ -41,6 +41,31 @@ class Anchors(unittest.TestCase):
         self.assertEqual(code, 0)
         return json.loads(out.getvalue())
 
+    def test_exchange_extractor_dry_run_import_and_retry(self):
+        import morlet_export as me
+        if not self.c.execute("SELECT to_regproc('public.morlet_value_representation') IS NOT NULL").fetchone()[0]:
+            self.skipTest("server without centered features (SQL 0.3.23)")
+        self.c.execute("SELECT morlet_create_stream_collection('public','imp_anchor_src')")
+        versions = {"raw": "none", "low": "morlet-energy-lowrate-v2", "main": "morlet-energy-v2"}
+        for rid, version in versions.items():
+            rate = 100 if rid == "low" else 1000
+            self.c.execute("SELECT morlet_start_recording('imp_anchor_src',%s,%s,'x','V','{}',512,256,'zscore',%s)",
+                           (rid, rate, version))
+            self.c.execute("SELECT morlet_append_chunk('imp_anchor_src',%s,0,array_fill(0.1::float8,ARRAY[512]))",
+                           (rid,))
+        path = self.tmp / "copy.parquet"
+        me.export(URL, "public.imp_anchor_src", path)
+        for extra in [["--dry-run"], ["--create"], []]:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = mi.main([str(path), "--collection", "public.imp_anchor", "--dsn", URL, "--no-build", *extra])
+            self.assertEqual(code, 0)
+            rows = json.loads(out.getvalue())["recordings"]
+            self.assertEqual({r["recording_id"]: r["extractor"] for r in rows}, versions)
+            if "--dry-run" not in extra:
+                stored = self.c.execute("SELECT recording_id, checkpoint->>'extractor_version' FROM imp_anchor "
+                                        "WHERE end_sample=512").fetchall()
+                self.assertEqual(dict(stored), versions)
+
     def test_block_stamped_import_has_exact_time_lookup_at_every_block_start(self):
         """#383's done-when: a test dataset with block jumps imports with exact time lookup at every block start."""
         p, starts_ms = tmi.Readers.block_csv(self)
