@@ -12,10 +12,11 @@ fn rounded(magnitude: f64, error: f64) -> f64 {
 
 // All prepared samples here have magnitude at most one. Bound the exact
 // reference bin by the sharper analytic B for each signal, instead of n.
-fn mean_error(n: usize, segments: usize, b: f64) -> f64 {
+fn mean_error(n: usize, segments: usize, b: f64, prep: f64) -> f64 {
     let l = f64::from_bits(0x3CC8_D413_CCD0_0053);
     let h = f64::from_bits(2);
-    let d = n as f64 * n.ilog2() as f64 * (l + h); // FftError.fft_error_closed
+    // FFT rounding plus the amplification of input error in fft_mean_error.
+    let d = n as f64 * (n.ilog2() as f64 * (l * (1.0 + prep) + h) + prep);
     let e = d * (2.0 * b + d);
     let power = rounded(b * b, e + ((b * b + e) * U + 2.0 * ETA));
     let allowance = 2.0 * (power + segments as f64 * b * b * U + ETA);
@@ -24,10 +25,10 @@ fn mean_error(n: usize, segments: usize, b: f64) -> f64 {
 
 // The exact sample rate is 1. The window sums below have known closed
 // forms, so measure their errors directly for the denominator premise.
-fn check(samples: &[f64], params: Params, exact_power: [f64; 2], b: f64, worst: &mut f64) {
+fn check(samples: &[f64], params: Params, exact_power: &[f64], b: f64, prep: f64, worst: &mut f64) {
     let n = params.segment;
     let segments = samples.len() / n;
-    let p_error = mean_error(n, segments, b);
+    let p_error = mean_error(n, segments, b, prep);
     let w = params.window.coefficients(n);
     let (gain, energy) = match params.window {
         Window::Rectangular => (n as f64, n as f64),
@@ -42,7 +43,7 @@ fn check(samples: &[f64], params: Params, exact_power: [f64; 2], b: f64, worst: 
     assert_eq!(out.segments, segments);
     assert_eq!(out.values.len(), n / 2 + 1);
     for (k, &got) in out.values.iter().enumerate() {
-        let p = exact_power[k % 2];
+        let p = exact_power[k % exact_power.len()];
         let edge = k == 0 || k == n / 2;
         let (factor, factor_error) = match (edge, params.scaling) {
             (true, _) => (1.0, 0.0),
@@ -101,7 +102,7 @@ fn welch_bins_stay_within_the_propagated_error() {
         let mut centered = vec![0.0; 4 * n];
         for i in [1, 2] {
             for (j, sign) in [1.0, -1.0, -1.0, 1.0].into_iter().enumerate() {
-                centered[i * n + i + j * n / 4] = sign;
+                centered[i * n + n / 8 + j * n / 4] = sign;
             }
         }
         let offset: Vec<_> = centered.iter().map(|v| v + 1048576.0).collect();
@@ -119,6 +120,19 @@ fn welch_bins_stay_within_the_propagated_error() {
         let window = Window::Hann.coefficients(n);
         assert_eq!((window[0], window[n / 2]), (0.0, 1.0));
 
+        // Interior Hann taps at the four odd eighths are [a,b,b,a],
+        // a = (2 - sqrt(2))/4, b = (2 + sqrt(2))/4. The windowed signs
+        // [a,-b,-b,a] give power 2,2,0,2 by k mod 4 before averaging.
+        // On this dyadic input the fit is exact. Only multiplication by
+        // +/-1 or zero remains, so the tap error bounds preparation error.
+        let delta = std::f64::consts::SQRT_2 / 4.0;
+        let tap_error = 4.0 * f64::EPSILON;
+        for (j, sign) in [-1.0, 1.0, 1.0, -1.0].into_iter().enumerate() {
+            let measured = window[n / 8 + j * n / 4];
+            // One epsilon also covers rounding the analytic tap reference.
+            assert!((measured - (0.5 + sign * delta)).abs() + f64::EPSILON <= tap_error);
+        }
+
         for scaling in [Scaling::Amplitude, Scaling::Rms, Scaling::Psd] {
             let p = Params {
                 segment: n,
@@ -127,37 +141,34 @@ fn welch_bins_stay_within_the_propagated_error() {
                 scaling,
                 detrend: Detrend::None,
             };
-            check(&pairs, p, [1.0, 0.25], 2.0, &mut worst);
-            check(
-                &offset,
-                Params {
-                    detrend: Detrend::Mean,
-                    ..p
-                },
-                [0.0, 4.0],
-                3.0,
-                &mut worst,
-            );
-            check(
-                &ramp,
-                Params {
-                    detrend: Detrend::Linear,
-                    ..p
-                },
-                [0.0, 4.0],
-                3.0,
-                &mut worst,
-            );
-            check(
-                &hann,
-                Params {
-                    window: Window::Hann,
-                    ..p
-                },
-                [0.25, 0.25],
-                1.0,
-                &mut worst,
-            );
+            check(&pairs, p, &[1.0, 0.25], 2.0, 0.0, &mut worst);
+            let ph = Params {
+                window: Window::Hann,
+                ..p
+            };
+            check(&hann, ph, &[0.25], 1.0, 0.0, &mut worst);
+            for (samples, detrend) in [
+                (&centered, Detrend::None),
+                (&offset, Detrend::Mean),
+                (&ramp, Detrend::Linear),
+            ] {
+                check(
+                    samples,
+                    Params { detrend, ..p },
+                    &[0.0, 4.0],
+                    3.0,
+                    0.0,
+                    &mut worst,
+                );
+                check(
+                    samples,
+                    Params { detrend, ..ph },
+                    &[1.0, 1.0, 0.0, 1.0],
+                    2.0,
+                    tap_error,
+                    &mut worst,
+                );
+            }
         }
     }
     eprintln!("Largest observed Welch error / bound: {worst:e}");

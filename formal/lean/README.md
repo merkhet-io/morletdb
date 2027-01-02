@@ -104,11 +104,15 @@ a computed scalar and its reference is at most `E`. A final rounding changes a b
    RMS bins. DC and Nyquist have factor one. Other amplitude and PSD bins use two.
 
 The [Rust check](../../crates/morlet-core/tests/welch_error.rs) uses impulse patterns
-with closed-form even and odd bin powers at every supported segment length.
-It exercises all three detrending modes, all three scalings, rectangular and
-periodic Hann windows, and silent segments. It uses exact preparation on these
-signals, analytic bin magnitude bounds, measured gain and energy errors and a
-small allowance for evaluating the reference and bound in binary64.
+with closed-form powers at every supported segment length. It crosses all
+three detrending modes and scalings with rectangular and periodic Hann windows.
+Four signed impulses at the odd eighths of a segment cancel in the fitted mean
+and slope. After Hann windowing their powers repeat as `2, 2, 0, 2` across bins.
+Two silent segments in four halve each mean power. The test checks the four
+taps against their analytic values and propagates an absolute tap error of
+four machine epsilons through the FFT. It uses analytic bin magnitude bounds,
+measured gain and energy errors and a small allowance for evaluating the
+reference and bound in binary64.
 
 The proof is conditional on the arithmetic model, finite in-range operations
 and a fixed scale. It does not cover changing power scales, residual transforms,
