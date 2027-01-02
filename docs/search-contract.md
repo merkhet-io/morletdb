@@ -46,18 +46,19 @@ Stored windows lie on a grid: windows of `window_size` samples starting every `s
 4096 and 2048). The lag tolerance shifts the comparison by at most `L` envelope steps of 10 samples. At 4096
 samples and the default `max_lag_fraction` 0.075, that is ±30 steps, about ±300 raw samples.
 
-- **An event can fall between grid positions.** An event whose best alignment lies more than about 300 samples
-  from every stored window start can only match at a reduced score. At the default stride the nearest window start
-  is up to 1,024 samples away, so the score of a match depends on where the event falls on the grid.
-- **Lag tolerance does not cover the whole stride.** It reduces the effect of placement; it does not remove it.
-- **Covering every offset.** Every offset is within the tolerance when `stride` ≤ 2 × the tolerance in samples:
-  about 600 at 4096 with the default lag. The cost is about 3.4× the windows of the default stride, and so the
-  envelope storage and the exact search time.
+- **An event can fall between grid positions.** At the default stride the nearest stored start can be
+  1,024 samples away, beyond the default lag radius. The allowed lags cannot fully undo that shift.
+- **Covering the gaps between consecutive starts.** With stride at most 600, every start between them
+  lies within 300 samples of a stored start. This describes spacing only. Lag steps are discrete and a
+  shifted window can change the envelope and its ranking. The recording can also end with an incomplete
+  stride. For long recordings, stride 600 stores about 3.4 times as many windows as stride 2,048.
 - **Querying from several placements** instead: the MCP tool `search_similar` with `shifts`, or
   `search_from_time`. This narrows the gap without changing storage.
 
-The recall of each choice by offset, event duration and signal domain has not been measured yet (#156). Until
-then, treat a missing match at the default stride as "not found on the stored grid", not as "does not exist".
+In a [synthetic placement sweep](../evaluation/grid_offsets/README.md) at the default lag, the first
+exhaustive result contained the planted event in 3,944 of 12,288 trials at stride 2,048 and 12,116 at
+stride 512. The 172 remaining misses were all short impacts. These counts apply to the six synthetic
+signals and their distractors. An exhaustive search can miss an event even without any ANN filtering.
 
 ## Explaining one match (SQL 0.3.16, experimental, #573)
 
