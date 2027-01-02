@@ -150,6 +150,15 @@ class Evidence(unittest.TestCase):
         (self.root / "probe.jsonl").write_text(huge + "\n" + json.dumps(self.last) + "\n")
         self.check("morlet_verify", "PENDING")
 
+    def test_deeply_nested_evidence_does_not_hide_verifier_failures(self):
+        deep = "[" * 10_000 + "0" + "]" * 10_000
+        self.write("verify", self.detail, {"summary": self.summary})
+        (self.root / "probe.jsonl").write_text(deep + "\n" + json.dumps(self.last) + "\n")
+        self.check("morlet_verify", "PENDING")
+        failure = dict(self.detail, problems=["missing chunk"])
+        (self.root / "verify").write_text(deep + "\n" + json.dumps(failure) + "\n")
+        self.check("morlet_verify", "FAIL")
+
     def test_verify_problems_survive_truncation(self):
         self.write("probe.jsonl")
         self.write("verify", dict(self.detail, problems=["missing chunk"]))

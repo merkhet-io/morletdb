@@ -54,7 +54,7 @@ def lines(p: Path) -> list[dict]:
             try:
                 row = json.loads(ln)
                 out.append(row if isinstance(row, dict) else {"unparsable": ln[:200]})
-            except ValueError:  # Includes integers beyond the JSON decoder's digit limit.
+            except (ValueError, RecursionError):  # Invalid syntax, excessive digits or nesting.
                 out.append({"unparsable": ln[:200]})
     return out
 
