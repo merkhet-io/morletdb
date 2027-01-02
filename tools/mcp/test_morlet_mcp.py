@@ -13,6 +13,118 @@ import numpy as np
 import morlet_mcp as m
 
 
+class IntervalNumbers(unittest.TestCase):
+    def test_adjacent_values_and_constant(self):
+        for a in (1., -1., 1e-200):
+            b = np.nextafter(a, np.inf)
+            s = m.stats(np.array([a, b]), 16)
+            self.assertEqual(s["std"], (b-a)/2)
+            self.assertEqual(s["kurtosis"], 1.)
+        s = m.stats(np.full(100, 0.1), 16)
+        self.assertEqual((s["mean"], s["rms"], s["std"], s["crest_factor"]), (0.1, 0.1, 0., 1.))
+        self.assertIsNone(s["kurtosis"])
+
+    def test_scale_does_not_change_shape_or_produce_nan(self):
+        wave = np.tile([-1., 1.], 8)
+        expected = m.stats(wave, 16)
+        for amp in (1e-100, 1e-200, np.nextafter(0., 1.)):
+            with self.subTest(amp=amp):
+                s = m.stats(amp*wave, 16)
+                json.dumps(s, allow_nan=False)
+                self.assertEqual((s["rms"], s["std"], s["crest_factor"]), (amp, amp, 1.))
+                self.assertAlmostEqual(s["kurtosis"], 1.)
+                self.assertEqual(s["dominant_frequency_hz"], 8.)
+                for k, v in expected["band_energy_fraction"].items():
+                    self.assertAlmostEqual(s["band_energy_fraction"][k], v)
+        tiny = m.stats(np.array([0., np.nextafter(0., 1.)]), 16)
+        self.assertAlmostEqual(tiny["crest_factor"], np.sqrt(2))
+        self.assertEqual(tiny["kurtosis"], 1.)
+
+    def test_subnormal_band_fraction_has_representable_power(self):
+        # Fix the bins so the smallest positive fraction survives independently
+        # of FFT rounding. Squaring 2^-537 gives one binary64 subnormal unit.
+        bins = np.zeros(9, dtype=complex)
+        bins[1], bins[2] = 2.0**-537, 1.
+        with mock.patch.object(np.fft, "rfft", return_value=bins):
+            x = np.tile([-2.0**28, 2.0**28], 8)
+            s = m.stats(x, 16, [(0, 2), (2, 8)])
+        self.assertEqual(s["band_energy_fraction"]["0-2 Hz"], 2.0**-1074)
+        # Variance is 2^56, so this band's physical power is normal.
+        self.assertEqual(s["band_power"]["0-2 Hz"], 2.0**-1018)
+
+    def test_zero_hann_energy_keeps_time_domain_evidence(self):
+        s = m.stats(np.r_[1., np.zeros(14), -1.], 16)
+        json.dumps(s, allow_nan=False)
+        self.assertAlmostEqual(s["kurtosis"], 8.)
+        self.assertGreater(s["rms"], 0.)
+        for k in ("dominant_frequency_hz", "spectral_centroid_hz", "band_energy_fraction", "band_power"):
+            self.assertNotIn(k, s)
+
+    def test_trend_keeps_gaps_in_the_right_rows(self):
+        wave = np.tile([-1., 1.], 8)
+        recs = [{"samples": 16, "rate": 16, "order": i, "recording_id": str(i)} for i in range(5)]
+        with mock.patch.multiple(m, connect=mock.MagicMock(), checked=mock.Mock(return_value="t"),
+                                 ordered_recordings=mock.Mock(return_value=recs),
+                                 read=mock.Mock(side_effect=[wave*0, wave, wave*0, wave, wave*0])):
+            out = m.trend("t", "{}", order_by="run", bands="0-8")
+        rows = out["table_csv"].splitlines()
+        self.assertEqual(rows[0].split(",")[-1], "power 0-8 Hz")
+        self.assertEqual([r.split(",")[-1] for r in rows[1:]], ["", "1.0", "", "1.0", ""])
+
+    def test_automatic_band_and_relative_levels_survive_rescaling(self):
+        t = np.arange(1024)/1024
+        wave = np.sin(2*np.pi*340*t) * (1 + 0.5*np.cos(2*np.pi*33*t))
+        rec = {"rate": 1024, "metadata": {}}
+        with mock.patch.multiple(m, connect=mock.MagicMock(), checked=mock.Mock(return_value="t"),
+                                 recording=mock.Mock(return_value=rec), anchored_recordings=mock.Mock(return_value=set()),
+                                 anchor_table=mock.Mock(return_value="anchors"),
+                                 read=mock.Mock(side_effect=[wave, np.ldexp(wave, -700)])):
+            normal, tiny = [m.envelope_spectrum("t", "r", 0, 1024) for _ in range(2)]
+        json.dumps(tiny, allow_nan=False)
+        self.assertEqual(normal["demodulation_band_hz"][0], 256.)
+        self.assertEqual(normal["peaks"][0]["frequency_hz"], 33.)
+        self.assertEqual(tiny, normal)
+
+    def test_tiny_power_comparison_and_background(self):
+        wave = 1e-200*np.tile([-1., 1.], 8)
+        bg = m.background(np.tile(wave, 4), np.zeros(0), 16, 16, None)
+        self.assertEqual(bg["std"], 1e-200)
+        rec = {"rate": 16, "metadata": {}, "unit": "V"}
+        with mock.patch.multiple(m, connect=mock.MagicMock(), checked=mock.Mock(return_value="t"),
+                                 recording=mock.Mock(return_value=rec), anchored_recordings=mock.Mock(return_value=set()),
+                                 anchor_table=mock.Mock(return_value="anchors"), read=mock.Mock(side_effect=[2*wave, wave])):
+            out = m.compare_intervals("t", "r", 0, 16, 16, 32)
+        json.dumps(out, allow_nan=False)
+        self.assertEqual(out["power_ratio_db"], 6.02)
+        self.assertEqual(out["bands"]["4-8 Hz"]["ratio_db"], 6.02)
+        self.assertAlmostEqual(sum(b["excess_fraction"] for b in out["bands"].values()), 1.)
+
+    def test_relative_levels_when_even_std_rounds_to_zero(self):
+        # The true deviation is sqrt(15)/16 of the one nonzero sample.
+        wave = np.zeros(16)
+        wave[7] = np.nextafter(0., 1.)
+        rec = {"rate": 16, "metadata": {}, "unit": "V", "samples": 64}
+        for explicit in (True, False):
+            with self.subTest(explicit=explicit), mock.patch.multiple(
+                    m, connect=mock.MagicMock(), checked=mock.Mock(return_value="t"),
+                    recording=mock.Mock(return_value=rec), anchored_recordings=mock.Mock(return_value=set()),
+                    anchor_table=mock.Mock(return_value="anchors"),
+                    read=mock.Mock(side_effect=[2*wave, wave if explicit else np.tile(wave, 3)])):
+                out = m.compare_intervals("t", "r", 48, 64, 0 if explicit else -1, 16, bands="0-8")
+                json.dumps(out, allow_nan=False)
+                self.assertEqual(out["reference"]["std"], 0.)
+                self.assertEqual(out["power_ratio_db"], 6.02)
+                self.assertEqual(out["bands"]["0-8 Hz"]["ratio_db"], 6.02)
+                self.assertEqual(out["bands"]["0-8 Hz"]["excess_fraction"], 1.)
+                self.assertFalse(any(k.startswith("_") for k in out["interval"]))
+
+    def test_even_background_takes_median_in_power_units(self):
+        wave = np.tile([-1., 1.], 8)
+        bg = m.background(np.concatenate([wave*a for a in (1, 2, 4, 8)]), np.zeros(0), 16, 16, [(0, 8)])
+        self.assertAlmostEqual(bg["std"], np.sqrt(10.))
+        self.assertAlmostEqual(bg["band_power"]["0-8 Hz"], 10.)
+
+
 class Server(unittest.TestCase):
     def test_start_time_reads_start_ns_like_the_server(self):
         self.assertEqual(m.start_time({"start_ns": 1772409600000000000}), datetime(2026, 3, 2, tzinfo=timezone.utc))
