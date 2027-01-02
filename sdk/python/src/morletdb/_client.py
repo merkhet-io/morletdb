@@ -12,10 +12,10 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from . import _native, _pgnumpy
-from ._errors import InvalidInputError, NotFoundError, UnsupportedError, translate
+from . import _freshness, _native, _pgnumpy
+from ._errors import InvalidInputError, NotFoundError, SearchIncompleteError, UnsupportedError, translate
 from ._types import (MatchContribution, MatchExplanation, Evidence, EvidencePart, IncidentResolution, Interval, IntervalRef, IntervalStats, InvestigationResult, Latest, Match, NotifiedRange, Notification,
-                     OverviewBucket, Recording, SearchResult, TimeRange)
+                     OverviewBucket, Recording, SearchProgress, SearchResult, TimeRange)
 
 CHUNK = 4096                 # samples per stored chunk (the importer's default)
 READ_PIECE = 32768           # morlet_read_interval's per-call limit (servers without the raw read)
@@ -68,7 +68,8 @@ def _samples(values: Any) -> np.ndarray:
 class Client:
     """One connection to a MorletDB (PostgreSQL with pg_morlet) database.
 
-    Transactions: ordinary methods run in the connection's current transaction and never commit. `investigate`
+    Transactions: ordinary methods run in the connection's current transaction. `append_searchable`
+    uses a savepoint unless it needs its own transaction in autocommit mode. `investigate`
     owns a read-only transaction on an idle connection, or uses a savepoint in a compatible caller snapshot. With
     `Client.connect(...)` used as a context manager, the client owns the connection and commits on a
     clean exit (rolls back on an exception) and closes it. With `Client(connection)` the caller keeps
@@ -153,7 +154,7 @@ class Client:
         row = self._execute(sql, args, **kw).fetchone()
         return None if row is None else row[0]
 
-    def _execute(self, sql: str, args: tuple = (), **kw: Any) -> psycopg.Cursor:
+    def _execute(self, sql: str | sql.Composable, args: tuple = (), **kw: Any) -> psycopg.Cursor:
         try:
             return self.connection.execute(sql, args, **kw)
         except psycopg.errors.InsufficientPrivilege:
@@ -368,6 +369,41 @@ class Client:
         except psycopg.Error as exc:
             raise translate(exc) from exc
         return int(end)
+
+    def search_progress(self, collection: str, recording_id: str, *, window: int = SEARCH_WINDOW,
+                        stride: int | None = None) -> SearchProgress:
+        """Count samples, envelopes and optional probes for one grid, including any historical gaps."""
+        window, stride = _freshness.grid(window, stride)
+        return _freshness.progress(self, collection, recording_id, window, stride)
+
+    def append_searchable(self, collection: str, recording_id: str, start_sample: int, samples: Any, *,
+                          window: int = SEARCH_WINDOW, stride: int | None = None,
+                          max_windows: int = 10_000) -> SearchProgress:
+        """Append and build at most max_windows, including backlog, in one transaction.
+
+        Require every complete window and any enabled probe rows, or roll back this call.
+        An outer transaction remains the caller's. Autocommit connections commit the whole
+        operation together. Use append() for intentional raw-only or deferred indexing.
+        """
+        window, stride = _freshness.grid(window, stride)
+        limit = _freshness.positive_integer("max_windows", max_windows, 1_000_000)
+        # A psycopg transaction block on an idle connection would commit on
+        # success. Start the caller's implicit transaction first so the block
+        # is a savepoint, as it is when the caller already has a transaction.
+        if (not self.connection.autocommit
+                and self.connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE):
+            self._execute("SELECT 1")
+        with self.connection.transaction():
+            self.append(collection, recording_id, start_sample, samples)
+            self._one("SELECT public.morlet_build_envelopes(%s::regclass,%s,%s,%s,%s)",
+                      (collection, recording_id, window, stride, limit))
+            result = _freshness.progress(self, collection, recording_id, window, stride)
+            if not result.complete:
+                probes = "probes disabled" if result.probe_windows is None else f"{result.probe_windows} probes"
+                raise SearchIncompleteError(
+                    f"searchable append rolled back: expected {result.expected_windows} windows, "
+                    f"found {result.envelope_windows} envelopes, {result.off_grid_windows} off grid, {probes}")
+            return result
 
     def build_search_index(self, collection: str, recording_id: str, *, window: int = SEARCH_WINDOW,
                            stride: int | None = None) -> int:

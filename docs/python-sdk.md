@@ -275,6 +275,44 @@ bundles (below) add content hashes and a static report.
 - **Value grid.** `sample_quantum` optionally declares a value grid such as an ADC step; it changes only how
   compactly samples are stored. Servers with automatic grid detection find it themselves.
 
+## Appending with searchable windows (experimental)
+
+`append` advances the recording without rebuilding search envelopes. Use it for raw-only storage or
+when a background worker can catch up later. To make search maintenance a condition of the append,
+enable envelopes on the collection and call `append_searchable` on an existing recording. Both
+methods use the usual contiguous offsets and identical replay rules.
+
+```python
+with morletdb.Client.connect(dsn) as db:
+    progress = db.append_searchable("public.signals", "pump-7", offset, block,
+                                    window=4096, stride=2048, max_windows=1000)
+    print(progress.received_samples, progress.envelope_windows, progress.probe_windows)
+```
+
+The helper makes one bounded build, then checks the entire requested grid, including any earlier
+backlog. With `N` received samples, every start `k * stride` for integer `k >= 0` must have a stored
+envelope when `k * stride + window <= N`. The unfinished tail adds no window. The stride defaults to
+half the window and must match the existing grid. The build budget is 1 to 1,000,000 windows
+(default 10,000). Checking completeness still scans the visible rows for this recording and width.
+
+Call `db.search_progress("public.signals", "pump-7", window=4096, stride=2048)` to check without
+writing. The returned `SearchProgress` reports the checkpoint (`received_samples`), `expected_windows`,
+on-grid `envelope_windows`, extra `off_grid_windows` and on-grid `probe_windows` in one snapshot.
+`probe_windows` is `None` if probes are disabled. `complete` requires exactly the expected envelope
+starts and, when enabled, a probe row at each one. It describes row coverage for this grid as seen by
+the caller. Search recall, physical index health and raw availability after retention need separate
+checks. Both SDK methods require a server with `morlet_envelope_probe_relation`.
+
+If the check fails, `SearchIncompleteError` rolls back the call, including any new chunks. To catch
+up on an older backlog, run `build_search_index` on the same grid separately and check progress
+before retrying. The builder resumes from the last start. It cannot fill interior gaps or recover
+removed samples. An incompatible stride or disabled envelopes can also cause a server error.
+
+The helper uses a savepoint in a caller transaction, including one started implicitly on an idle
+connection. You still control the commit. In autocommit mode with no transaction open it wraps the
+whole operation in one transaction. Other connections see the append and built rows together after
+commit. A later plain `append` can leave the grid behind again.
+
 ## Search
 
 `search(collection, recording_id, start, end=None, ...)` calls `morlet_search_similar` with the stored
@@ -333,8 +371,10 @@ output the fields are left out when not reported, so investigation output and ev
 
 - `Client.connect(conninfo)` opens and **owns** a connection; as a context manager it commits on a clean exit,
   rolls back on an exception and closes it.
-- `Client(connection)` uses **your** psycopg connection: the SDK never commits, rolls back or closes it.
-- Every method runs in the connection's current transaction. `ingest` of identical samples again is a no-op;
+- `Client(connection)` leaves **your** connection and outer transaction under your control. See the
+  transaction rules for [searchable appends](#appending-with-searchable-windows-experimental) and
+  [investigations](#investigation-transactions-and-limits).
+- `ingest` of identical samples again is a no-op;
   different samples at stored offsets raise `ConflictError` (the transaction is then aborted: roll back).
   Ingestion sends its statements pipelined; an error surfaces at the end of the call.
 - `notifications` is the one method that needs `autocommit=True`: it raises `InvalidInputError` otherwise.
@@ -344,7 +384,8 @@ output the fields are left out when not reported, so investigation output and ev
 
 `MorletError` is the base class: `InvalidInputError` (also a `ValueError`) for inputs the database cannot store
 or answer, `NotFoundError` for missing or invisible collections, recordings and intervals, `ConflictError`
-for changed replays, `UnsupportedError` for features the server's version lacks, `DatabaseError` otherwise.
+for changed replays, `SearchIncompleteError` for unconfirmed search coverage,
+`UnsupportedError` for features the server's version lacks, `DatabaseError` otherwise.
 The psycopg exception is kept as `__cause__`. In the embedded edition, `StorageReserveError` is an append or a new
 recording refused by the storage guard (`morletdb.open(..., min_free_bytes=...)`,
 [embedded edition](embedded-edition.md#storage-guard)). `StorageIOError` is raised when the guard cannot read the
