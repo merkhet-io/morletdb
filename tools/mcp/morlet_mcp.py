@@ -528,12 +528,17 @@ def stats(x, rate, edges=None, min_hz=0.0, *, comparison=False):
         if min_hz > 0:
             out["min_frequency_hz"] = min_hz
         edges = edges or bands(rate)
-        frac = {}
+        frac, power = {}, {}
         for i, (lo, hi) in enumerate(edges):          # the top band includes its upper edge (Nyquist)
             m = (f >= lo) & ((f < hi) | ((i == len(edges) - 1) & (f <= hi)))
-            frac[f"{lo:g}-{hi:g} Hz"] = float(p[m].sum() / total)
+            key = f"{lo:g}-{hi:g} Hz"
+            frac[key] = float(p[m].sum() / total)
+            # Even a subnormal fraction can give normal power in physical
+            # units. Combine exponents so only the final scale can underflow.
+            mantissa, shift_bits = math.frexp(frac[key])
+            power[key] = math.ldexp(mantissa * variance, shift_bits + 2 * exponent)
         out["band_energy_fraction"] = frac
-        out["band_power"] = {k: math.ldexp(v * variance, 2 * exponent) for k, v in frac.items()}
+        out["band_power"] = power
         if comparison:
             # Never restore physical units before comparing levels. The
             # returned physical standard deviation can itself round to zero.

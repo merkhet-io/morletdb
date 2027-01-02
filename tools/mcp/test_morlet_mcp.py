@@ -40,6 +40,18 @@ class IntervalNumbers(unittest.TestCase):
         self.assertAlmostEqual(tiny["crest_factor"], np.sqrt(2))
         self.assertEqual(tiny["kurtosis"], 1.)
 
+    def test_subnormal_band_fraction_has_representable_power(self):
+        # Fix the bins so the smallest positive fraction survives independently
+        # of FFT rounding. Squaring 2^-537 gives one binary64 subnormal unit.
+        bins = np.zeros(9, dtype=complex)
+        bins[1], bins[2] = 2.0**-537, 1.
+        with mock.patch.object(np.fft, "rfft", return_value=bins):
+            x = np.tile([-2.0**28, 2.0**28], 8)
+            s = m.stats(x, 16, [(0, 2), (2, 8)])
+        self.assertEqual(s["band_energy_fraction"]["0-2 Hz"], 2.0**-1074)
+        # Variance is 2^56, so this band's physical power is normal.
+        self.assertEqual(s["band_power"]["0-2 Hz"], 2.0**-1018)
+
     def test_zero_hann_energy_keeps_time_domain_evidence(self):
         s = m.stats(np.r_[1., np.zeros(14), -1.], 16)
         json.dumps(s, allow_nan=False)
