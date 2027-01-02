@@ -102,7 +102,34 @@ S1's setup, unchanged except as above:
 
 ## Shakedown changes (recorded before freezing)
 
-None yet.
+Before freezing, the following evidence checks were added for #787. They apply to S2 only.
+No confirmation data were used to set these rules.
+
+- Capture both streams from `morlet_verify.py --json` in a fresh file. The per-recording rows go to
+  stdout and the summary to stderr. Pass the combined JSONL to `--morlet-verify`. Require unique
+  recordings and matching nonempty totals covering at least the archive counts observed during
+  the week. Require at least one archive observation and valid recording and stored-sample
+  counts in each one. An explicit probe error with neither count contributes no observation.
+  A missing or invalid probe timestamp leaves the week ambiguous. Neither verification nor the
+  H5 storage rate can pass with such a row or with malformed in-week counters. Valid timestamps
+  outside the half-open week are ignored. These lower bounds can detect a partial run but
+  cannot prove recording identity.
+  Report a recorded problem even if the verifier stopped before writing its summary.
+- For restart and OOM checks, require start times, restart counts and OOM flags for all four
+  long-running containers. Use the existing two-round tolerance at the ends of the week and
+  between 15-minute host observations. Longer gaps leave the affected host checks pending.
+  Use the first cumulative restart count for each container as its baseline. One scheduled
+  event can explain at most one restart.
+- For recovery, require the first count after the command and a later count strictly above it.
+  Cross-check the rounded duration against the recorded timestamps and apply the five-minute
+  bound before rounding. A timed-out or interrupted poll still fails.
+- Pass one dedicated `probe.py --coverage-only` output file to `--coverage-end`. Require the
+  per-state clipped counts to sum to the positive older-sample count. Use the exact integer
+  comparison at 99%. A measured shortfall fails even if the regular logs are incomplete.
+  The periodic probe and S1's nominal-hour estimate cannot replace it.
+
+Run the synthetic checks from the repository root with
+`python3 -m unittest discover -s evaluation/soak_s2 -p 'test_*.py'`.
 
 ## Hypotheses (all must hold; each is reported with its numbers)
 
