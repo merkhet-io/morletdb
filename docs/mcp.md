@@ -420,6 +420,24 @@ This starts the server over stdio as an MCP client would, lists its tools and ru
 
 ## Spectra here, in SQL and in MorletDB Studio
 
+For the on-demand MCP measurements, `std` is the population standard deviation and `kurtosis` is
+the Pearson fourth standardized moment. A constant has zero standard deviation and undefined
+kurtosis (`null`). An all-zero interval also has undefined crest factor. Adjacent floating-point
+values can have a nonzero spread even when the exact mean lies between representable values.
+
+A spectrum needs at least 16 samples and positive non-DC energy after applying the Hann window.
+For example, a positive impulse at the first sample and its negative at the last can have nonzero
+RMS but zero windowed energy. In that case the interval keeps its time-domain statistics and
+omits the spectral fields. A mixed `trend` leaves those band cells blank and skips change detection
+on incomplete columns. A comparison requiring unavailable spectral evidence reports an error.
+Background estimates need at least three windows with spectra.
+
+Absolute power in squared units can round to zero for a very small signal. Energy fractions,
+relative envelope levels and comparison ratios use scaled values or amplitudes so they can
+remain meaningful in this case. For example, doubling a nonzero waveform raises the overall
+power ratio by about 6.02 dB. A zero amplitude on either side leaves the ratio undefined.
+These calculations run at read time. They require no migration or refresh of stored data.
+
 Three places compute spectra; their numbers are not interchangeable.
 
 - **These MCP tools** (`describe_interval`, `envelope_spectrum`, `compare_intervals`, `trend`) read the samples of the

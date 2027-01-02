@@ -478,19 +478,42 @@ def stats(x, rate, edges=None, min_hz=0.0):
     """Level, impulsiveness and spectrum of x. Band power is each band's share of the variance, in unit²,
     so intervals of different lengths compare. min_hz excludes lower frequencies (for example ocean
     microseism or machine drift) from the dominant frequency and centroid; bands are unaffected."""
-    centred = x - x.mean()
-    sd = float(centred.std())
-    rms = float(np.sqrt(np.mean(x * x)))
-    peak = float(np.abs(x).max())
-    out = {"samples": int(x.size), "duration_s": x.size / rate, "mean": float(x.mean()), "std": sd, "rms": rms,
-           "min": float(x.min()), "max": float(x.max()), "peak_abs": peak,
-           "crest_factor": peak / rms if rms > 0 else None,
-           "kurtosis": float(np.mean(centred ** 4) / sd ** 4) if sd > 0 else None}
-    if x.size >= 16 and sd > 0:
-        spec = np.abs(np.fft.rfft(centred * np.hanning(x.size))) ** 2
+    low, high = float(x.min()), float(x.max())
+    peak = max(abs(low), abs(high))
+    if low == high:
+        return {"samples": int(x.size), "duration_s": x.size / rate, "mean": low, "std": 0.0, "rms": peak,
+                "min": low, "max": high, "peak_abs": peak, "crest_factor": 1.0 if peak else None,
+                "kurtosis": None}
+    # A power-of-two scale preserves adjacent values and lifts even a
+    # subnormal peak before squaring. Form ratios before restoring units.
+    scaled_peak, exponent = math.frexp(peak)
+    centred = np.ldexp(x, -exponent, dtype=np.float64)
+    rms = math.sqrt(float(np.mean(centred * centred)))
+    # Subtract a nearby reference before averaging a large DC baseline.
+    # For signals crossing zero, keep zero as the reference.
+    reference = float(centred[0]) if low > 0 or high < 0 else 0.0
+    centred -= reference
+    shift = float(centred.mean())
+    centred -= shift
+    squares = centred * centred
+    variance = float(squares.mean())
+    sd = math.ldexp(math.sqrt(variance), exponent)
+    kurtosis = float(np.mean(squares * squares)) / (variance * variance) if variance else None
+    del squares
+    out = {"samples": int(x.size), "duration_s": x.size / rate, "mean": math.ldexp(reference + shift, exponent),
+           "std": sd, "rms": math.ldexp(rms, exponent), "min": low, "max": high, "peak_abs": peak,
+           "crest_factor": scaled_peak / rms if rms else None, "kurtosis": kurtosis}
+    if x.size >= 16 and variance:
+        centred *= np.hanning(x.size)
+        centred[0] = centred[-1] = 0.0  # exact Hann endpoints, even if cos rounded
+        spec = np.abs(np.fft.rfft(centred)) ** 2
         freqs = np.fft.rfftfreq(x.size, 1.0 / rate)
         f, p = freqs[1:], spec[1:]                    # without DC
         total = p.sum()
+        if total == 0:
+            # A nonconstant signal can have all its variation at the two
+            # zero-weight endpoints. No spectral fractions are defined.
+            return out
         sel = f >= min_hz
         if sel.any() and p[sel].sum() > 0:
             out["dominant_frequency_hz"] = float(f[sel][np.argmax(p[sel])])
@@ -857,8 +880,12 @@ def trend(collection: str, metadata_filter: str, start_utc: str = "", end_utc: s
             cols["start_sample"].append(s0)
             for k in ("rms", "std", "peak_abs", "crest_factor", "kurtosis"):
                 cols[k].append(sig(st.get(k)))
-            for k, v in st.get("band_power", {}).items():
-                band_cols.setdefault(k, []).append(sig(v))
+            # Missing spectra must leave blanks at the original points.
+            power = st.get("band_power", {})
+            if power and not band_cols:
+                band_cols = {k: [None] * (len(cols["rms"]) - 1) for k in power}
+            for k, column in band_cols.items():
+                column.append(sig(power.get(k)))
     base_n = max(3, int(len(points) * baseline_fraction))
     changes = {}
     for name, vals in [(k, cols[k]) for k in ("rms", "kurtosis", "crest_factor")] + list(band_cols.items()):
@@ -1490,6 +1517,18 @@ def describe_interval(collection: str, recording_id: str, start_sample: int, end
             **stats(x, rec["rate"], parse_bands(bands, rec["rate"]), max(0.0, min_frequency_hz))}
 
 
+def _band_rms(row):
+    """Keep amplitudes until the last step. Their squares can round to zero."""
+    return {k: row["std"] * math.sqrt(f) for k, f in row["band_energy_fraction"].items()}
+
+
+def _median_rms(values):
+    """Square root of the median power, including even window counts."""
+    values = sorted(values)
+    a, b = values[(len(values) - 1) // 2], values[len(values) // 2]
+    return b * math.sqrt((1 + (a / b) ** 2) / 2) if b else 0.0
+
+
 def background(x_before, x_after, n, rate, edges):
     """Median band power and variance over non-overlapping windows of n samples cut from the stretches before
     and after an interval: a background level that a single event in the stretch does not move much."""
@@ -1501,10 +1540,10 @@ def background(x_before, x_after, n, rate, edges):
                 rows.append(st)
     if len(rows) < 3:
         raise ValueError("too little data around the interval for a background estimate; give a reference")
-    keys = rows[0]["band_power"].keys()
-    return {"std": float(np.sqrt(np.median([r["std"] ** 2 for r in rows]))),
-            "band_power": {k: float(np.median([r["band_power"][k] for r in rows])) for k in keys},
-            "windows": len(rows)}
+    bands = [_band_rms(row) for row in rows]
+    levels = {k: _median_rms(b[k] for b in bands) for k in bands[0]}
+    return {"std": _median_rms(row["std"] for row in rows), "band_rms": levels,
+            "band_power": {k: v * v for k, v in levels.items()}, "windows": len(rows)}
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -1553,23 +1592,29 @@ def compare_intervals(collection: str, recording_id: str, start_sample: int, end
                         "from_sample": lo, "to_sample": hi, "from_utc": at(start_time(rec["metadata"]), rate, lo),
                         "to_utc": at(start_time(rec["metadata"]), rate, hi)}
     if "band_power" not in sx or "band_power" not in sy:
-        raise ValueError("both intervals need at least 16 samples and some variation")
+        raise ValueError("both intervals need at least 16 samples and nonzero spectral energy after windowing")
 
     def db(a, b):
-        return None if a <= 0 or b <= 0 else round(10 * math.log10(a / b), 2)
+        return None if a <= 0 or b <= 0 else round(20 * (math.log10(a) - math.log10(b)), 2)
 
-    excess = {k: max(0.0, sx["band_power"][k] - sy["band_power"][k]) for k in sx["band_power"]}
+    signal = _band_rms(sx)
+    reference = _band_rms(sy) if explicit else sy["band_rms"]
+    # Form excess fractions at a common scale. Only the absolute powers
+    # are limited by the representable range of squared physical units.
+    scale = max(max(signal.values()), max(reference.values())) or 1.0
+    excess = {k: max(0.0, (v / scale) ** 2 - (reference[k] / scale) ** 2) for k, v in signal.items()}
     total = sum(excess.values())
     per_band = {k: {"power": sx["band_power"][k], "reference_power": sy["band_power"][k],
-                    "ratio_db": db(sx["band_power"][k], sy["band_power"][k]), "excess_power": excess[k],
-                    "excess_fraction": excess[k] / total if total > 0 else 0.0} for k in sx["band_power"]}
+                    "ratio_db": db(signal[k], reference[k]),
+                    "excess_power": max(0.0, sx["band_power"][k] - sy["band_power"][k]),
+                    "excess_fraction": excess[k] / total if total > 0 else 0.0} for k in signal}
     keep = ("std", "rms", "peak_abs", "crest_factor", "kurtosis", "spectral_centroid_hz")
     out = {"collection": collection, "unit": rec["unit"], "sample_rate_hz": rate,
            "interval": {"recording_id": recording_id, "start_sample": start_sample, "end_sample": end_sample,
                         "start_utc": at(start_time(rec["metadata"]), rate, start_sample),
                         **{k: sx.get(k) for k in keep}},
            "reference": {**ref_desc, **{k: sy.get(k) for k in keep if k in sy}},
-           "power_ratio_db": db(sx["std"] ** 2, sy["std"] ** 2), "bands": per_band}
+           "power_ratio_db": db(sx["std"], sy["std"]), "bands": per_band}
     if warnings:
         out["warnings"] = warnings
     return out
@@ -1616,13 +1661,17 @@ def envelope_spectrum(collection: str, recording_id: str, start_sample: int, end
         (lo, hi), = parse_bands(band, rate)
     else:
         st = stats(x, rate)
-        cands = [(k, v) for k, v in st.get("band_power", {}).items() if float(k.split("-")[0]) >= rate / 20]
+        # Fractions preserve the ordering even when every power rounds to zero.
+        cands = [(k, v) for k, v in st.get("band_energy_fraction", {}).items() if float(k.split("-")[0]) >= rate / 20]
         if not cands:
             raise ValueError("no band above a tenth of Nyquist; give band")
         k = max(cands, key=lambda kv: kv[1])[0]
         lo, hi = (float(v) for v in k.replace(" Hz", "").split("-"))
         hi = min(hi, rate / 2 * 0.98)
-    env = envelope(x, rate, lo, hi)
+    # Only levels relative to the median are reported. Work at a common
+    # scale so the log floor cannot swamp a small but representable trace.
+    _, exponent = math.frexp(float(np.max(np.abs(x))))
+    env = envelope(np.ldexp(x, -exponent), rate, lo, hi)
     spec = np.abs(np.fft.rfft(env * np.hanning(env.size))) / env.size
     freqs = np.fft.rfftfreq(env.size, 1.0 / rate)
     res = float(freqs[1])
