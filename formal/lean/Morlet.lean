@@ -8,6 +8,7 @@ import Morlet.Binary64Check
 import Morlet.FftDft
 import Morlet.FftError
 import Morlet.FftRounding
+import Morlet.WelchError
 import Morlet.Bitstream
 import Morlet.BitWriter
 import Morlet.Middle
