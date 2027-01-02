@@ -136,9 +136,14 @@ def verification(rows, probes):
         return None, "summary does not match the recording rows"
     # This soak appends throughout the week without expiring data. A
     # self-consistent partial verification can still be too small.
+    # A failed round (e.g. during D2) has no archive observation.
+    observed = [r for r in probes if "error" not in r or "recordings" in r or "stored_samples" in r]
+    if not observed or any(not count(r.get("recordings")) or not count(r.get("stored_samples"))
+                           for r in observed):
+        return None, "missing or invalid archive counts in probe output"
     if not expected["samples"] or not expected["chunks"] or any(
-            r.get("recordings", 0) > expected["recordings"] or r.get("stored_samples", 0) > expected["samples"]
-            for r in probes):
+            r["recordings"] > expected["recordings"] or r["stored_samples"] > expected["samples"]
+            for r in observed):
         return None, "verification does not cover the observed archive"
     return True, summary
 
@@ -228,6 +233,8 @@ def analyze(a) -> dict:
         V.add("H1", "verify_fdsn: 0 samples differ from the archive", None, "report not given")
     if a.morlet_verify:
         ok, info = verification(lines(Path(a.morlet_verify)), probe)
+        if ok and malformed["probe"]:
+            ok, info = None, "unparsable probe output"
         V.add("H1", "morlet_verify at the end: 0 problems", ok if complete or ok is False else None, info)
     else:
         V.add("H1", "morlet_verify at the end: 0 problems", None, "output not given")
@@ -260,7 +267,8 @@ def analyze(a) -> dict:
             seen.add(c)
             # StartedAt records only the last restart. A counter jump of
             # two or more cannot be explained by one scheduled event.
-            delta = st["restarts"] - restarts.get(c, 0)
+            # Docker counts include restarts before the first observation.
+            delta = st["restarts"] - restarts.get(c, st["restarts"])
             restarts[c] = st["restarts"]
             if (c in prev and s != prev[c]) or delta > 0:
                 starts.setdefault(c, []).append(r["at"])
@@ -412,9 +420,10 @@ def analyze(a) -> dict:
     V.add("H5", "collector backlog never above 10,000 packets",
           False if backlog and mx[0] > 10000 else (True if observed else None),
           {"max_packets": mx[0], "at": iso(mx[1]), "snapshots": len(backlog)})
-    pr = [r for r in probe if "stored_samples" in r]
+    pr = [r for r in probe if count(r.get("stored_samples"))]
     ok, info = end_coverage(lines(Path(a.coverage_end)) if a.coverage_end else [], t1)
-    V.add("H5", "at the end, >= 99% of samples older than 1 h searchable", ok if complete else None, info)
+    V.add("H5", "at the end, >= 99% of samples older than 1 h searchable",
+          ok if complete or ok is False else None, info)
     if len(pr) >= 2:
         span = pr[-1]["at"] - pr[0]["at"]
         rate = (pr[-1]["stored_samples"] - pr[0]["stored_samples"]) / span if span > 0 else None

@@ -5,7 +5,10 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-import analyze
+if __package__:
+    from . import analyze
+else:
+    import analyze
 
 
 class Evidence(unittest.TestCase):
@@ -51,7 +54,48 @@ class Evidence(unittest.TestCase):
         self.write("verify", dict(self.detail, samples=50), {"summary": dict(self.summary, samples=50)})
         self.check("morlet_verify", "PENDING")
 
+    def test_verify_checks_each_summary_total(self):
+        for key in ("recordings", "chunks", "samples"):
+            with self.subTest(key=key):
+                summary = dict(self.summary)
+                summary[key] += 1
+                self.write("verify", self.detail, {"summary": summary})
+                self.check("morlet_verify", "PENDING")
+
+    def test_verify_requires_observed_archive_counts(self):
+        self.write("verify", self.detail, {"summary": self.summary})
+        self.write("host.jsonl", dict(at=self.last["at"], state=self.state))
+        outage = dict(at=900, error="database unavailable")
+        self.write("probe.jsonl")
+        self.check("morlet_verify", "PENDING")
+        self.write("probe.jsonl", outage)
+        self.check("morlet_verify", "PENDING")
+        self.write("probe.jsonl", outage, self.last)
+        self.check("morlet_verify", "PASS")
+        self.write("probe.jsonl", None, self.last)
+        self.check("morlet_verify", "PENDING")
+        self.write("probe.jsonl", dict(self.last, recordings=2))
+        self.check("morlet_verify", "PENDING")
+
+    def test_verify_rejects_partial_or_malformed_probe_counts(self):
+        self.write("verify", self.detail, {"summary": self.summary})
+        for key in ("recordings", "stored_samples"):
+            for value in (None, -1, True, 1.5, "1", "missing"):
+                with self.subTest(key=key, value=value):
+                    earlier = dict(self.last, at=900, coverage={"searchable": 1})
+                    if value == "missing":
+                        del earlier[key]
+                    else:
+                        earlier[key] = value
+                    self.write("probe.jsonl", earlier, self.last)
+                    self.check("morlet_verify", "PENDING")
+
+        # A missing recording count does not invalidate a measured sample shortfall.
+        self.write("probe.jsonl", dict(at=0, stored_samples=0), self.last)
+        self.check("stored >= 97%", "FAIL")
+
     def test_verify_problems_survive_truncation(self):
+        self.write("probe.jsonl")
         self.write("verify", dict(self.detail, problems=["missing chunk"]))
         self.check("morlet_verify", "FAIL")
         self.write("verify", {"summary": dict(self.summary, recordings_with_problems=1)})
@@ -71,6 +115,19 @@ class Evidence(unittest.TestCase):
         self.check("no container restart", "PENDING")
         partial["/soak-s2-probe-1"] = {"oom": True}
         self.write("host.jsonl", *earlier, dict(last, state=partial))
+        self.check("no container restart", "FAIL")
+
+    def test_restart_counts_use_per_container_baselines(self):
+        for i, state in enumerate(self.state.values(), start=1):
+            state["restarts"] = i
+        week = [dict(at=t, state=self.state) for t in range(0, self.end, 900)]
+        self.write("host.jsonl", *week)
+        self.check("no container restart", "PASS")
+        final = self.state.copy()
+        name = "/soak-s2-db-1"
+        final[name] = dict(final[name], restarts=final[name]["restarts"] + 1)
+        week[-1]["state"] = final
+        self.write("host.jsonl", *week)
         self.check("no container restart", "FAIL")
 
     def test_one_scheduled_restart_cannot_explain_two(self):
@@ -113,6 +170,13 @@ class Evidence(unittest.TestCase):
         self.check("collector backlog", "PENDING")
         self.write("host.jsonl", dict(at=0, collector={"backlog": 10001}), None)
         self.check("collector backlog", "FAIL")
+
+    def test_incomplete_week_preserves_observed_coverage_failure(self):
+        self.write("probe.jsonl")
+        self.write("end", self.coverage)
+        self.check("at the end", "PENDING")
+        self.write("end", dict(self.coverage, coverage_older={"searchable": 29_699_999, "not_indexed": 300_001}))
+        self.check("at the end", "FAIL")
 
     def test_coverage_threshold_and_end_time_are_inclusive(self):
         self.write("end", dict(self.coverage, at=self.end + 1800))
