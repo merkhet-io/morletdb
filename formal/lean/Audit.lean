@@ -83,6 +83,7 @@ run_cmd do
     `Morlet.FftError.fft_error_dft,
     `Morlet.FftError.inverse_scale_error,
     `Morlet.FftError.ifft_error_dft,
+    `Morlet.FftError.binary64_error_constants,
     `Morlet.Bitstream.get_put,
     `Morlet.Bitstream.getUnary_unary,
     `Morlet.Bitstream.getRice_rice,

@@ -613,6 +613,23 @@ theorem inverse_scale_error {fl : K → K} {u η r c N E M : K} (hfl : RoundMode
 
 end Whole
 
+/-- The constants used by the Rust double-double test satisfy the two coefficient inequalities of `errB_le`
+for every exponent from 0 to 17, and the final absolute rounding term fits in one subnormal unit.
+The exact rational `L` is the binary64 value with bits `0x3cc8_d413_ccd0_0053` (exponent −51).
+This checks the numerical inequalities only. Rounding and twiddle accuracy remain premises. -/
+theorem binary64_error_constants :
+    let u : Rat := 1 / 2^53
+    let η : Rat := 1 / 2^1075
+    let r : Rat := 14142135623731 / 10^13
+    let τ : Rat := 1 / 2^50
+    let L : Rat := 0x18d413ccd00053 / 2^103
+    let H : Rat := 1 / 2^1073
+    0 ≤ u ∧ 0 ≤ η ∧ 0 ≤ r ∧ 2 ≤ r * r ∧ r * η ≤ 1 / 2^1074 ∧
+    0 ≤ τ ∧ 0 ≤ L ∧ 0 ≤ H ∧ ∀ m : Fin 18,
+      (cA u r τ - 2) * (m.val : Rat) * L + cB u r τ ≤ 2 * L ∧
+      (cA u r τ - 2) * (m.val : Rat) * H + cC u η r ≤ 2 * H := by
+  decide +kernel
+
 /-! ## The hypotheses can hold
 
 Over `Rat`, exact arithmetic is a rounding model with `u = η = 0`, and `(1, 0)` is a twiddle of modulus one, so
