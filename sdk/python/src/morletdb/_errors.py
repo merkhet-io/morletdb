@@ -17,6 +17,10 @@ class ConflictError(MorletError):
     """Samples differ from those already stored at the same offsets (a conflicting replay)."""
 
 
+class SearchIncompleteError(MorletError):
+    """Cannot confirm a complete search grid. An append_searchable call rolls back its own changes."""
+
+
 class UnsupportedError(MorletError):
     """The connected server's pg_morlet version does not provide the operation."""
 

@@ -22,17 +22,18 @@ What is modelled and what is a parameter:
   meeting `Enc.Ok`, so it covers whatever the search in `encode_body` picks. The search and the grid fit are not
   modelled.
 
-Versions 5 and 6 and the version dispatch are #751 steps 3–5; `decode` here returns `none` for them, which is not a
-claim about Rust (Rust decodes them). -/
+Versions 5 and 6 are modelled in `Morlet/ChunkV5.lean` and `Morlet/ChunkV6.lean`; the version dispatch is #751
+step 5. `decode` here returns `none` for them, which is not a claim about Rust (Rust decodes them). -/
 namespace Morlet.Chunk
 open Morlet.Bitstream Morlet.BitWriter Morlet.Codec
 
 /-! ## Fixed predictors and integer streams -/
 
 /-- `predict(x, i, order)`, newest value first: the order used is `min(order, i)`, with `i` the number of earlier
-values. Signed 64-bit wrapping arithmetic is `BitVec 64` arithmetic. -/
+values (`(h.take order).length`, which is that minimum without walking the whole history). Signed 64-bit wrapping
+arithmetic is `BitVec 64` arithmetic. -/
 def fixedPredict (order : Nat) (h : List Word) : Word :=
-  match min order h.length, h with
+  match (h.take order).length, h with
   | 0, _ => 0
   | 1, a :: _ => a
   | 2, a :: b :: _ => a * 2 - b
