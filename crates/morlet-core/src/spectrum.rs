@@ -401,6 +401,17 @@ impl Power {
     }
 }
 
+// Leave the largest downward step for last. A nonzero binary64 result
+// then has a normal intermediate (at least 2^-75 before the final 2^-1000
+// factor), so restoring units cannot round twice in the subnormal range.
+fn restore_rate_scale(x: f64, shift: i32) -> f64 {
+    if shift < -1000 {
+        scale2(scale2(x, shift + 1000), -1000)
+    } else {
+        scale2(x, shift)
+    }
+}
+
 // Rounding in the FFT and window gain can carry a full-scale peak just
 // over MAX. Only handle the roundoff neighborhood of the top finite value.
 // Genuinely out-of-range values and densities keep their normal IEEE result.
@@ -533,6 +544,11 @@ impl Accumulator {
         let s1: f64 = self.window.iter().sum();
         let s2: f64 = self.window.iter().map(|w| w * w).sum();
         let m = self.segments.max(1) as f64;
+        // The shifted rate is rate * 2^rate_shift. Undo its exponent together
+        // with each bin's power shift so neither the denominator nor the
+        // quotient can overflow before they cancel (#800).
+        let rate_shift = shift_for(rate);
+        let rate = scale2(rate, rate_shift);
         (0..=n / 2)
             .map(|k| {
                 let Power { sum, shift } = self.power[k];
@@ -546,9 +562,10 @@ impl Accumulator {
                         p.sqrt() / s1 * if edge { 1.0 } else { std::f64::consts::SQRT_2 },
                         shift,
                     ),
-                    Scaling::Psd => {
-                        scale2(p / (rate * s2) * if edge { 1.0 } else { 2.0 }, -2 * shift)
-                    }
+                    Scaling::Psd => restore_rate_scale(
+                        p / (rate * s2) * if edge { 1.0 } else { 2.0 },
+                        rate_shift - 2 * shift,
+                    ),
                 }
             })
             .collect()
@@ -561,7 +578,8 @@ impl Accumulator {
     pub fn enbw_hz(&self, rate: f64) -> f64 {
         let s1: f64 = self.window.iter().sum();
         let s2: f64 = self.window.iter().map(|w| w * w).sum();
-        rate * s2 / (s1 * s1)
+        let shift = shift_for(rate);
+        restore_rate_scale(scale2(rate, shift) * s2 / (s1 * s1), -shift)
     }
 }
 
@@ -1625,6 +1643,76 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    // Rectangular window, n=16. DC and Nyquist have power density 16 A² / rate,
+    // a cosine at n/4 has 8 A² / rate, and the bandwidth is rate / 16.
+    fn rectangular_psd(x: &[f64], rate: f64) -> Spectrum {
+        spectrum(
+            x,
+            rate,
+            Params {
+                segment: 16,
+                overlap: 0.0,
+                window: Window::Rectangular,
+                scaling: Scaling::Psd,
+                detrend: Detrend::None,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn psd_combines_rate_and_signal_exponents_before_restoring_units() {
+        let huge = 2f64.powi(1020);
+        let tiny = f64::from_bits(1);
+        for (rate, a, edge, middle) in [
+            (huge, 1., 2f64.powi(-1016), 2f64.powi(-1017)),
+            (huge, 2f64.powi(500), 2f64.powi(-16), 2f64.powi(-17)),
+            (f64::MIN_POSITIVE, 2f64.powi(-512), 4., 2.),
+            (tiny, 2f64.powi(-539), 1., 0.5),
+            (huge, 2f64.powi(-29), tiny, 0.),
+            (tiny, 1., f64::INFINITY, f64::INFINITY),
+        ] {
+            for (pattern, bin, expected) in [
+                ([a; 4], 0, edge),
+                ([a, -a, a, -a], 8, edge),
+                ([a, 0., -a, 0.], 4, middle),
+                ([0.; 4], 0, 0.),
+            ] {
+                let out = rectangular_psd(&pattern.repeat(4), rate);
+                for (k, got) in out.values.iter().enumerate() {
+                    let want: f64 = if k == bin { expected } else { 0. };
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "rate={rate:e} signal={pattern:?} k={k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn enbw_keeps_representable_extreme_rates() {
+        for rate in [
+            2f64.powi(1020),
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+        ] {
+            let out = rectangular_psd(&[1.; 16], rate);
+            assert_eq!(out.enbw_hz.to_bits(), (rate / 16.).to_bits());
+        }
+    }
+
+    #[test]
+    fn psd_rounds_into_the_subnormal_range_once() {
+        // DC in units of 2^-1074 is 20547809² / 2^48, just below 1.5.
+        // Rounding 20 binary places early would make this a tie and return 2 units.
+        let a = 20_547_809.0 * 2f64.powi(-53);
+        let out = rectangular_psd(&[a; 16], 2f64.powi(1020));
+        assert_eq!(out.values[0].to_bits(), 1);
     }
 
     #[test]
