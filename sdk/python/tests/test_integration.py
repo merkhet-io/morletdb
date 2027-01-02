@@ -7,9 +7,11 @@ Every test works in its own schema, dropped afterwards.
 """
 import os
 import threading
+import time
 import json
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -475,6 +477,176 @@ class Contract(unittest.TestCase):
         self.assertTrue(all(m.ref.recording_id == "early" and m.ref.end_sample <= 24000 for m in early.matches))
         with self.assertRaises(InvalidInputError):
             self.db.search(self.coll, "late", 14000, time_from=datetime(2026, 1, 1))
+
+
+@unittest.skipUnless(DSN, "set MORLET_SDK_TEST_DSN to run integration tests")
+class SearchableAppend(unittest.TestCase):
+    def setUp(self):
+        self.schema = "fresh_" + uuid.uuid4().hex[:12]
+        self.coll = f"{self.schema}.measurements"
+        self.conn = psycopg.connect(DSN)
+        self.addCleanup(self.conn.close)
+        self.conn.execute("CREATE EXTENSION IF NOT EXISTS pg_morlet")
+        self.conn.execute(f"CREATE SCHEMA {self.schema}")
+        self.db = morletdb.Client(self.conn)
+        self.db.create_collection(self.coll)
+        self.x = np.sin(np.arange(16_384) * 0.1729)
+        self.db.ingest(self.coll, "r", self.x[:256], sample_rate_hz=4096,
+                       channel="vibration", unit="V", search_window=None)
+        self.conn.commit()
+
+    def tearDown(self):
+        self.conn.rollback()
+        self.conn.execute(f"DROP SCHEMA {self.schema} CASCADE")
+        self.conn.commit()
+
+    def progress(self, db=None):
+        return (db or self.db).search_progress(self.coll, "r", window=512)
+
+    def test_partial_tail_replay_and_conflict_preserve_outer_transaction(self):
+        p = self.progress()
+        self.assertEqual((p.received_samples, p.expected_windows, p.probe_windows), (256, 0, None))
+        self.assertTrue(p.complete)
+        p = self.db.append_searchable(self.coll, "r", 256, self.x[256:1023], window=512)
+        self.assertEqual((p.received_samples, p.expected_windows, p.envelope_windows), (1023, 2, 2))
+        self.assertTrue(p.complete)
+        self.assertEqual(self.db.append_searchable(self.coll, "r", 256, self.x[256:1023], window=512), p)
+        with self.assertRaises(morletdb.ConflictError):
+            self.db.append_searchable(self.coll, "r", 256, -self.x[256:1023], window=512)
+        self.assertEqual(self.progress(), p)
+        self.conn.rollback()
+        self.assertEqual(self.progress().received_samples, 256)
+
+    def test_idle_caller_controls_commit_and_rollback(self):
+        with morletdb.Client.connect(DSN, autocommit=True) as reader:
+            p = self.db.append_searchable(self.coll, "r", 256, self.x[256:1024], window=512)
+            self.assertEqual(self.progress(reader).received_samples, 256)
+            self.conn.rollback()
+            self.assertEqual(self.progress().received_samples, 256)
+            self.db.append_searchable(self.coll, "r", 256, self.x[256:1024], window=512)
+            self.conn.commit()
+            self.assertEqual(self.progress(reader), p)
+
+    def test_failed_call_leaves_idle_connection_idle(self):
+        for start, samples in ((-1, self.x), (256, []), (256, [np.nan])):
+            with self.subTest(start=start, n=len(samples)):
+                with self.assertRaises(morletdb.InvalidInputError):
+                    self.db.append_searchable(self.coll, "r", start, samples, window=512)
+                self.assertEqual(self.conn.info.transaction_status, psycopg.pq.TransactionStatus.IDLE)
+        with self.assertRaises(morletdb.SearchIncompleteError):
+            self.db.append_searchable(self.coll, "r", 256, self.x[256:], window=512, max_windows=1)
+        self.assertEqual(self.conn.info.transaction_status, psycopg.pq.TransactionStatus.IDLE)
+        self.assertEqual(self.progress().received_samples, 256)
+
+    def test_limit_rolls_back_every_chunk_in_autocommit(self):
+        self.conn.autocommit = True
+        before = self.progress()
+        with self.assertRaises(morletdb.SearchIncompleteError):
+            self.db.append_searchable(self.coll, "r", 256, self.x[256:], window=512, max_windows=1)
+        self.assertEqual(self.progress(), before)
+        self.assertTrue(self.conn.autocommit)
+        after = self.db.append_searchable(self.coll, "r", 256, self.x[256:], window=512)
+        with morletdb.Client.connect(DSN) as reader:
+            self.assertEqual(self.progress(reader), after)
+            self.assertEqual(after.envelope_windows, 63)
+
+    def test_interrupted_backfill_resume_and_interior_gap(self):
+        self.db.append(self.coll, "r", 256, self.x[256:2048])
+        self.assertFalse(self.progress().complete)
+        self.conn.execute("SELECT morlet_build_envelopes(%s::regclass,'r',512,256,2)", (self.coll,))
+        self.conn.commit()
+        self.assertEqual(self.progress().envelope_windows, 2)
+        with self.assertRaises(morletdb.SearchIncompleteError):
+            self.db.append_searchable(self.coll, "r", 2048, self.x[2048:2304], window=512, max_windows=5)
+        self.assertEqual(self.progress().envelope_windows, 2)
+        p = self.db.append_searchable(self.coll, "r", 2048, self.x[2048:2304], window=512, max_windows=6)
+        self.assertEqual((p.expected_windows, p.envelope_windows), (8, 8))
+        self.assertEqual(self.db.search_progress(self.coll, "r", window=1024).envelope_windows, 0)
+        # A coarser stride can have all its starts present on the wrong grid.
+        wrong = self.db.search_progress(self.coll, "r", window=512, stride=512)
+        self.assertEqual(wrong.envelope_windows, wrong.expected_windows)
+        self.assertEqual(wrong.off_grid_windows, 4)
+        self.assertFalse(wrong.complete)
+        self.conn.execute(f"DELETE FROM {self.coll}_envelopes WHERE start_sample=768")
+        self.assertFalse(self.progress().complete)
+        with self.assertRaises(morletdb.SearchIncompleteError):
+            self.db.append_searchable(self.coll, "r", 2304, self.x[2304:2560], window=512)
+        self.assertEqual(self.progress().received_samples, 2304)
+
+    def test_builder_interruption_cannot_publish_half_an_append(self):
+        # Interrupt the builder after the second start. The earlier caller
+        # append and the trigger must both survive the helper's rollback.
+        self.db.append(self.coll, "r", 256, self.x[256:512])
+        self.conn.execute(f"""
+            CREATE FUNCTION {self.schema}.interrupt_build() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'interrupted envelope build' USING ERRCODE = '57014';
+            END $$;
+            CREATE TRIGGER interrupt_build AFTER INSERT ON {self.coll}_envelopes
+              FOR EACH ROW WHEN (new.start_sample = 256)
+              EXECUTE FUNCTION {self.schema}.interrupt_build()
+        """)
+        before = self.progress()
+        with self.assertRaisesRegex(morletdb.DatabaseError, "interrupted envelope build"):
+            self.db.append_searchable(self.coll, "r", 512, self.x[512:1024], window=512)
+        self.assertEqual(self.progress(), before)
+        self.conn.execute(f"DROP TRIGGER interrupt_build ON {self.coll}_envelopes")
+        self.assertTrue(self.db.append_searchable(self.coll, "r", 512, self.x[512:1024], window=512).complete)
+
+    def test_raw_only_collection_stays_raw(self):
+        raw = f"{self.schema}.raw"
+        self.db.create_collection(raw, searchable=False)
+        self.db.ingest(raw, "r", self.x[:256], sample_rate_hz=4096,
+                       channel="vibration", unit="V", search_window=None)
+        with self.assertRaisesRegex(morletdb.DatabaseError, "envelopes are not enabled"):
+            self.db.append_searchable(raw, "r", 256, self.x[256:1024], window=512)
+        self.assertEqual(self.db.append(raw, "r", 256, -self.x[256:1024]), 1024)
+
+    def test_missing_probe_rolls_back_when_probes_are_enabled(self):
+        # The SDK CI also runs without the optional extension. Always
+        # exercise the disabled case and run the real probe path when present.
+        self.assertIsNone(self.progress().probe_windows)
+        if self.conn.execute("SELECT EXISTS (SELECT FROM pg_extension WHERE extname='vector')").fetchone()[0]:
+            self.conn.execute("SELECT morlet_enable_envelope_probes(%s::regclass,512)", (self.coll,))
+            p = self.db.append_searchable(self.coll, "r", 256, self.x[256:1024], window=512)
+            self.assertEqual(p.probe_windows, 3)
+            self.conn.execute(f"DELETE FROM {self.coll}_probes_512 WHERE start_sample=256")
+            self.assertFalse(self.progress().complete)
+            with self.assertRaises(morletdb.SearchIncompleteError):
+                self.db.append_searchable(self.coll, "r", 1024, self.x[1024:1280], window=512)
+            self.assertEqual(self.progress().received_samples, 1024)
+
+    def test_concurrent_identical_retry_waits_for_commit(self):
+        def retry(other):
+            return other.append_searchable(self.coll, "r", 256, self.x[256:1024], window=512)
+
+        with morletdb.Client.connect(DSN, autocommit=True) as other, ThreadPoolExecutor(1) as pool:
+            other.connection.execute("SET lock_timeout='10s'")
+            first = retry(self.db)
+            second = pool.submit(retry, other)
+            blocked = False
+            try:
+                limit = time.monotonic() + 5
+                while not second.done() and time.monotonic() < limit:
+                    blockers = self.conn.execute("SELECT pg_blocking_pids(%s)",
+                                                 (other.connection.info.backend_pid,)).fetchone()[0]
+                    if self.conn.info.backend_pid in blockers:
+                        blocked = True
+                        break
+                    time.sleep(0.01)
+            finally:
+                self.conn.commit()
+            self.assertEqual(second.result(timeout=12), first)
+            self.assertTrue(blocked)
+            self.assertEqual(self.progress(), first)
+
+    def test_bad_spec_or_missing_recording(self):
+        for kwargs in ({"window": 511}, {"stride": 0}, {"stride": 1.5}, {"max_windows": 0}):
+            with self.assertRaises(morletdb.InvalidInputError):
+                self.db.append_searchable(self.coll, "r", 256, self.x[256:1024], **kwargs)
+        self.assertEqual(self.progress().received_samples, 256)
+        with self.assertRaises(morletdb.NotFoundError):
+            self.db.search_progress(self.coll, "missing")
 
 
 if __name__ == "__main__":

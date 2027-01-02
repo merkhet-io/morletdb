@@ -981,13 +981,16 @@ fn morlet_band_rms_raw(
     }
     let pairs: Vec<(f64, f64)> = flat.chunks_exact(2).map(|p| (p[0], p[1])).collect();
     let params = spectral_params(segment, overlap, window, "psd", detrend);
-    let s = morlet_core::spectrum::spectrum(&spectral_samples(samples), sample_rate_hz, params)
-        .unwrap_or_else(|e| pgrx::error!("{}", e));
-    morlet_core::spectrum::band_rms(&s, &pairs)
-        .unwrap_or_else(|e| pgrx::error!("{}", e))
-        .into_iter()
-        .map(|v| v.is_finite().then_some(v))
-        .collect()
+    morlet_core::spectrum::band_rms_from_samples(
+        &spectral_samples(samples),
+        sample_rate_hz,
+        params,
+        &pairs,
+    )
+    .unwrap_or_else(|e| pgrx::error!("{}", e))
+    .into_iter()
+    .map(|v| v.is_finite().then_some(v))
+    .collect()
 }
 
 fn capture_value(v: &serde_json::Value) -> Result<morlet_core::capture::Value, String> {
@@ -3992,6 +3995,24 @@ END $$"#).unwrap();
             SELECT morlet_append_chunk('precision_test','r',8192,ARRAY[100000000.,100000000.00000001]::float8[]);
         "#).unwrap();
         assert_eq!(Spi::get_one::<bool>("SELECT skewness=0 AND kurtosis=1 AND abs(rms-1e8)<1e-7 AND abs(crest_factor-1)<1e-14 FROM morlet_interval_indicators('precision_test','r',8192,8194)").unwrap(),Some(true));
+        // A 1e-200 cosine has an unrepresentable PSD but a representable
+        // RMS. Integrate the three Hann bins and keep empty bands distinct.
+        assert_eq!(
+            Spi::get_one::<bool>(
+                r#"
+            SELECT abs(band_rms[1] / 1e-200::float8 - 1/sqrt(2)) < 1e-11
+               AND band_rms[2] IS NULL
+            FROM morlet_interval_indicators('precision_test','r',4096,8192,
+                 ARRAY[[127,130],[130.1,130.9]]::float8[],4096)
+        "#
+            )
+            .unwrap(),
+            Some(true)
+        );
+        // Minimum positive subnormal followed by zero (little endian).
+        assert_eq!(Spi::get_one::<bool>(r#"
+            SELECT abs((morlet_indicators_raw(decode('01000000000000000000000000000000','hex')))[6] - sqrt(2)) < 1e-14
+        "#).unwrap(),Some(true));
         for f in ["morlet_spectrum", "morlet_spectrogram"] {
             let options = if f == "morlet_spectrogram" {
                 ",max_bins=>2049"
@@ -8789,13 +8810,21 @@ END $$"#).unwrap();
         let rows = || cap_text("SELECT count(*)::text FROM cap_cap_indicators");
         assert_eq!(rows(), "0");
         let first = cap_text("SELECT pg_temp.cmp(12)");
-        Spi::run("UPDATE cap_cap_indicators SET version='v1', indicators[1]=100").unwrap();
-        assert_eq!(
-            cap_text("SELECT pg_temp.cmp(12)"),
-            first,
-            "ignore stale version for query and history"
-        );
-        Spi::run("DELETE FROM cap_cap_indicators WHERE version='v1'").unwrap();
+        for old in ["v1", "v2"] {
+            Spi::run(&format!(
+                "UPDATE cap_cap_indicators SET version='{old}', indicators[1]=100"
+            ))
+            .unwrap();
+            assert_eq!(
+                cap_text("SELECT pg_temp.cmp(12)"),
+                first,
+                "ignore stale {old} for query and history"
+            );
+            Spi::run(&format!(
+                "DELETE FROM cap_cap_indicators WHERE version='{old}'"
+            ))
+            .unwrap();
+        }
         assert_eq!(rows(), "12", "the capture and its 11 predecessors");
         assert_eq!(
             cap_text("SELECT pg_temp.cmp(12)"),

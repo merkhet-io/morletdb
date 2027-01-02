@@ -5953,7 +5953,7 @@ BEGIN
   IF n IS NULL OR n=0 THEN RETURN NULL; END IF;
   cache:=public.morlet_capture_indicator_cache(collection);
   IF cache IS NOT NULL THEN
-    EXECUTE format('SELECT indicators FROM %s WHERE recording_id=$1 AND bands=$2 AND version=''v2'' AND end_sample=$3',
+    EXECUTE format('SELECT indicators FROM %s WHERE recording_id=$1 AND bands=$2 AND version=''v3'' AND end_sample=$3',
       cache) INTO v USING recording_id,key,n;
     IF v IS NOT NULL THEN RETURN v; END IF;
   END IF;
@@ -5962,7 +5962,7 @@ BEGIN
     array_fill(NULL::float8,ARRAY[coalesce(array_length(bands,1),0)]));
   IF cache IS NOT NULL AND has_table_privilege(cache,'INSERT') AND current_setting('transaction_read_only')='off' THEN
     BEGIN
-      EXECUTE format('INSERT INTO %s(recording_id,bands,version,end_sample,indicators) VALUES ($1,$2,''v2'',$3,$4)
+      EXECUTE format('INSERT INTO %s(recording_id,bands,version,end_sample,indicators) VALUES ($1,$2,''v3'',$3,$4)
         ON CONFLICT DO NOTHING',cache) USING recording_id,key,n,v;
     -- refused (privilege, row security, read-only) or the recording deleted meanwhile: keep the computed values
     EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction OR foreign_key_violation THEN NULL;
@@ -6010,7 +6010,7 @@ BEGIN
   -- The history's cached indicators in one query per role (#699); only the missing ones are computed.
   cache:=public.morlet_capture_indicator_cache(collection);
   cached:=CASE WHEN cache IS NULL THEN 'NULL::float8[]' ELSE format('(SELECT x.indicators FROM %s x
-      WHERE x.recording_id=c.recording_id AND x.bands=$3 AND x.version=''v2'' AND x.end_sample=%s)',
+      WHERE x.recording_id=c.recording_id AND x.bands=$3 AND x.version=''v3'' AND x.end_sample=%s)',
       cache,public.morlet_recording_end_sql(collection,'r.')) END;
   FOR ch IN EXECUTE format('SELECT c.role,c.recording_id FROM %s c WHERE c.acquisition_id=$1 ORDER BY c.role',
       rel.channels) USING cap.acquisition_id
