@@ -232,7 +232,7 @@ SELECT morlet_add_acquisition_context('spindle', 'shift-0412', 'ctl-001', '[
 SELECT morlet_build_acquisition_segments('spindle', 'shift-0412',
                                          ARRAY['program','block','tool'], ARRAY['part']);
 
--- One occurrence on every channel, side by side; history only from earlier parts.
+-- Compare one occurrence on every channel with segments that started earlier.
 SELECT * FROM morlet_compare_acquisition('spindle', 'shift-0412',
   '{"program":"O1234","block":"N120","tool":7}', '{"part":"SN-0042"}',
   before_only => true, score_values => ARRAY['duration_s','p75','std','crest','kurtosis']);
@@ -260,6 +260,11 @@ SELECT role, start_sample, samples FROM morlet_read_acquisition_raw('spindle', '
   segments that started earlier in absolute time (origin + offset + sample
   time).
   - The pooled spreads respect the same cutoff.
+  - A segment on another recording can start earlier and end inside the query.
+    The comparison also uses the active context and labels visible when it runs.
+    For an online replay, require history to **end by the query start** and
+    preserve the inputs visible at decision time. See the [decision snapshot
+    protocol and executable checks](../evaluation/context/AS_OF.md).
   - Recordings without an acquisition and `origin_utc` are left out of such
     history, and as a query they raise an error.
 - **Score values for level signals:** the default score set (duration, std,

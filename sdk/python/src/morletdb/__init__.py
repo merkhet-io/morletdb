@@ -10,17 +10,17 @@
 """
 from ._client import Client
 from ._local import LocalStore, open
-from ._errors import (ConflictError, DatabaseError, InvalidInputError, InvestigationLimitError, MorletError, NotFoundError,
+from ._errors import (ConflictError, DatabaseError, InvalidInputError, InvestigationLimitError, MorletError, NotFoundError, SearchIncompleteError,
                       StorageIOError, StorageReserveError, UnsupportedError)
 from ._types import (MatchContribution, MatchExplanation, CoverageRange, IncidentCandidate, IncidentResolution, InvestigationContext, InvestigationResult,
                      Evidence, EvidencePart, Interval, IntervalRef, IntervalStats, Latest, Match, NotifiedRange, Notification,
-                     OverviewBucket, Recording, SearchResult, TimeRange, TransferCheck)
+                     OverviewBucket, Recording, SearchProgress, SearchResult, TimeRange, TransferCheck)
 
 from ._evidence import EvidenceBundle, EvidenceCheck, load_evidence, verify_evidence
 
 __version__ = "0.1.0b10"
-__all__ = ["Client", "LocalStore", "open", "Recording", "Interval", "IntervalRef", "IntervalStats", "Latest", "Notification", "NotifiedRange", "OverviewBucket", "Match", "Evidence", "EvidencePart", "SearchResult", "TimeRange", "TransferCheck",
-           "MorletError", "InvalidInputError", "NotFoundError", "ConflictError", "UnsupportedError",
+__all__ = ["Client", "LocalStore", "open", "Recording", "SearchProgress", "Interval", "IntervalRef", "IntervalStats", "Latest", "Notification", "NotifiedRange", "OverviewBucket", "Match", "Evidence", "EvidencePart", "SearchResult", "TimeRange", "TransferCheck",
+           "MorletError", "InvalidInputError", "NotFoundError", "ConflictError", "SearchIncompleteError", "UnsupportedError",
            "DatabaseError", "InvestigationLimitError", "StorageReserveError", "StorageIOError", "InvestigationResult", "InvestigationContext", "CoverageRange",
            "IncidentCandidate", "IncidentResolution", "EvidenceBundle", "EvidenceCheck", "load_evidence",
            "verify_evidence", "MatchContribution", "MatchExplanation"]

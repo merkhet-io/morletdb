@@ -381,8 +381,14 @@ impl Power {
         } else {
             (scale2(re, extra), scale2(im, extra))
         };
-        let shift = shift + extra;
-        let p = a * a + b * b;
+        self.add_power(a * a + b * b, shift + extra);
+    }
+
+    // Add p × 2^(-2 shift) without materializing either unscaled square.
+    fn add_power(&mut self, p: f64, shift: i32) {
+        if p == 0. {
+            return;
+        }
         if self.sum == 0. || shift == self.shift {
             self.shift = shift;
             self.sum += p;
@@ -582,8 +588,7 @@ fn detrend_window(re: &mut [f64], window: &[f64], detrend: Detrend) {
     }
 }
 
-/// Welch spectrum of an interval.
-pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, SpectrumError> {
+fn welch(samples: &[f64], rate: f64, params: Params) -> Result<Accumulator, SpectrumError> {
     check(rate, &params, samples.len())?;
     if samples.iter().any(|v| !v.is_finite()) {
         return Err(SpectrumError::NonFinite);
@@ -593,6 +598,13 @@ pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, 
     for s in segment_starts(samples.len(), n, params.overlap) {
         acc.add(&samples[s..s + n]);
     }
+    Ok(acc)
+}
+
+/// Welch spectrum of an interval.
+pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, SpectrumError> {
+    let acc = welch(samples, rate, params)?;
+    let n = params.segment;
     Ok(Spectrum {
         sample_rate_hz: rate,
         segment: n,
@@ -789,7 +801,8 @@ pub(crate) fn moments(samples: &[f64]) -> Result<(Indicators, f64), SpectrumErro
     }
     let mean_y = (s + c) / n;
     let mean = up(base + mean_y, e);
-    let rms = up(((sq + csq) / n).sqrt(), e);
+    let scaled_rms = ((sq + csq) / n).sqrt();
+    let rms = up(scaled_rms, e);
     let (mut m2, mut c2, mut m3, mut c3, mut m4, mut c4) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for &v in samples {
         let d = (up(v, -e) - base) - mean_y;
@@ -811,7 +824,13 @@ pub(crate) fn moments(samples: &[f64]) -> Result<(Indicators, f64), SpectrumErro
             peak,
             peak_to_peak: hi - lo,
             rms,
-            crest_factor: if rms > 0.0 { peak / rms } else { f64::NAN },
+            // Both sides must be at the same scale before the final
+            // conversion to channel units rounds subnormal RMS values.
+            crest_factor: if scaled_rms > 0.0 {
+                up(peak, -e) / scaled_rms
+            } else {
+                f64::NAN
+            },
             skewness,
             kurtosis,
         },
@@ -819,8 +838,9 @@ pub(crate) fn moments(samples: &[f64]) -> Result<(Indicators, f64), SpectrumErro
     ))
 }
 
-/// RMS in frequency bands from a PSD spectrum: sqrt(sum of PSD * resolution) over the bins whose centre lies in
-/// [low, high). A band with no bin gives NaN.
+/// Integrate an existing PSD over each half-open band. A band with no
+/// bins gives NaN. For samples whose density would round to zero or
+/// infinity, use [`band_rms_from_samples`] before that information is lost.
 pub fn band_rms(psd: &Spectrum, bands: &[(f64, f64)]) -> Result<Vec<f64>, SpectrumError> {
     if psd.params.scaling != Scaling::Psd {
         return Err(SpectrumError::Name(
@@ -829,22 +849,86 @@ pub fn band_rms(psd: &Spectrum, bands: &[(f64, f64)]) -> Result<Vec<f64>, Spectr
         ));
     }
     let df = psd.resolution_hz;
+    integrate_bands(bands, df, psd.values.len(), df, |k| {
+        let v = psd.values[k];
+        let shift = shift_for(v) / 2;
+        Power {
+            sum: scale2(v, 2 * shift),
+            shift,
+        }
+    })
+}
+
+/// Welch RMS in each half-open band, using the same parameters as a PSD
+/// spectrum. Integrate the scaled powers directly. In PSD × bin width the
+/// sample rate cancels, leaving 1 / (segments × segment length × Σ w²).
+pub fn band_rms_from_samples(
+    samples: &[f64],
+    rate: f64,
+    params: Params,
+    bands: &[(f64, f64)],
+) -> Result<Vec<f64>, SpectrumError> {
+    if params.scaling != Scaling::Psd {
+        return Err(SpectrumError::Name(
+            "scaling for band RMS",
+            params.scaling.name().to_owned(),
+        ));
+    }
+    let acc = welch(samples, rate, params)?;
+    let n = params.segment;
+    let s2: f64 = acc.window.iter().map(|w| w * w).sum();
+    let weight = 1. / (acc.segments as f64 * n as f64 * s2);
+    integrate_bands(bands, rate / n as f64, acc.power.len(), weight, |k| {
+        let mut p = acc.power[k];
+        if k != 0 && k != n / 2 {
+            p.sum *= 2.;
+        }
+        p
+    })
+}
+
+fn integrate_bands(
+    bands: &[(f64, f64)],
+    df: f64,
+    bins: usize,
+    weight: f64,
+    power: impl Fn(usize) -> Power,
+) -> Result<Vec<f64>, SpectrumError> {
+    // Search on the actual bin centers. Dividing the endpoints by df and
+    // rounding can move a boundary across a bin.
+    let first = |hz: f64| {
+        let (mut lo, mut hi) = (0, bins);
+        while lo < hi {
+            let k = lo + (hi - lo) / 2;
+            if k as f64 * df < hz {
+                lo = k + 1;
+            } else {
+                hi = k;
+            }
+        }
+        lo
+    };
+    let shift = shift_for(weight) / 2;
+    let scaled_weight = scale2(weight, 2 * shift);
     bands
         .iter()
         .map(|&(lo, hi)| {
-            if !(lo.is_finite() && hi.is_finite() && lo >= 0.0 && lo < hi) {
+            if !(lo.is_finite() && hi.is_finite() && lo >= 0. && lo < hi) {
                 return Err(SpectrumError::Band);
             }
-            let mut any = false;
-            let mut sum = 0.0;
-            for (k, v) in psd.values.iter().enumerate() {
-                let f = k as f64 * df;
-                if f >= lo && f < hi {
-                    any = true;
-                    sum += v * df;
-                }
+            let range = first(lo)..first(hi);
+            if range.is_empty() {
+                return Ok(f64::NAN);
             }
-            Ok(if any { sum.sqrt() } else { f64::NAN })
+            let mut total = Power::default();
+            for k in range {
+                let p = power(k);
+                total.add_power(p.sum, p.shift);
+            }
+            Ok(restore_magnitude(
+                (total.sum * scaled_weight).sqrt(),
+                total.shift + shift,
+            ))
         })
         .collect()
 }
@@ -871,6 +955,66 @@ mod tests {
 
     fn close(a: f64, b: f64, rel: f64) -> bool {
         (a - b).abs() <= rel * b.abs().max(1e-300)
+    }
+
+    #[test]
+    fn extreme_crest_factor_uses_unrounded_rms() {
+        let tiny = f64::from_bits(1);
+        for n in [2, 9] {
+            let mut x = vec![0.; n];
+            x[0] = tiny;
+            let i = indicators(&x).unwrap();
+            assert!(close(i.crest_factor, (n as f64).sqrt(), 1e-14), "{i:?}");
+        }
+        assert!(indicators(&[0., -0.]).unwrap().crest_factor.is_nan());
+    }
+
+    #[test]
+    fn extreme_band_rms_survives_unrepresentable_psd() {
+        let mut p = params(4096, Window::Hann, Scaling::Psd);
+        p.overlap = 0.;
+        let bands = [(127., 130.), (130.1, 130.9), (200., 100.)];
+        for a in [1e-200, 1., 1e200] {
+            let mut samples = tone(4096, 4096., 128., a, 0.);
+            samples.resize(8192, 0.);
+            let rms = band_rms_from_samples(&samples, 4096., p, &bands[..2]).unwrap();
+            // The Hann main lobe holds the whole tone. Averaging power
+            // with one silent segment gives (A² / 2) / 2.
+            assert!(close(rms[0] / a, 0.5, 1e-12), "{a:e}: {rms:?}");
+            assert!(rms[1].is_nan());
+        }
+    }
+
+    #[test]
+    fn integrated_power_counts_dc_and_nyquist_once() {
+        let mut p = params(1024, Window::Rectangular, Scaling::Psd);
+        p.detrend = Detrend::None;
+        let bands = [(0., 1.), (1., 512.), (512., 513.), (0., 513.)];
+        for a in [1e-200, 1., 1e200] {
+            let x = [3. * a, a].repeat(512);
+            let b = band_rms_from_samples(&x, 1024., p, &bands).unwrap();
+            for (r, expected) in b.iter().zip([2., 0., 1., 5f64.sqrt()]) {
+                assert!(close(r / a, expected, 1e-13));
+            }
+        }
+        assert_eq!(
+            band_rms_from_samples(&[0.; 1024], 1024., p, &[(10., 10.)]),
+            Err(SpectrumError::Band)
+        );
+    }
+
+    #[test]
+    fn extreme_band_rms_of_representable_densities() {
+        let p = params(1024, Window::Rectangular, Scaling::Psd);
+        let mut s = spectrum(&[0.; 1024], 2048., p).unwrap();
+        s.values[2] = f64::MAX;
+        s.values[3] = f64::MAX;
+        let rms = band_rms(&s, &[(4., 8.)]).unwrap();
+        assert!(close(rms[0] / f64::MAX.sqrt(), 2., 1e-14));
+        s.resolution_hz = 0.25;
+        s.values[2] = f64::from_bits(1);
+        let rms = band_rms(&s, &[(0.5, 0.75)]).unwrap();
+        assert_eq!(rms[0], f64::from_bits(1).sqrt() / 2.);
     }
 
     #[test]
