@@ -12,3 +12,5 @@ import Morlet.BitWriter
 import Morlet.Middle
 import Morlet.RiceLength
 import Morlet.Chunk
+import Morlet.Lpc
+import Morlet.ChunkV6
