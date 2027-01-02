@@ -621,7 +621,8 @@ pub fn spectrum(samples: &[f64], rate: f64, params: Params) -> Result<Spectrum, 
 /// a rectangular filter in the frequency domain of the segment), its magnitude is the envelope, and the envelope's
 /// spectrum (mean removed, windowed, power averaged) is scaled as `spectrum` does. A carrier amplitude-modulated by
 /// `1 + m sin(2 pi f t)` gives |A|m at f for a resolved sinusoidal carrier of amplitude A, 0 ≤ m ≤ 1 and
-/// both sidebands inside the band.
+/// both sidebands inside the band. With amplitude scaling and resolved, bin-centered tones, divide
+/// the envelope peak by the nonzero carrier peak from the original signal to recover the modulation index.
 ///
 /// The band must keep at least two bins k with 0 < k < segment/2 and k * resolution in [low, high): with none the
 /// envelope is empty, and with one it has constant magnitude, so either would show no modulation whatever the signal
@@ -711,7 +712,9 @@ pub fn envelope_spectrum(
 }
 
 /// Reduce `values` to at most `max_bins` runs of adjacent bins. Amplitude-like values are combined as the root of the
-/// summed squares of displayed values. Use integrated PSD for physical power. Densities (PSD) are the run's power divided by the width of
+/// summed squares of displayed values. For physical power integrate PSD, or sum the unreduced squared
+/// RMS bins and multiply by the original bin spacing divided by the equivalent noise bandwidth.
+/// Densities (PSD) are the run's power divided by the width of
 /// `factor` bins, so the reduced values times `factor` times the bin width integrate to the same power as before (#672).
 /// Returns the reduced values and the factor (bins per output value); value j covers input bins
 /// [j * factor, min((j + 1) * factor, n)): the last value may cover fewer than `factor`, and its density is still
@@ -1122,13 +1125,16 @@ mod tests {
     #[test]
     fn envelope_band_support_and_carrier_amplitude() {
         let p = params(4096, Window::Hann, Scaling::Amplitude);
-        for a in [1e-200, 1., 3.] {
+        for a in [1e-200, 1., 3., -3.] {
             let mut x = tone(4096, 4096., 800., a, 0.);
             for (v, c) in x.iter_mut().zip(tone(4096, 4096., 32., 0.2, 0.)) {
                 *v *= 1. + c;
             }
             let e = envelope_spectrum(&x, 4096., (700., 900.), p).unwrap();
-            assert!(close(e.values[32], a * 0.2, 1e-11));
+            let carrier = spectrum(&x, 4096., p).unwrap().values[800];
+            assert!(close(carrier, a.abs(), 1e-11));
+            assert!(close(e.values[32], a.abs() * 0.2, 1e-11));
+            assert!(close(e.values[32] / carrier, 0.2, 1e-11));
         }
     }
 
@@ -1494,6 +1500,57 @@ mod tests {
                 envelope_spectrum(&x, rate, band, p).unwrap_err(),
                 SpectrumError::EnvelopeBand
             );
+        }
+    }
+
+    #[test]
+    fn unreduced_magnitudes_and_integrated_psd_agree_at_both_edges() {
+        // DC 2, Nyquist 3, cosine of peak amplitude 1 at rate / 4.
+        // Each period has mean square (36 + 1 + 16 + 1) / 4 = 13.5.
+        let x = [6., -1., 4., -1.].repeat(16);
+        for (window, enbw) in [(Window::Rectangular, 4.), (Window::Hann, 6.)] {
+            let measure = |scaling| {
+                spectrum(
+                    &x,
+                    256.,
+                    Params {
+                        segment: 64,
+                        overlap: 0.,
+                        window,
+                        scaling,
+                        detrend: Detrend::None,
+                    },
+                )
+                .unwrap()
+            };
+            let psd = measure(Scaling::Psd);
+            assert_eq!(psd.resolution_hz, 4.);
+            assert!(close(psd.enbw_hz, enbw, 1e-12));
+            assert!(close(psd.values.iter().sum::<f64>() * 4., 13.5, 1e-12));
+            for scaling in [Scaling::Rms, Scaling::Amplitude] {
+                let s = measure(scaling);
+                let sum: f64 = s
+                    .values
+                    .iter()
+                    .enumerate()
+                    .map(|(k, a)| {
+                        if scaling == Scaling::Amplitude && k != 0 && k != s.segment / 2 {
+                            a * a / 2.
+                        } else {
+                            a * a
+                        }
+                    })
+                    .sum();
+                assert!(close(sum * s.resolution_hz / s.enbw_hz, 13.5, 1e-12));
+            }
+            // The final group includes Nyquist and has only three of five bins.
+            let (reduced, factor) = reduce_bins(&psd.values, Scaling::Psd, 8);
+            assert_eq!(factor, 5);
+            assert!(close(
+                reduced.iter().sum::<f64>() * (factor as f64 * 4.),
+                13.5,
+                1e-12
+            ));
         }
     }
 
