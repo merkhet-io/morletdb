@@ -123,17 +123,32 @@ class Evidence(unittest.TestCase):
         self.write("probe.jsonl", first, dict(at=900, error="database unavailable"), last)
         self.check("stored >= 97%", "PASS")
 
-    def test_summary_does_not_repeat_invalid_archive_counts(self):
-        for bad in (None, float("nan"), -1, "1", True):
-            with self.subTest(bad=bad):
-                self.write("probe.jsonl", dict(self.last, recordings=bad, db_bytes=bad))
-                result = analyze.analyze(self.args)
-                json.dumps(result, allow_nan=False)
-                db = result["summary"]["database"]
-                self.assertEqual(db, {"stored_samples": 40_000_000, "recordings": None, "db_gib": None})
-        self.write("probe.jsonl", dict(self.last, db_bytes=2**29))
-        self.assertEqual(analyze.analyze(self.args)["summary"]["database"],
-                         {"stored_samples": 40_000_000, "recordings": 1, "db_gib": 0.5})
+    def test_summary_validates_each_database_counter_independently(self):
+        def summary(recordings, db_bytes):
+            self.write("probe.jsonl", dict(self.last, recordings=recordings, db_bytes=db_bytes))
+            result = analyze.analyze(self.args)
+            json.dumps(result, allow_nan=False)
+            db = result["summary"]["database"]
+            self.assertEqual(db["stored_samples"], self.last["stored_samples"])
+            return db["recordings"], db["db_gib"]
+
+        for bad in (None, float("nan"), -1, "1", True, 2**63, 10**400):
+            with self.subTest(field="recordings", bad=bad):
+                self.assertEqual(summary(bad, 2**29), (None, 0.5))
+            with self.subTest(field="db_bytes", bad=bad):
+                self.assertEqual(summary(1, bad), (1, None))
+        self.assertEqual(summary(None, None), (None, None))
+        self.assertEqual(summary(0, 0), (0, 0.0))
+        self.assertEqual(summary(1, 2**29), (1, 0.5))
+        limit = 2**63 - 1
+        self.assertEqual(summary(limit, limit), (limit, float(2**33)))
+
+    def test_oversized_json_integer_cannot_abort_or_certify_verification(self):
+        self.write("verify", self.detail, {"summary": self.summary})
+        # The decoder may reject this integer before counter validation runs.
+        huge = '{"at":900,"stored_samples":10,"recordings":' + "1" * 5000 + "}"
+        (self.root / "probe.jsonl").write_text(huge + "\n" + json.dumps(self.last) + "\n")
+        self.check("morlet_verify", "PENDING")
 
     def test_verify_problems_survive_truncation(self):
         self.write("probe.jsonl")

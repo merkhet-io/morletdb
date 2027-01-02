@@ -54,7 +54,7 @@ def lines(p: Path) -> list[dict]:
             try:
                 row = json.loads(ln)
                 out.append(row if isinstance(row, dict) else {"unparsable": ln[:200]})
-            except json.JSONDecodeError:
+            except ValueError:  # Includes integers beyond the JSON decoder's digit limit.
                 out.append({"unparsable": ln[:200]})
     return out
 
@@ -108,8 +108,13 @@ def count(x):
     return type(x) is int and x >= 0
 
 
+def bigint_count(x):
+    # The probe reads COUNT(*) and pg_database_size as signed PostgreSQL bigint.
+    return count(x) and x < 2**63
+
+
 def valid_archive_counts(row):
-    return count(row.get("recordings")) and count(row.get("stored_samples"))
+    return bigint_count(row.get("recordings")) and count(row.get("stored_samples"))
 
 
 def verification(rows, observed):
@@ -495,8 +500,8 @@ def analyze(a) -> dict:
                                            "max_second_half": round(max(half), 3)}
         recordings, db_bytes = pr[-1].get("recordings"), pr[-1].get("db_bytes")
         S["database"] = {"stored_samples": pr[-1]["stored_samples"],
-                         "recordings": recordings if count(recordings) else None,
-                         "db_gib": round(db_bytes / 2**30, 3) if count(db_bytes) else None}
+                         "recordings": recordings if bigint_count(recordings) else None,
+                         "db_gib": round(db_bytes / 2**30, 3) if bigint_count(db_bytes) else None}
     fs = [r["soak_fs"] for r in host if r.get("soak_fs")]
     if fs:
         S["soak_fs_used_gib"] = {"first": round(fs[0]["used"] / 2**30, 2), "last": round(fs[-1]["used"] / 2**30, 2)}
