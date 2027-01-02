@@ -90,11 +90,11 @@ axioms to exist; generated auxiliary theorems are also audited. Review changes t
 2. Establish Rust-to-model correspondence. The current definitions are manually transcribed; no Rust
    refinement to these models is yet proved. For the FFT, `Morlet/FftModelCheck.lean` compares the model with
    the shipped `fft` bit for bit on a Rust-generated fixture, `Morlet/BitstreamModelCheck.lean` does the same
-   for the bit layer, and `Morlet/ChunkModelCheck.lean` decodes the golden version-2/3 chunks (tests, not proofs; see [RUST-CORRESPONDENCE.md](RUST-CORRESPONDENCE.md), #740). The separate [Anneal project](../anneal/README.md)
+   for the bit layer, and `Morlet/ChunkModelCheck.lean` decodes the golden version-2/3/6 chunks (tests, not proofs; see [RUST-CORRESPONDENCE.md](RUST-CORRESPONDENCE.md), #740). The separate [Anneal project](../anneal/README.md)
    captures Rust for safety proofs. Existing Kani proofs complement these Lean models; no tool
    currently proves the complete codec.
-3. Formalize LPC predictor history and coefficient decoding and the version dispatch (the fixed predictors are in
-   `Morlet.Chunk`). Grid reconstruction is a shared parameter of encoder and decoder; that Rust's float64
+3. Formalize the version dispatch. The fixed predictors are in `Morlet.Chunk` and the LPC predictor, its history and
+   its coefficient decoding in `Morlet.Lpc`; what remains there is Rust refinement (item 2). Grid reconstruction is a shared parameter of encoder and decoder; that Rust's float64
    `Grid::value` is deterministic across platforms is not proved.
 4. Extend envelope algebra to real normalized signals, prove correlation bounds, and formalize
    extraction, z-scoring (including zero variance), float16 conversion and lag explanation tie-breaking.
