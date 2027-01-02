@@ -12,3 +12,4 @@ import Morlet.BitWriter
 import Morlet.Chunk
 import Morlet.Lpc
 import Morlet.ChunkV6
+import Morlet.ChunkV5
