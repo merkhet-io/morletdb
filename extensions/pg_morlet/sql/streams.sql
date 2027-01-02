@@ -2751,11 +2751,36 @@ BEGIN
   RETURN n;
 END $$;
 
--- Computes simple-v1 values for this recording's non-stale segments that lack
+-- A validated CHECK selects the representation and enforces it for every
+-- writer, including direct SQL. Comparison floor rules remain independent.
+CREATE FUNCTION public.morlet_value_representation(collection regclass)
+RETURNS text LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM pg_constraint k
+      WHERE k.conrelid=(SELECT vals FROM public.morlet_context_relations(collection))
+        AND k.contype='c' AND k.convalidated AND k.conname='morlet_values_centered_v1')
+    THEN 'simple-centered-v1' ELSE 'simple-v1' END
+$$;
+
+-- Opt in before building values. ALTER TABLE checks all rows, including those
+-- hidden by RLS. Never relabel existing values or discard compacted evidence.
+CREATE FUNCTION public.morlet_enable_centered_values(collection regclass)
+RETURNS text LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE rel record;
+BEGIN
+  SELECT * INTO rel FROM public.morlet_context_relations(collection);
+  IF public.morlet_value_representation(collection)='simple-v1' THEN
+    EXECUTE format('ALTER TABLE %s ADD CONSTRAINT morlet_values_centered_v1
+        CHECK (representation=''simple-centered-v1'')',rel.vals);
+  END IF;
+  RETURN public.morlet_value_representation(collection);
+END $$;
+
+-- Computes the selected segment values for this recording's non-stale segments that lack
 -- them, at most max_segments per call. Segments are read in 32768-sample pieces.
 CREATE FUNCTION public.morlet_build_context_values(collection regclass,recording_id text,max_segments integer DEFAULT 1000)
 RETURNS bigint LANGUAGE plpgsql VOLATILE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE rel record; seg record; samples float8[]; piece float8[]; s bigint; rate float8; n bigint:=0; encoded boolean;
+  rep text:=public.morlet_value_representation(collection);
 BEGIN
   SELECT * INTO rel FROM public.morlet_context_relations(collection);
   IF max_segments NOT BETWEEN 1 AND 100000 THEN RAISE EXCEPTION 'max_segments must be 1..100000'; END IF;
@@ -2763,19 +2788,20 @@ BEGIN
   EXECUTE format('SELECT sample_rate_hz FROM %s WHERE recording_id=$1',collection) INTO rate USING recording_id;
   IF rate IS NULL THEN RAISE EXCEPTION 'recording does not exist or is not visible'; END IF;
   FOR seg IN EXECUTE format('SELECT s.segment_id,s.start_sample,s.end_sample FROM %s s WHERE s.recording_id=$1 AND NOT s.stale
-      AND NOT EXISTS(SELECT 1 FROM %s v WHERE v.segment_id=s.segment_id AND v.representation=''simple-v1'')
-      ORDER BY s.start_sample LIMIT $2',rel.segments,rel.vals) USING recording_id,max_segments
+      AND NOT EXISTS(SELECT 1 FROM %s v WHERE v.segment_id=s.segment_id AND v.representation=$3)
+      ORDER BY s.start_sample LIMIT $2',rel.segments,rel.vals) USING recording_id,max_segments,rep
   LOOP
     IF seg.end_sample-seg.start_sample>1048576 THEN
-      RAISE EXCEPTION 'segment % has % samples; simple-v1 supports at most 1048576',seg.segment_id,seg.end_sample-seg.start_sample;
+      RAISE EXCEPTION 'segment % has % samples; % supports at most 1048576',seg.segment_id,seg.end_sample-seg.start_sample,rep;
     END IF;
     IF encoded THEN
       -- One raw read of the segment, values computed from its bytes (#414): joining 32,768-sample float8[] pieces
       -- here copied the growing array for every piece, about half of the time for a 220k-sample segment. The
       -- samples, and so the values, are the same.
-      EXECUTE format('INSERT INTO %s(segment_id,representation,vals) VALUES ($1,''simple-v1'',
-          public.morlet_simple_values_raw(public.morlet_read_interval_raw($2,$3,$4,$5),$6))',rel.vals)
-        USING seg.segment_id,collection,recording_id,seg.start_sample,seg.end_sample,rate;
+      EXECUTE format('INSERT INTO %s(segment_id,representation,vals) VALUES ($1,$7,
+          public.%I(public.morlet_read_interval_raw($2,$3,$4,$5),$6))',rel.vals,
+          CASE WHEN rep='simple-v1' THEN 'morlet_simple_values_raw' ELSE 'morlet_centered_values_raw' END)
+        USING seg.segment_id,collection,recording_id,seg.start_sample,seg.end_sample,rate,rep;
     ELSE
       samples:=ARRAY[]::float8[];
       s:=seg.start_sample;
@@ -2784,8 +2810,9 @@ BEGIN
         samples:=samples||piece;
         s:=least(s+32768,seg.end_sample);
       END LOOP;
-      EXECUTE format('INSERT INTO %s(segment_id,representation,vals) VALUES ($1,''simple-v1'',public.morlet_simple_values($2,$3))',
-        rel.vals) USING seg.segment_id,samples,rate;
+      EXECUTE format('INSERT INTO %s(segment_id,representation,vals) VALUES ($1,$4,public.%I($2,$3))',
+        rel.vals,CASE WHEN rep='simple-v1' THEN 'morlet_simple_values' ELSE 'morlet_centered_values' END)
+        USING seg.segment_id,samples,rate,rep;
     END IF;
     n:=n+1;
   END LOOP;
@@ -2885,7 +2912,7 @@ BEGIN
             +s.start_sample::numeric*1000000000*(SELECT q.den FROM public.morlet_rate_ratio($3) q)
               /(SELECT q.num FROM public.morlet_rate_ratio($3) q)<%s)',acq.channels,acq.acq,cutoff_ns);
   END IF;
-  RETURN format('SELECT v.vals,s.segment_id,s.recording_id,s.start_sample,s.end_sample,s.occurrence%5$s FROM %1$s s JOIN %2$s v ON v.segment_id=s.segment_id AND v.representation=''simple-v1''
+  RETURN format('SELECT v.vals,s.segment_id,s.recording_id,s.start_sample,s.end_sample,s.occurrence%5$s FROM %1$s s JOIN %2$s v ON v.segment_id=s.segment_id AND v.representation=%8$L
         JOIN %3$s r ON r.recording_id=s.recording_id JOIN %1$s qs ON qs.segment_id=$1
       WHERE s.segment_id<>$1 AND NOT s.stale AND s.spec=qs.spec
         AND NOT (s.recording_id=qs.recording_id AND s.start_sample<qs.end_sample AND qs.start_sample<s.end_sample)%6$s
@@ -2897,10 +2924,10 @@ BEGIN
     CASE WHEN population THEN ',s.context' ELSE '' END,
     CASE WHEN population THEN ' AND $2 IS NOT NULL AND $7 IS NOT NULL'
       ELSE ' AND s.context @> $2 AND ($7=''{}''::jsonb OR s.occurrence<>$7)' END,
-    before);
+    before,public.morlet_value_representation(collection));
 END $$;
 
--- Pooled relative spread per simple-v1 value: for every context with at least 3
+-- Pooled relative spread per segment value: for every context with at least 3
 -- comparable segments, median(|x - median|)/|median|; then the median over contexts,
 -- floored at spread_floor (default 1%) so near-constant values cannot turn negligible
 -- shifts into large calibrated deviations. NULL where no context qualifies (greatest() ignores
@@ -2942,7 +2969,7 @@ BEGIN
   RETURN spreads;
 END $$;
 
--- The query segment with its simple-v1 values; errors if it cannot be compared.
+-- The query segment with its stored values; errors if it cannot be compared.
 CREATE FUNCTION public.morlet_comparable_segment(collection regclass,query_segment bigint,
   OUT segment_id bigint,OUT recording_id text,OUT context jsonb,OUT occurrence jsonb,OUT vals float8[])
 LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
@@ -2950,11 +2977,12 @@ DECLARE rel record; q record; id bigint:=query_segment;
 BEGIN
   SELECT * INTO rel FROM public.morlet_context_relations(collection);
   EXECUTE format('SELECT s.segment_id,s.recording_id,s.context,s.occurrence,s.stale,v.vals FROM %s s
-    LEFT JOIN %s v ON v.segment_id=s.segment_id AND v.representation=''simple-v1'' WHERE s.segment_id=$1',rel.segments,rel.vals)
+    LEFT JOIN %s v ON v.segment_id=s.segment_id AND v.representation=%L WHERE s.segment_id=$1',rel.segments,rel.vals,
+      public.morlet_value_representation(collection))
     INTO q USING id;
   IF q.segment_id IS NULL THEN RAISE EXCEPTION 'segment % does not exist or is not visible',id; END IF;
   IF q.stale THEN RAISE EXCEPTION 'segment % is stale; rebuild context segments',id; END IF;
-  IF q.vals IS NULL THEN RAISE EXCEPTION 'segment % has no simple-v1 values (morlet_build_context_values)',id; END IF;
+  IF q.vals IS NULL THEN RAISE EXCEPTION 'segment % has no % values (morlet_build_context_values)',id,public.morlet_value_representation(collection); END IF;
   segment_id:=q.segment_id; recording_id:=q.recording_id; context:=q.context; occurrence:=q.occurrence; vals:=q.vals;
 END $$;
 
@@ -2971,7 +2999,7 @@ BEGIN
   RETURN m;
 END $$;
 
--- Compares one segment's simple-v1 values with history: other non-stale
+-- Compares one segment's stored values with history: other non-stale
 -- segments whose context contains the query's values for match_keys (all of the
 -- query's context keys when empty), on recordings with the same rate, channel
 -- and unit and matching metadata, excluding the query's own occurrence and any
@@ -3059,13 +3087,13 @@ END $$;
 -- segments), top_value names the value behind it, and the duration deviation is
 -- reported separately. calibrated_score (calibrated-v1: deviations divided by pooled
 -- spreads over all values) is experimental: it ranked worse than score in C3.
-CREATE FUNCTION public.morlet_compare_summary(collection regclass,segment_id bigint,
+CREATE FUNCTION public.morlet_compare_summary_detail(collection regclass,segment_id bigint,
   match_keys text[] DEFAULT '{}'::text[],metadata_filter jsonb DEFAULT '{}'::jsonb,
   exclude_labels text[] DEFAULT '{}'::text[],min_history integer DEFAULT 5,max_candidates integer DEFAULT 10000,
   before_only boolean DEFAULT false,
   score_values text[] DEFAULT ARRAY['duration_s','std','crest','kurtosis'])
 RETURNS TABLE(score float8,score_quantile float8,top_value text,top_relative_deviation float8,
-  duration_relative_deviation float8,calibrated_score float8,hist_n integer,status text,query_occurrence jsonb)
+  duration_relative_deviation float8,calibrated_score float8,hist_n integer,status text,query_occurrence jsonb,quantile_n integer)
 LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE q record; qr record; match jsonb; history text; flat float8[]; n integer; spreads float8[]; res float8[]; cutoff numeric;
   names text[]:=public.morlet_simple_value_names(); width integer; unit_spreads float8[];
@@ -3106,14 +3134,27 @@ BEGIN
   -- into the plain maximum relative deviation over that set.
   unit_spreads:=ARRAY(SELECT CASE WHEN nm=ANY(score_values) THEN 1.0::float8 END
     FROM unnest(names) WITH ORDINALITY AS t(nm,o) ORDER BY o);
-  res:=public.morlet_calibrated_score_rules(q.vals,flat,width,unit_spreads,public.morlet_value_rules(collection));
-  score:=res[1]; score_quantile:=res[2];
+  res:=public.morlet_score_details(q.vals,flat,width,unit_spreads,public.morlet_value_rules(collection),true);
+  score:=res[1]; score_quantile:=res[2]; quantile_n:=res[5]::integer;
   IF res[3]>0 THEN top_value:=names[res[3]::integer]; top_relative_deviation:=score; END IF;
   spreads:=public.morlet_value_spreads(collection,q.segment_id,metadata_filter,exclude_labels,100000,0.01,cutoff);
-  calibrated_score:=(public.morlet_calibrated_score_rules(q.vals,flat,width,spreads,public.morlet_value_rules(collection)))[1];
+  calibrated_score:=(public.morlet_score_details(q.vals,flat,width,spreads,public.morlet_value_rules(collection),false))[1];
   status:=CASE WHEN score IS NULL THEN 'no_defined_value' ELSE 'ok' END;
   RETURN NEXT;
 END $$;
+
+CREATE FUNCTION public.morlet_compare_summary(collection regclass,segment_id bigint,
+  match_keys text[] DEFAULT '{}'::text[],metadata_filter jsonb DEFAULT '{}'::jsonb,
+  exclude_labels text[] DEFAULT '{}'::text[],min_history integer DEFAULT 5,max_candidates integer DEFAULT 10000,
+  before_only boolean DEFAULT false,
+  score_values text[] DEFAULT ARRAY['duration_s','std','crest','kurtosis'])
+RETURNS TABLE(score float8,score_quantile float8,top_value text,top_relative_deviation float8,
+  duration_relative_deviation float8,calibrated_score float8,hist_n integer,status text,query_occurrence jsonb)
+LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path=pg_catalog AS $$
+  SELECT d.score,d.score_quantile,d.top_value,d.top_relative_deviation,d.duration_relative_deviation,
+    d.calibrated_score,d.hist_n,d.status,d.query_occurrence
+  FROM public.morlet_compare_summary_detail($1,$2,$3,$4,$5,$6,$7,$8,$9) d
+$$;
 
 -- Acquisitions (context model phase 2): several channel recordings on one time axis,
 -- acquisition time in integer nanoseconds from the acquisition origin. Each channel
@@ -3930,7 +3971,7 @@ BEGIN
   END LOOP;
 END $$;
 
--- Builds context segments and simple-v1 values on every channel of an acquisition. Each
+-- Builds context segments and their values on every channel of an acquisition. Each
 -- channel's segments are trimmed by its clock uncertainty, ceil(offset_uncertainty_ns *
 -- rate / 1e9) samples at each end, so samples that may belong to a neighbouring context
 -- interval are left out. Returns the number of new segments over all channels.
@@ -3954,7 +3995,7 @@ END $$;
 -- (same filters, budget and before_only), ranked by the root mean square over
 -- score_values of (x_query - x_history) / |history median|, ties by recording and
 -- start, skipping values whose median is zero or negligible (morlet_compare_to_history's
--- zero_median). vals are the history segment's simple-v1 values, labels its overlapping active
+-- zero_median). vals are the history segment's stored values, labels its overlapping active
 -- labels. top_k up to 1000, so a caller can also draw the whole history distribution.
 CREATE FUNCTION public.morlet_history_neighbors(collection regclass,segment_id bigint,
   match_keys text[] DEFAULT '{}'::text[],metadata_filter jsonb DEFAULT '{}'::jsonb,
@@ -4004,7 +4045,7 @@ BEGIN
       q.vals,ords,top_k,public.morlet_value_rules(collection);
 END $$;
 
--- Level track (local-level Kalman filter, model local-level-v1) of one simple-v1 value
+-- Level track (local-level Kalman filter, model local-level-v1) of one segment value
 -- over the episodes of a segment's history: the segments morlet_compare_summary would
 -- compare with (same context for match_keys, rate, channel, unit, metadata_filter and
 -- exclude_labels; other occurrences), restricted to the query's machine and to segments
@@ -5912,7 +5953,7 @@ BEGIN
   IF n IS NULL OR n=0 THEN RETURN NULL; END IF;
   cache:=public.morlet_capture_indicator_cache(collection);
   IF cache IS NOT NULL THEN
-    EXECUTE format('SELECT indicators FROM %s WHERE recording_id=$1 AND bands=$2 AND version=''v1'' AND end_sample=$3',
+    EXECUTE format('SELECT indicators FROM %s WHERE recording_id=$1 AND bands=$2 AND version=''v2'' AND end_sample=$3',
       cache) INTO v USING recording_id,key,n;
     IF v IS NOT NULL THEN RETURN v; END IF;
   END IF;
@@ -5921,7 +5962,7 @@ BEGIN
     array_fill(NULL::float8,ARRAY[coalesce(array_length(bands,1),0)]));
   IF cache IS NOT NULL AND has_table_privilege(cache,'INSERT') AND current_setting('transaction_read_only')='off' THEN
     BEGIN
-      EXECUTE format('INSERT INTO %s(recording_id,bands,version,end_sample,indicators) VALUES ($1,$2,''v1'',$3,$4)
+      EXECUTE format('INSERT INTO %s(recording_id,bands,version,end_sample,indicators) VALUES ($1,$2,''v2'',$3,$4)
         ON CONFLICT DO NOTHING',cache) USING recording_id,key,n,v;
     -- refused (privilege, row security, read-only) or the recording deleted meanwhile: keep the computed values
     EXCEPTION WHEN insufficient_privilege OR read_only_sql_transaction OR foreign_key_violation THEN NULL;
@@ -5969,7 +6010,7 @@ BEGIN
   -- The history's cached indicators in one query per role (#699); only the missing ones are computed.
   cache:=public.morlet_capture_indicator_cache(collection);
   cached:=CASE WHEN cache IS NULL THEN 'NULL::float8[]' ELSE format('(SELECT x.indicators FROM %s x
-      WHERE x.recording_id=c.recording_id AND x.bands=$3 AND x.version=''v1'' AND x.end_sample=%s)',
+      WHERE x.recording_id=c.recording_id AND x.bands=$3 AND x.version=''v2'' AND x.end_sample=%s)',
       cache,public.morlet_recording_end_sql(collection,'r.')) END;
   FOR ch IN EXECUTE format('SELECT c.role,c.recording_id FROM %s c WHERE c.acquisition_id=$1 ORDER BY c.role',
       rel.channels) USING cap.acquisition_id

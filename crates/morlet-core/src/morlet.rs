@@ -9,6 +9,9 @@ pub const EXTRACTOR_VERSION: &str = "morlet-energy-v1";
 /// coverage scales with the rate (100 Hz: 1.56..40 Hz). A separate version keeps
 /// v1's frozen contract intact and makes every low-rate representation explicit.
 pub const LOWRATE_EXTRACTOR_VERSION: &str = "morlet-energy-lowrate-v1";
+/// Same bands and pooling as v1 with relative centering and scaled moments.
+pub const CENTERED_VERSION: &str = "morlet-energy-v2";
+pub const LOWRATE_CENTERED_VERSION: &str = "morlet-energy-lowrate-v2";
 pub const BANDS: usize = 12;
 pub const MIN_SAMPLES: usize = 512;
 
@@ -34,7 +37,7 @@ pub struct Signature {
 }
 
 impl Signature {
-    /// Twelve log1p energies followed by log1p AC RMS, crest factor and kurtosis.
+    /// Apply log1p to each of the twelve energies, AC RMS, crest factor and kurtosis.
     pub fn features(&self) -> Vec<f64> {
         self.energy
             .iter()
@@ -43,10 +46,23 @@ impl Signature {
             .map(f64::ln_1p)
             .collect()
     }
+    /// Compare signatures from the same extractor. Use `try_distance` for external inputs.
+    ///
+    /// # Panics
+    /// If the two representations differ.
     pub fn distance(&self, other: &Self) -> f64 {
+        self.try_distance(other)
+            .expect("incompatible Morlet representations")
+    }
+
+    /// The caller still needs to check sampling rate, window length and observation context.
+    pub fn try_distance(&self, other: &Self) -> Option<f64> {
+        if self.version != other.version {
+            return None;
+        }
         let a = self.features();
         let b = other.features();
-        (a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
+        Some((a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / a.len() as f64).sqrt())
     }
 }
 
@@ -63,17 +79,24 @@ pub struct EnergyCell {
 
 /// Canonical version string, or an error for unknown representations.
 pub fn extractor_version(name: &str) -> Result<&'static str, SignalError> {
-    [EXTRACTOR_VERSION, LOWRATE_EXTRACTOR_VERSION]
-        .into_iter()
-        .find(|version| *version == name)
-        .ok_or(SignalError::UnknownExtractor)
+    [
+        EXTRACTOR_VERSION,
+        LOWRATE_EXTRACTOR_VERSION,
+        CENTERED_VERSION,
+        LOWRATE_CENTERED_VERSION,
+    ]
+    .into_iter()
+    .find(|version| *version == name)
+    .ok_or(SignalError::UnknownExtractor)
 }
 
-/// Rejects rates outside the version's domain. The domains do not overlap.
+/// Rejects rates outside the version's domain. Each generation has two disjoint rate domains.
 pub fn validate_rate(version: &str, sample_rate_hz: f64) -> Result<(), SignalError> {
     match extractor_version(version)? {
-        EXTRACTOR_VERSION if (128.0..=200_000.0).contains(&sample_rate_hz) => Ok(()),
-        EXTRACTOR_VERSION => Err(SignalError::InvalidSampleRate),
+        EXTRACTOR_VERSION | CENTERED_VERSION if (128.0..=200_000.0).contains(&sample_rate_hz) => {
+            Ok(())
+        }
+        EXTRACTOR_VERSION | CENTERED_VERSION => Err(SignalError::InvalidSampleRate),
         _ if (1.0..128.0).contains(&sample_rate_hz) => Ok(()),
         _ => Err(SignalError::InvalidLowSampleRate),
     }
@@ -140,9 +163,25 @@ fn extract_internal(
     // NaN is outside every domain.
     validate_rate(version, sample_rate_hz)?;
     let n = samples.len();
-    // Keep Go's accumulation order as part of this version's numerical contract.
-    let mean = samples.iter().map(|v| v / n as f64).sum::<f64>();
-    let x: Vec<f64> = samples.iter().map(|v| v - mean).collect();
+    let centered = matches!(version, CENTERED_VERSION | LOWRATE_CENTERED_VERSION);
+    // A subnormal signal can have a mean smaller than half a float64 step.
+    // Keep the extra scale until the dimensionless shape statistics are complete.
+    let boosted;
+    let gain = 2f64.powi(512);
+    let tiny = centered && samples.iter().all(|v| v.abs() < 1e-150);
+    let samples = if tiny {
+        boosted = samples.iter().map(|x| x * gain).collect::<Vec<_>>();
+        &boosted[..]
+    } else {
+        samples
+    };
+    let (base, mean) = if centered {
+        crate::center::mean_parts(samples)
+    } else {
+        // Preserve the frozen Go v1 accumulation order.
+        (0., samples.iter().map(|v| v / n as f64).sum::<f64>())
+    };
+    let mut x: Vec<_> = samples.iter().map(|v| (v - base) - mean).collect();
     let mut result = Signature {
         version,
         frequencies_hz: [0.; BANDS],
@@ -153,17 +192,34 @@ fn extract_internal(
         kurtosis: 0.,
         tokens: vec![],
     };
-    let mut sum2 = 0.0;
-    let mut sum4 = 0.0;
-    for &value in &x {
-        result.peak = result.peak.max(value.abs());
-        sum2 += value * value;
-        sum4 += value.powi(4);
-    }
-    result.rms = (sum2 / n as f64).sqrt();
-    if result.rms > 0.0 {
-        result.crest_factor = result.peak / result.rms;
-        result.kurtosis = (sum4 / n as f64) / result.rms.powi(4);
+    if centered {
+        result.peak = x.iter().fold(0.0_f64, |p, v| p.max(v.abs()));
+        if result.peak > 0. {
+            let scaled = || x.iter().map(|v| v / result.peak);
+            let m2 = crate::center::sum(scaled().map(|v| v * v)) / n as f64;
+            let m4 = crate::center::sum(scaled().map(|v| v.powi(4))) / n as f64;
+            result.rms = result.peak * m2.sqrt();
+            result.crest_factor = 1. / m2.sqrt();
+            result.kurtosis = m4 / (m2 * m2);
+            if tiny {
+                result.rms /= gain;
+                result.peak /= gain;
+                x.iter_mut().for_each(|v| *v /= gain);
+            }
+        }
+    } else {
+        let mut sum2 = 0.0;
+        let mut sum4 = 0.0;
+        for &value in &x {
+            result.peak = result.peak.max(value.abs());
+            sum2 += value * value;
+            sum4 += value.powi(4);
+        }
+        result.rms = (sum2 / n as f64).sqrt();
+        if result.rms > 0.0 {
+            result.crest_factor = result.peak / result.rms;
+            result.kurtosis = (sum4 / n as f64) / result.rms.powi(4);
+        }
     }
     let kernels = kernels(sample_rate_hz);
     for (band, kernel) in kernels.iter().enumerate() {
@@ -386,6 +442,46 @@ mod tests {
     }
 
     #[test]
+    fn centered_versions_remove_dc_and_keep_small_variations() {
+        for (rate, version) in [(4096., CENTERED_VERSION), (100., LOWRATE_CENTERED_VERSION)] {
+            let extract = |x: &[f64]| extract_versioned(x, rate, version).unwrap();
+            for level in [0.1, -0.3, 100_000_000.1, 1e-200] {
+                for n in [513, 4096] {
+                    let s = extract(&vec![level; n]);
+                    assert_eq!(s.features(), vec![0.; 15]);
+                    assert_eq!(s.version, version);
+                }
+            }
+            let a = 1e8_f64;
+            let tiny = [a, a.next_up()].repeat(256);
+            let s = extract(&tiny);
+            assert_eq!(s.rms, (a.next_up() - a) / 2.);
+            assert_eq!((s.crest_factor, s.kurtosis), (1., 1.));
+            assert_eq!(
+                s.features(),
+                extract(&[0., a.next_up() - a].repeat(256)).features()
+            );
+            assert_eq!(extract(&[-1e-200, 1e-200].repeat(256)).kurtosis, 1.);
+            let smallest = extract(&[0., f64::from_bits(1)].repeat(256));
+            assert_eq!((smallest.crest_factor, smallest.kurtosis), (1., 1.));
+            let a = f64::MIN_POSITIVE;
+            let near_min = extract(&[a, a.next_up()].repeat(256));
+            assert_eq!((near_min.crest_factor, near_min.kurtosis), (1., 1.));
+            let mut impulse = [1.; 512];
+            impulse[0] = 1e9;
+            let peak = extract(&impulse);
+            assert!((peak.crest_factor - 511f64.sqrt()).abs() < 1e-12);
+            assert_eq!(peak.try_distance(&peak), Some(0.));
+            assert_eq!(
+                peak.try_distance(&super::extract(&impulse, 4096.).unwrap()),
+                None
+            );
+        }
+        assert!(validate_rate(CENTERED_VERSION, 100.).is_err());
+        assert!(validate_rate(LOWRATE_CENTERED_VERSION, 128.).is_err());
+    }
+
+    #[test]
     fn blocked_extractor_is_bitwise_the_reference() {
         let mut state = 0x9e3779b97f4a7c15u64;
         let mut next = || {
@@ -510,7 +606,7 @@ mod tests {
             );
         }
         assert_eq!(
-            extract_versioned(&[0.; 512], 100., "morlet-energy-v2").unwrap_err(),
+            extract_versioned(&[0.; 512], 100., "morlet-energy-unknown").unwrap_err(),
             SignalError::UnknownExtractor
         );
     }

@@ -46,24 +46,26 @@ Welch's method over the half-open sample interval `[start, end)`:
 | `rms` | the amplitude divided by √2: that sinusoid's RMS | the recording's unit |
 | `psd` | `2 · mean |X_k|² / (rate · Σw²)`: one-sided power spectral density | unit²/Hz |
 
-DC and the Nyquist bin are not doubled. With `psd` and the `rectangular` window without overlap, the sum of the values
-times `bin_width_hz` is exactly the variance of the detrended samples (Parseval). With other windows it is the
-window-weighted power of the segments: for stationary signals, such as noise, it estimates the variance, but it does not
-equal it for any particular interval. A tone between two bins loses amplitude in every window except `flattop` (less than
+DC and the Nyquist bin are never doubled, and their RMS and amplitude scalings coincide.
+By Parseval, summing PSD times `bin_width_hz` gives the average over segments of `Σ(w² x²) / Σw²`,
+where x is the detrended signal. With a rectangular window and no overlap this is the mean square of
+the samples in complete segments. It equals the variance when their mean is zero. For constant 2 and
+`detrend => 'none'`, the integral is 4 and the variance is zero. Overlap changes the weighting.
+
+A tone between two bins loses amplitude in every window except `flattop` (less than
 0.02 dB there; Hann loses about 1.4 dB). Use `flattop` to read amplitudes, `hann` to separate close frequencies.
 
-**Very small and very large signals.** A segment whose largest magnitude is below 2⁻²⁵² (about 1.4e-76) or above
-2²⁵² is multiplied by a power of two before it is detrended, and the result is scaled back. Squaring therefore neither
-underflows nor overflows: a representable tone, such as one of amplitude 1e-200, keeps a representable `amplitude` or
-`rms` value instead of 0 (#761). Amplitude and RMS bins reduced for display, and envelope spectra, are scaled the same
-way. A power of two changes no digits, and segments in between are not scaled, so their values are exactly what they
-were before this rule. A huge segment is scaled down only to just below 2²⁵², so a component's power is lost only if
-the component is below about 1e-230 times the segment's peak, far below the rounding error of that peak's transform
-(about 1e-16 of it). A value within
-rounding error of the largest double (about 1.8e308) can still become infinite. A `psd` value is a density in
-unit²/Hz and is not rescaled: it loses precision below about 2.2e-308 and becomes 0 below the smallest positive
-double (about 4.9e-324), as a tone of amplitude 1e-200 does. PSD bins reduced for display are summed before they
-are divided, so they can overflow near the largest double.
+**Very small and very large signals.** The transform uses power-of-two scaling outside the
+range 2⁻²⁵² to 2²⁵². For a very large peak, samples at risk of disappearing in the scaling
+step take a separate transform. Each frequency bin chooses its own power scale from nonzero
+contributions. Silent segments still count in the average. To allow for FFT and window rounding,
+an amplitude or RMS up to 64 machine epsilons above the largest finite value is capped at
+that value. Larger overflows remain infinite.
+Finite precision can still mask a weak component through leakage or cancellation.
+
+A 1e−200 tone can have representable amplitude and RMS while its PSD rounds to zero. The
+smallest positive binary64 subnormal is about 4.94e−324. Amplitude and RMS reductions scale
+before squaring. PSD reductions use a scaled average when summing finite densities would overflow.
 
 `window` is a reserved word in PostgreSQL: pass it by name with quotes, `"window" => 'flattop'`.
 
@@ -101,15 +103,18 @@ envelope. The steps for each segment, placed as for the spectrum:
 3. Transform back; the magnitude is the envelope.
 4. Remove the envelope's mean, apply the window, and average its power spectrum. Scaling is as for `morlet_spectrum`.
 
-A carrier amplitude-modulated by `1 + m·sin(2π f t)` gives the value m at f with amplitude scaling, provided the band keeps
-the carrier and both sidebands well inside its edges and the window and resolution resolve f; the tests check this.
+For a sinusoidal carrier of peak amplitude A multiplied by `1 + m·sin(2π f t)` with `0 ≤ m ≤ 1`,
+amplitude scaling gives `|A|·m` at f in channel units. For A = 3 and m = 0.2 the peak is 0.6.
+This assumes a resolved carrier, both sidebands inside the band and a resolved modulation frequency.
 Bins outside the band, energy leaking across its edges and sidebands that fall outside it change the recovered depth.
 Choose the band around the resonance the impacts excite, for example from the spectrogram. The band must lie within
-`0 <= low < high <= half the sample rate`. It must also keep at least two bins `k × bin_width_hz` in `[low, high)`,
-counting neither 0 Hz nor half the sample rate (#760). A band that falls between two bins keeps none, so its envelope is
-empty. A band with one bin keeps a single Fourier component, whose magnitude is constant. Either would give a spectrum
-of zeros whatever the signal, so both are refused with the number of bins kept. Widen the band, or give a longer
-segment for finer bins. A band of two or more bins on a silent interval still gives zeros.
+`0 <= low < high <= half the sample rate`. Count usable bins by counting integers k with
+`1 ≤ k < segment_samples / 2` and `low ≤ k × bin_width_hz < high`. At 4096 Hz with 4096 samples,
+[700.1, 700.2) Hz retains zero bins, [700, 701) retains one and [700, 900) retains 200.
+Since SQL 0.3.23 a band with fewer than two usable bins raises an error before the FFT.
+One Fourier component has constant analytic magnitude and cannot resolve modulation.
+Widen the band or choose a longer segment for finer resolution. Silence in a supported
+band can legitimately yield a zero spectrum.
 
 The result row is that of `morlet_spectrum` without `trend_removal` (the envelope always has its mean removed), with
 `band_from_hz` and `band_to_hz` added.
@@ -121,9 +126,13 @@ The result row is that of `morlet_spectrum` without `trend_removal` (the envelop
 The interval's segments are placed as for the spectrum and grouped into at most `max_columns` (1 to 4,096) columns of
 consecutive segments. Each column is the averaged spectrum of its group: columns are never subsampled, so a short event
 still contributes to the column that holds it. A column with more than `max_bins` values (1 to 65,537) has adjacent
-bins combined so that their power is kept: amplitudes (`amplitude`, `rms`) as the root of the summed squares, the
-amplitude carrying the run's power; densities (`psd`) as their sum divided by `bin_factor`, so that PSD values times
-`bin_width_hz` integrate to the same power as the unreduced spectrum (#672).
+bins combined. For `amplitude` and `rms`, reduction takes the root of the sum of squared displayed magnitudes.
+A unit cosine at bin 128 in a 4096-point periodic Hann window peaks at 1 but gives √1.5 ≈ 1.224745
+when its amplitude spectrum is reduced to one value. The adjacent bins each contribute 0.5².
+
+For physical power integrate PSD. Equivalently, before reduction, sum the squared RMS bins and multiply by
+`bin_width_hz / enbw_hz`. For peak amplitudes halve each squared interior term first, leaving DC and Nyquist
+unchanged. Reduced PSD uses the sum divided by `bin_factor` so its integral is preserved (#672).
 `bin_factor` says how many bins each value covers, and `bin_width_hz` is the width of one value. The last value covers
 the bins that remain, which can be fewer than `bin_factor`; it ends at half the sample rate. Its density is still
 divided by the full `bin_factor`, so the sum stays exact, but it understates the density of those few bins. The work limits are 268,435,456 transformed samples per
@@ -152,7 +161,12 @@ returned, otherwise it is that spectrum reduced as above.
 | `kurtosis` | fourth central moment / second² (Pearson: 3 for Gaussian noise, 1.5 for a sine); NULL for a constant interval |
 | `band_rms` | per band `[low, high)`: the square root of the PSD summed over the bins whose centre lies in the band, times the bin width; NULL for a band without a bin |
 
-Moments use compensated sums over two passes. Bands come from the Welch PSD with a Hann window, half overlap and the
+Since SQL 0.3.23, moments and detrending sum offsets with compensation so a rounded mean need
+not erase small variations. The capture indicator cache uses version `v2` and ignores older entries.
+Amplitude and RMS calculations avoid squaring away tiny signals such as a 1e−200 tone. The physical PSD
+can still fall below the float64 range.
+
+Bands come from the Welch PSD with a Hann window, half overlap and the
 mean removed, over the default segment unless `segment` is given (`band_segment` reports it). `morlet_interval_stats`
 and the metric bridge's `interval-stats-v1` calculation are unchanged.
 

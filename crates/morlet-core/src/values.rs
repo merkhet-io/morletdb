@@ -133,6 +133,34 @@ fn p75(samples: &[f64]) -> f64 {
     }
 }
 
+/// An opt-in segment representation. Comparison rules are independent of this version.
+pub const CENTERED_VERSION: &str = "simple-centered-v1";
+
+/// Same eight fields as simple-v1. Central moments use relative centering,
+/// scaling and compensated sums as in the interval indicators (#757, #758).
+pub fn centered(samples: &[f64], sample_rate_hz: f64) -> Result<Vec<f64>, SignalError> {
+    if samples.is_empty() || samples.len() > MAX_SEGMENT_SAMPLES {
+        return Err(SignalError::SegmentLength);
+    }
+    if samples.iter().any(|v| v.abs() > crate::MAX_AMPLITUDE) {
+        return Err(SignalError::InvalidSample);
+    }
+    if !(sample_rate_hz.is_finite() && sample_rate_hz > 0.) {
+        return Err(SignalError::InvalidSampleRate);
+    }
+    let (i, std) = crate::spectrum::moments(samples).map_err(|_| SignalError::InvalidSample)?;
+    Ok(vec![
+        samples.len() as f64 / sample_rate_hz,
+        i.mean,
+        std,
+        i.rms,
+        p75(samples),
+        i.peak,
+        if i.rms > 0. { i.crest_factor } else { 0. },
+        if i.peak_to_peak > 0. { i.kurtosis } else { 0. },
+    ])
+}
+
 pub fn simple(samples: &[f64], sample_rate_hz: f64) -> Result<Vec<f64>, SignalError> {
     if samples.is_empty() || samples.len() > MAX_SEGMENT_SAMPLES {
         return Err(SignalError::SegmentLength);
@@ -286,6 +314,19 @@ mod tests {
             if rms > 0.0 { peak / rms } else { 0.0 },
             kurtosis,
         ])
+    }
+
+    #[test]
+    fn centered_segments_keep_raw_rms_and_distinguish_tiny_steps() {
+        for level in [0., -0.1, 100_000_000.1, 1e-200] {
+            let v = centered(&[level; 513], 4096.).unwrap();
+            assert_eq!((v[1], v[2], v[7]), (level, 0., 0.));
+            assert!((v[3] - level.abs()).abs() <= level.abs() * f64::EPSILON);
+        }
+        let a = 1e8_f64;
+        let v = centered(&[a, a.next_up()], 1.).unwrap();
+        assert_eq!((v[2], v[7]), ((a.next_up() - a) / 2., 1.));
+        assert_eq!(centered(&[-1e-200, 1e-200], 1.).unwrap()[7], 1.);
     }
 
     #[test]
