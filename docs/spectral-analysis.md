@@ -156,15 +156,19 @@ returned, otherwise it is that spectrum reduced as above.
 | `peak` | the largest absolute value |
 | `peak_to_peak` | maximum minus minimum |
 | `rms` | root mean square of the samples (not detrended) |
-| `crest_factor` | peak / RMS; NULL when the RMS is 0 |
+| `crest_factor` | peak / RMS evaluated before rounding the RMS to channel units. NULL for all-zero samples |
 | `skewness` | third central moment / second^1.5; NULL for a constant interval |
 | `kurtosis` | fourth central moment / second² (Pearson: 3 for Gaussian noise, 1.5 for a sine); NULL for a constant interval |
-| `band_rms` | per band `[low, high)`: the square root of the PSD summed over the bins whose centre lies in the band, times the bin width; NULL for a band without a bin |
+| `band_rms` | per band `[low, high)`: `sqrt(sum(PSD × bin width))` over bin centres in the band. NULL for a band without a bin |
 
 Since SQL 0.3.23, moments and detrending sum offsets with compensation so a rounded mean need
-not erase small variations. The capture indicator cache uses version `v2` and ignores older entries.
+not erase small variations. The capture indicator cache uses version `v3` and ignores older entries.
 Amplitude and RMS calculations avoid squaring away tiny signals such as a 1e−200 tone. The physical PSD
-can still fall below the float64 range.
+can still fall below the float64 range. Band RMS integrates scaled power directly, before rounding
+the PSD bins. For example, a resolved 1e−200 cosine has an RMS of about 7.07e−201 in a band
+covering the Hann main lobe even when the displayed PSD bins round to zero. A crest factor
+can likewise be finite when the reported RMS rounds to zero. Stored context values keep
+their versioned rounding rules.
 
 Bands come from the Welch PSD with a Hann window, half overlap and the
 mean removed, over the default segment unless `segment` is given (`band_segment` reports it). `morlet_interval_stats`

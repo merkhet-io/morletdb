@@ -156,7 +156,9 @@ pub fn centered(samples: &[f64], sample_rate_hz: f64) -> Result<Vec<f64>, Signal
         i.rms,
         p75(samples),
         i.peak,
-        if i.rms > 0. { i.crest_factor } else { 0. },
+        // simple-centered-v1 stores the ratio of rounded fields, even
+        // for subnormal RMS. Keep existing histories comparable.
+        if i.rms > 0. { i.peak / i.rms } else { 0. },
         if i.peak_to_peak > 0. { i.kurtosis } else { 0. },
     ])
 }
@@ -314,6 +316,12 @@ mod tests {
             if rms > 0.0 { peak / rms } else { 0.0 },
             kurtosis,
         ])
+    }
+
+    #[test]
+    fn stored_crest_factor_keeps_centered_v1_rounding() {
+        let x = [f64::from_bits(1), 0.];
+        assert_eq!(centered(&x, 1.).unwrap()[6], 1.);
     }
 
     #[test]
