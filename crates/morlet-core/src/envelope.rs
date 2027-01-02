@@ -1396,12 +1396,28 @@ mod tests {
         }
     }
 
-    /// The numerical side of the Lean bound (`formal/lean/Morlet/FftError.lean`, `fft_error_closed`, #749):
+    #[test]
+    fn inverse_rounds_each_subnormal_quotient_once() {
+        // A two-point impulse gives exact quotients of 0.5 and 1.5
+        // subnormal units. Both ties round to the even significand.
+        let mut re = [f64::from_bits(1), 0.];
+        let mut im = [f64::from_bits(3), 0.];
+        fft(&mut re, &mut im, true);
+        assert_eq!(re, [0.; 2]);
+        assert_eq!(im, [f64::from_bits(2); 2]);
+        let mut re = [0.25];
+        let mut im = [-0.5];
+        fft(&mut re, &mut im, true);
+        assert_eq!((re, im), ([0.25], [-0.5]));
+    }
+
+    /// The numerical side of the Lean bounds (`fft_error_closed`, `ifft_error_dft`, #749):
     /// - its twiddle premise: every table entry is within `τ = 2^-50` of the exact twiddle. An entry carries the
     ///   error of `(2π)_f64` (up to 1.2e-16 at angle π), the rounding of `2π·j` (half an ulp of the angle, up to
     ///   2.2e-16) and that of `sin_cos`; entries measured up to 4e-16, so 2^-51 = 4.4e-16 would leave no margin;
-    /// - its conclusion: every output bin of the shipped forward `fft` of inputs of modulus at most 1 is within
-    ///   `n · log2(n) · (L + H)` of the exact DFT, with `L` and `H` from `formal/lean/scripts/fft_error_constants.py`.
+    /// - for inputs of modulus at most 1, set E = log2(n) · (L + H) with the constants from
+    ///   `formal/lean/scripts/fft_error_constants.py`. The bound per bin is n · E for the forward transform
+    ///   and (1 + u) · E + u + r · eta for the normalized inverse, including rounding both final divisions.
     ///
     /// The reference is an independent double-double transform (about 106 bits), so its own error is negligible
     /// here. The test reports how far below the bound the measured error is; the bound is for the worst case.
@@ -1411,8 +1427,10 @@ mod tests {
         let tau = 2f64.powi(-50);
         let l = f64::from_bits(0x3CC8_D413_CCD0_0053); // 0x1.8d413ccd00053p-51, an upper bound of L
         let mut worst_twiddle = 0.0f64;
-        let mut worst_ratio = 0.0f64;
-        let h = 2f64.powi(-1073); // an upper bound of H
+        let mut worst_ratio = [0.0f64; 2];
+        let h = f64::from_bits(2); // 2^-1073, an upper bound of H
+        let u = f64::EPSILON / 2.;
+        let r_eta = f64::from_bits(1); // upper bound since r < 2 and eta = 2^-1075
         let pi = Dd(std::f64::consts::PI, 1.224_646_799_147_353_2e-16);
         // exact twiddles of the largest size; entry `j` of size `n` is entry `j * (N / n)` here
         let big = 1usize << M_MAX;
@@ -1433,39 +1451,65 @@ mod tests {
             let n = 1usize << m;
             let stride = big / n;
             let cos: Vec<Dd> = (0..n / 2).map(|j| cos_big[j * stride]).collect();
-            let sin: Vec<Dd> = (0..n / 2).map(|j| sin_big[j * stride]).collect();
-            // the premise: |table entry - exact twiddle| <= tau
-            let t = twiddles(n, false);
-            for j in 0..n / 2 {
-                let d = cos[j].diff(t.0[j]).hypot(sin[j].diff(t.1[j]));
-                assert!(d <= tau, "n={n} j={j}: twiddle off by {d:e}");
-                worst_twiddle = worst_twiddle.max(d);
-            }
-            // The theorem's bound n·m·(L + H), evaluated in f64; the margin covers that evaluation's rounding.
-            let bound = n as f64 * m as f64 * (l + h) * (1.0 + 1e-12);
             let random: Vec<(f64, f64)> = (0..n).map(|_| (next(), next())).collect();
             let constant = vec![(0.7, 0.7); n];
-            for input in [random, constant] {
-                let mut re: Vec<f64> = input.iter().map(|v| v.0).collect();
-                let mut im: Vec<f64> = input.iter().map(|v| v.1).collect();
-                let mut rre: Vec<Dd> = re.iter().map(|&v| Dd(v, 0.0)).collect();
-                let mut rim: Vec<Dd> = im.iter().map(|&v| Dd(v, 0.0)).collect();
-                fft(&mut re, &mut im, false);
-                dd_fft(&mut rre, &mut rim, &cos, &sin);
-                let worst = (0..n)
-                    .map(|k| rre[k].diff(re[k]).hypot(rim[k].diff(im[k])))
-                    .fold(0.0f64, f64::max);
-                assert!(
-                    worst <= bound,
-                    "n={n}: error {worst:e} above the proved bound {bound:e}"
-                );
-                worst_ratio = worst_ratio.max(worst / bound);
-                if m == M_MAX {
-                    eprintln!("n={n}: largest bin error {worst:.3e}, proved bound {bound:.3e}");
+            for inverse in [false, true] {
+                let sin: Vec<Dd> = (0..n / 2)
+                    .map(|j| {
+                        let s = sin_big[j * stride];
+                        if inverse {
+                            s.neg()
+                        } else {
+                            s
+                        }
+                    })
+                    .collect();
+                let t = twiddles(n, inverse);
+                for j in 0..n / 2 {
+                    let d = cos[j].diff(t.0[j]).hypot(sin[j].diff(t.1[j]));
+                    assert!(
+                        d <= tau,
+                        "n={n} inverse={inverse} j={j}: twiddle off by {d:e}"
+                    );
+                    worst_twiddle = worst_twiddle.max(d);
+                }
+                // Round 1+u up, then allow for rounding in the evaluation of the bound.
+                let e = m as f64 * (l + h);
+                let bound = if inverse {
+                    (1. + f64::EPSILON) * e + u + r_eta
+                } else {
+                    n as f64 * e
+                } * (1. + 1e-12);
+                for input in [&random, &constant] {
+                    let mut re: Vec<f64> = input.iter().map(|v| v.0).collect();
+                    let mut im: Vec<f64> = input.iter().map(|v| v.1).collect();
+                    let mut rre: Vec<Dd> = re.iter().map(|&v| Dd(v, 0.0)).collect();
+                    let mut rim: Vec<Dd> = im.iter().map(|&v| Dd(v, 0.0)).collect();
+                    fft(&mut re, &mut im, inverse);
+                    dd_fft(&mut rre, &mut rim, &cos, &sin);
+                    if inverse {
+                        for v in rre.iter_mut().chain(&mut rim) {
+                            *v = v.div_f(n as f64);
+                        }
+                    }
+                    let mut worst = 0.0_f64;
+                    for k in 0..n {
+                        let error = rre[k].diff(re[k]).hypot(rim[k].diff(im[k]));
+                        assert!(
+                            error <= bound,
+                            "n={n} inverse={inverse} bin={k}: {error:e} > {bound:e}"
+                        );
+                        worst = worst.max(error);
+                    }
+                    let ratio = &mut worst_ratio[usize::from(inverse)];
+                    *ratio = ratio.max(worst / bound);
+                    if m == M_MAX {
+                        eprintln!("n={n} inverse={inverse}: largest bin error {worst:.3e}, bound {bound:.3e}");
+                    }
                 }
             }
         }
         eprintln!("largest twiddle error {worst_twiddle:.3e} (premise: {tau:.3e})");
-        eprintln!("largest error / bound over all sizes: {worst_ratio:.3e}");
+        eprintln!("largest error / bound over all sizes (forward, inverse): {worst_ratio:?}");
     }
 }
