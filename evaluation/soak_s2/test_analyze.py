@@ -123,6 +123,18 @@ class Evidence(unittest.TestCase):
         self.write("probe.jsonl", first, dict(at=900, error="database unavailable"), last)
         self.check("stored >= 97%", "PASS")
 
+    def test_summary_does_not_repeat_invalid_archive_counts(self):
+        for bad in (None, float("nan"), -1, "1", True):
+            with self.subTest(bad=bad):
+                self.write("probe.jsonl", dict(self.last, recordings=bad, db_bytes=bad))
+                result = analyze.analyze(self.args)
+                json.dumps(result, allow_nan=False)
+                db = result["summary"]["database"]
+                self.assertEqual(db, {"stored_samples": 40_000_000, "recordings": None, "db_gib": None})
+        self.write("probe.jsonl", dict(self.last, db_bytes=2**29))
+        self.assertEqual(analyze.analyze(self.args)["summary"]["database"],
+                         {"stored_samples": 40_000_000, "recordings": 1, "db_gib": 0.5})
+
     def test_verify_problems_survive_truncation(self):
         self.write("probe.jsonl")
         self.write("verify", dict(self.detail, problems=["missing chunk"]))

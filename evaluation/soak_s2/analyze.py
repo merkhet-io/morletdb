@@ -493,8 +493,10 @@ def analyze(a) -> dict:
             half = [h for t, h in unb if t >= unb[len(unb) // 2][0]]
             S["unsearchable_backlog_h"] = {"max": round(max(h for _, h in unb), 3), "last": round(unb[-1][1], 3),
                                            "max_second_half": round(max(half), 3)}
-        S["database"] = {"stored_samples": pr[-1]["stored_samples"], "recordings": pr[-1].get("recordings"),
-                         "db_gib": round(pr[-1].get("db_bytes", 0) / 2**30, 3)}
+        recordings, db_bytes = pr[-1].get("recordings"), pr[-1].get("db_bytes")
+        S["database"] = {"stored_samples": pr[-1]["stored_samples"],
+                         "recordings": recordings if count(recordings) else None,
+                         "db_gib": round(db_bytes / 2**30, 3) if count(db_bytes) else None}
     fs = [r["soak_fs"] for r in host if r.get("soak_fs")]
     if fs:
         S["soak_fs_used_gib"] = {"first": round(fs[0]["used"] / 2**30, 2), "last": round(fs[-1]["used"] / 2**30, 2)}
