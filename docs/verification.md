@@ -150,7 +150,7 @@ harnesses to the sixteen above:
 |---|---|---|---|
 | `ord32` / `from_ord32` | Inverse for every f32 bit pattern; every i64 in the map's range maps back unchanged, and integers outside it are refused | Kani `ord32_is_a_bijection` | **proven** |
 | `check_runs` | Accepted sign runs are positive and sum exactly to the declared sample count; no input panics | Kani `sign_runs_are_checked` | **proven** (up to 4 arbitrary i64 lengths, count up to `MAX_SAMPLES`) |
-| Serialized round trip | Decoding a sealed version-6 chunk returns its samples bit for bit, for both kinds, with or without corrections, fixed or LPC streams (the sign-run stream fixed), and every checksum, float32 grid-value and widening function | Lean `Morlet.ChunkV6.chunk6_roundtrip` in a hand-transcribed model (with `f32_bits`, one `bv_decide` over all 2^32 patterns), compared with the shipped decoder on the 10 golden chunks | **proven in the model** (#751 step 3) |
+| Serialized round trip | Decoding a sealed version-6 chunk returns its samples bit for bit, for both kinds, with or without corrections, fixed or LPC streams (the sign-run stream fixed), provided every widened sample passes `validate`, for every checksum, float32 grid-value and widening function | Lean `Morlet.ChunkV6.chunk6_roundtrip` in a hand-transcribed model (with `f32_bits`, one `bv_decide` over all 2^32 patterns), compared with the shipped decoder on the 10 golden chunks | **proven in the model** (#751 step 3) |
 
 The nightly [`decode_v6` fuzz target](../crates/grizzbit/fuzz/fuzz_targets/decode_v6.rs)
 feeds arbitrary bodies behind grid or sign/magnitude version-6 headers, recomputes
