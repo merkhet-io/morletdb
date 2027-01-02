@@ -527,6 +527,17 @@ class SearchableAppend(unittest.TestCase):
             self.conn.commit()
             self.assertEqual(self.progress(reader), p)
 
+    def test_failed_call_leaves_idle_connection_idle(self):
+        for start, samples in ((-1, self.x), (256, []), (256, [np.nan])):
+            with self.subTest(start=start, n=len(samples)):
+                with self.assertRaises(morletdb.InvalidInputError):
+                    self.db.append_searchable(self.coll, "r", start, samples, window=512)
+                self.assertEqual(self.conn.info.transaction_status, psycopg.pq.TransactionStatus.IDLE)
+        with self.assertRaises(morletdb.SearchIncompleteError):
+            self.db.append_searchable(self.coll, "r", 256, self.x[256:], window=512, max_windows=1)
+        self.assertEqual(self.conn.info.transaction_status, psycopg.pq.TransactionStatus.IDLE)
+        self.assertEqual(self.progress().received_samples, 256)
+
     def test_limit_rolls_back_every_chunk_in_autocommit(self):
         self.conn.autocommit = True
         before = self.progress()

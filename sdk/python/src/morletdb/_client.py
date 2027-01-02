@@ -69,7 +69,7 @@ class Client:
     """One connection to a MorletDB (PostgreSQL with pg_morlet) database.
 
     Transactions: ordinary methods run in the connection's current transaction. `append_searchable`
-    uses a savepoint unless it needs its own transaction in autocommit mode. `investigate`
+    uses a savepoint inside an existing transaction. `investigate`
     owns a read-only transaction on an idle connection, or uses a savepoint in a compatible caller snapshot. With
     `Client.connect(...)` used as a context manager, the client owns the connection and commits on a
     clean exit (rolls back on an exception) and closes it. With `Client(connection)` the caller keeps
@@ -387,13 +387,7 @@ class Client:
         """
         window, stride = _freshness.grid(window, stride)
         limit = _freshness.positive_integer("max_windows", max_windows, 1_000_000)
-        # A psycopg transaction block on an idle connection would commit on
-        # success. Start the caller's implicit transaction first so the block
-        # is a savepoint, as it is when the caller already has a transaction.
-        if (not self.connection.autocommit
-                and self.connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE):
-            self._execute("SELECT 1")
-        with self.connection.transaction():
+        with _freshness.append_transaction(self):
             self.append(collection, recording_id, start_sample, samples)
             self._one("SELECT public.morlet_build_envelopes(%s::regclass,%s,%s,%s,%s)",
                       (collection, recording_id, window, stride, limit))

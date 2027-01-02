@@ -308,10 +308,11 @@ up on an older backlog, run `build_search_index` on the same grid separately and
 before retrying. The builder resumes from the last start. It cannot fill interior gaps or recover
 removed samples. An incompatible stride or disabled envelopes can also cause a server error.
 
-The helper uses a savepoint in a caller transaction, including one started implicitly on an idle
-connection. You still control the commit. In autocommit mode with no transaction open it wraps the
-whole operation in one transaction. Other connections see the append and built rows together after
-commit. A later plain `append` can leave the grid behind again.
+The helper uses a savepoint inside an existing transaction. On an idle connection with autocommit
+off, success leaves the transaction for you to commit and failure restores the idle state.
+In autocommit mode with no transaction open it wraps the whole operation in one transaction.
+Use a dedicated connection for the duration of this call. Other connections see the append and
+built rows together after commit. A later plain `append` can leave the grid behind again.
 
 ## Search
 

@@ -2,16 +2,38 @@
 from __future__ import annotations
 
 import operator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import numpy as np
 from psycopg import sql
+from psycopg.pq import TransactionStatus
 
 from ._errors import InvalidInputError, NotFoundError, SearchIncompleteError, UnsupportedError
 from ._types import SearchProgress
 
 if TYPE_CHECKING:
     from ._client import Client
+
+
+@contextmanager
+def append_transaction(db: Client):
+    conn = db.connection
+    if conn.autocommit or conn.info.transaction_status != TransactionStatus.IDLE:
+        # A transaction on idle autocommit, otherwise a savepoint.
+        with conn.transaction():
+            yield
+        return
+
+    # On a default idle connection let the first statement start the
+    # implicit transaction. Success leaves it to the caller to commit.
+    # A failure must undo only the transaction this call started.
+    try:
+        yield
+    except BaseException:
+        if conn.info.transaction_status != TransactionStatus.IDLE:
+            conn.rollback()
+        raise
 
 
 def positive_integer(name, value, upper):
