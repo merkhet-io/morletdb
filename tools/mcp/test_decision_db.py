@@ -55,6 +55,28 @@ class DecisionOnADatabase(unittest.TestCase):
     def tearDownClass(cls):
         cls.conn.close()
 
+    def test_centered_history_uses_the_selected_representation(self):
+        c = self.conn
+        with c.transaction(force_rollback=True):
+            c.execute("SELECT morlet_create_stream_collection('public','dcenter'); "
+                      "SELECT morlet_enable_context('dcenter'); SELECT morlet_enable_centered_values('dcenter')")
+            for i in range(5):
+                rid = f"c{i}"
+                c.execute("SELECT morlet_start_recording('dcenter',%s,1000,'a','V')", (rid,))
+                c.execute("SELECT morlet_append_chunk('dcenter',%s,0,%s::float8[])", (rid, wave(i)))
+                ctx = [{"recording_id": rid, "key": "block", "value": "A", "start_sample": 0, "end_sample": 2048}]
+                c.execute("SELECT morlet_add_context('dcenter',%s,%s)", (rid, json.dumps(ctx)))
+                c.execute("SELECT morlet_build_context_segments('dcenter',%s,ARRAY['block'])", (rid,))
+                c.execute("SELECT morlet_build_context_values('dcenter',%s)", (rid,))
+            sid = decision.segment_at(c, 'public.dcenter', 'c4', 0)
+            opts = dict(neighbors=1, summary_quantile=True)
+            plain = decision.decision_state(c, 'public.dcenter', sid, **opts)
+            cache = decision.HistoryCache()
+            for _ in range(2):
+                self.assertEqual(plain, decision.decision_state(c, 'public.dcenter', sid, history_cache=cache, **opts))
+            self.assertEqual(plain["history"]["size"], 4)
+            self.assertIsNotNone(plain["summary"]["score_quantile"])
+
     def test_summary_score_equals_the_sql_summary(self):
         for rid in ("p03-a", "p07-b", "p12-a"):
             seg = decision.segment_at(self.conn, C, rid, 0)
@@ -432,7 +454,8 @@ class HistoryCacheAcrossAuthorization(unittest.TestCase):
     application-defined row security scope) gives that caller's uncached states and nothing it cannot read. Both
     enablement orders (row security before and after context)."""
 
-    COLLECTIONS = (("public.dscope1", False), ("public.dscope2", True))
+    COLLECTIONS = (("public.dscope1", False), ("public.dscope2", True),
+                   ("public.dscope3", False), ("public.dscope4", True))
 
     @classmethod
     def setUpClass(cls):
@@ -466,6 +489,8 @@ class HistoryCacheAcrossAuthorization(unittest.TestCase):
         if rls_first:
             c.execute(f"SELECT morlet_enable_row_security('public.{name}'::regclass)")
         c.execute(f"SELECT morlet_enable_context('public.{name}')")
+        if name in ("dscope3", "dscope4"):
+            c.execute(f"SELECT morlet_enable_centered_values('public.{name}')")
         if not rls_first:
             c.execute(f"SELECT morlet_enable_row_security('public.{name}'::regclass)")
         for site, shift in (("B", 0), ("A", 20)):      # two scopes of the same size and context
@@ -503,6 +528,20 @@ class HistoryCacheAcrossAuthorization(unittest.TestCase):
         self.assertEqual(json.dumps(a, sort_keys=True, default=str), json.dumps(b, sort_keys=True, default=str))
         self.assertFalse({r for r in recordings_in(b) if r.startswith(hidden)}, "history the caller cannot read")
         return b
+
+    def test_detail_and_direct_values_obey_the_same_scope(self):
+        self.conn.execute("SET ROLE dscope_b")
+        for coll, _ in self.COLLECTIONS:
+            with self.subTest(collection=coll):
+                row = self.conn.execute(
+                    f"SELECT count(*), bool_and(v.representation=morlet_value_representation(%s::regclass)) "
+                    f"FROM {coll}_ctx_values v", (coll,)).fetchone()
+                self.assertEqual(row, (6, True))
+                sid = decision.segment_at(self.conn, coll, "B06", 5)
+                row = self.conn.execute(
+                    "SELECT hist_n, quantile_n FROM morlet_compare_summary_detail(%s::regclass, %s)",
+                    (coll, sid)).fetchone()
+                self.assertEqual(row, (5, 5))
 
     def test_another_role_on_the_same_connection(self):
         for coll, _ in self.COLLECTIONS:

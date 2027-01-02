@@ -327,6 +327,25 @@ mod tests {
         assert!(ChunkExtractor::from_checkpoint(bad).is_err());
     }
     #[test]
+    fn centered_checkpoint_roundtrip_keeps_the_extractor() {
+        for (rate, version) in [
+            (4096., morlet::CENTERED_VERSION),
+            (100., morlet::LOWRATE_CENTERED_VERSION),
+        ] {
+            let mut original =
+                ChunkExtractor::with_extractor(rate, 512, 256, "none", version).unwrap();
+            original.push(0, &[0.1; 123]).unwrap();
+            let bytes = serde_json::to_vec(&original.checkpoint()).unwrap();
+            let mut restored =
+                ChunkExtractor::from_checkpoint(serde_json::from_slice(&bytes).unwrap()).unwrap();
+            assert_eq!(restored.checkpoint().extractor_version, version);
+            let actual = restored.push(123, &[0.1; 389]).unwrap();
+            assert_eq!(actual, original.push(123, &[0.1; 389]).unwrap());
+            assert!(actual[0].features.iter().all(|v| *v == 0.));
+        }
+    }
+
+    #[test]
     fn lowrate_streams_checkpoint_their_version() {
         let samples: Vec<f64> = (0..5000).map(|i| (i as f64 / 7.).sin()).collect();
         assert!(ChunkExtractor::new(100., 2048, 512, "zscore").is_err());

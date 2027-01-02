@@ -1,5 +1,6 @@
 //! Portable signal primitives and the versioned Morlet extractor.
 pub mod capture;
+mod center;
 pub mod chunks;
 pub mod compare;
 pub mod envelope;
@@ -45,10 +46,10 @@ impl fmt::Display for SignalError {
             Self::MorletLength => "Morlet extraction requires 512..32768 samples",
             Self::InvalidSampleRate => "sample_rate_hz must be finite and in [128,200000]",
             Self::InvalidLowSampleRate => {
-                "morlet-energy-lowrate-v1 requires a finite sample_rate_hz in [1,128)"
+                "low-rate Morlet extraction requires a finite sample_rate_hz in [1,128)"
             }
             Self::UnknownExtractor => {
-                "extractor must be morlet-energy-v1 or morlet-energy-lowrate-v1"
+                "extractor must be morlet-energy-v1, morlet-energy-lowrate-v1, morlet-energy-v2 or morlet-energy-lowrate-v2"
             }
             Self::NumericalFailure => "signal produces non-finite features at this numeric scale",
             Self::SegmentLength => "segments must contain 1..1048576 samples",

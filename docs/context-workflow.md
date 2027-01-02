@@ -104,6 +104,26 @@ To look at recordings, context lanes and comparisons interactively, use the loca
 - **Compare without context:** add a key every segment shares (for example
   `machine`) and pass `match_keys => ARRAY['machine']`.
 
+## Centered context values (experimental, SQL 0.3.23)
+
+For a new collection, the owner can select `simple-centered-v1` after enabling context and before building values.
+
+```sql
+SELECT morlet_enable_centered_values('spindle');
+SELECT morlet_value_representation('spindle');
+```
+
+The same eight fields and size limit apply. Centered moments preserve small changes on a large baseline.
+A constant segment has zero standard deviation and uses the segment convention of zero for kurtosis.
+RMS includes DC. This selection is independent of the Morlet extractor and the `simple-v1` / `simple-v2`
+comparison floor rules. The default stored representation and `morlet_simple_values` remain `simple-v1`.
+
+Enabling adds a validated constraint on the values table. The operation takes a table lock and fails if
+legacy rows exist, even if row security hides them. Repeated enablement is safe. For an existing history,
+rebuild in a separate collection from retained raw samples and the same recording specification, provenance,
+context, segment settings and labels. Keep the original history where compaction prevents a full rebuild.
+Comparisons read only the selected representation.
+
 ## Summary and calibration (phase 2)
 
 **`morlet_compare_summary` returns one row per comparison:**
@@ -111,12 +131,16 @@ To look at recordings, context lanes and comparisons interactively, use the loca
   `kurtosis`, with `top_value` naming the value behind it. This is the evaluated
   score: AUROC 0.81 on the Bosch CNC anomalies (C2) and 0.88 on the MillingVibes
   surface-quality labels (C3).
-- **`score_quantile`:** the score's rank among leave-one-out scores of the same
-  history, so 0.99 means "more unusual than 99% of normal history segments are in
-  their own context".
-  - This is a per-context calibration of the alarm. It is NULL above 2000 history
-    segments.
-  - It has not been evaluated with several contexts yet.
+- **`score_quantile`** is an empirical midrank. Score each history segment against the others, with the
+  same floors and spreads. Count defined scores strictly below the query plus half of those tied, then
+  divide by the number of defined scores. All ties give 0.5. This rank alone gives no false-alarm guarantee.
+  - Experimental `morlet_compare_summary_detail` (SQL 0.3.23) accepts the same arguments and appends
+    `quantile_n`, the denominator. `hist_n` includes all eligible rows. For example, with one active value,
+    query 1.5, history [0, 0, 1, 1], unit spread and zero floor, only two omitted rows have a nonzero
+    reference median. The rank is 1 with `quantile_n = 2` and `hist_n = 4`.
+  - A missing query score or fewer than two defined history scores gives a NULL rank. Zero defined scores
+    gives `quantile_n = 0`. Below `min_history` or above 2,000 history segments ranking is skipped and
+    both the rank and its denominator are NULL.
 - **`duration_relative_deviation`,** separately, because duration was the
   strongest single value in C2.
 - **`calibrated_score`:** experimental, see below.

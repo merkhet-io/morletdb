@@ -9,17 +9,58 @@
 //!
 //! The score quantile places the query among leave-one-out scores of the history itself:
 //! each history segment is scored against the others with the same spreads. It is a
-//! per-context calibration: 0.99 means the query deviates more than 99% of normal history
-//! segments do from their own context.
+//! midrank among defined scores, with half credit for ties. It is an empirical rank.
 
-/// Median of a non-empty slice (average of the two middle values for even lengths).
-fn median(v: &mut [f64]) -> f64 {
-    v.sort_by(f64::total_cmp);
-    let n = v.len();
-    if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
+/// Central order statistics before deleting a row. Equal elements are interchangeable.
+/// For an even length only the two central values are needed.
+struct Middle {
+    lower: f64,
+    pivot: f64,
+    upper: f64,
+    even: bool,
+}
+
+impl Middle {
+    fn select(col: &mut [f64]) -> Self {
+        let n = col.len();
+        let (left, &mut pivot, right) = col.select_nth_unstable_by(n / 2, f64::total_cmp);
+        let lower = left.iter().copied().max_by(f64::total_cmp).unwrap_or(pivot);
+        let upper = if n.is_multiple_of(2) {
+            pivot // Even lengths use only the lower neighbor.
+        } else {
+            right
+                .iter()
+                .copied()
+                .min_by(f64::total_cmp)
+                .unwrap_or(pivot)
+        };
+        Self {
+            lower,
+            pivot,
+            upper,
+            even: n.is_multiple_of(2),
+        }
+    }
+
+    fn median(&self) -> f64 {
+        if self.even {
+            (self.lower + self.pivot) / 2.0
+        } else {
+            self.pivot
+        }
+    }
+
+    // Sorted ranks r-1, r, r+1 suffice (r = n/2). Removing a tie at the pivot
+    // has the same effect as deleting rank r, even when the tie spans ranks.
+    fn without(&self, x: f64) -> f64 {
+        use std::cmp::Ordering::*;
+        match (self.even, x.total_cmp(&self.pivot)) {
+            (true, Less) => self.pivot,
+            (true, _) => self.lower,
+            (false, Less) => (self.pivot + self.upper) / 2.0,
+            (false, Equal) => (self.lower + self.upper) / 2.0,
+            (false, Greater) => (self.lower + self.pivot) / 2.0,
+        }
     }
 }
 
@@ -31,6 +72,19 @@ pub fn calibrated_deviations(
     spreads: &[Option<f64>],
     floors: &[f64],
 ) -> Vec<Option<f64>> {
+    deviations(query, history, spreads, floors, &mut [])
+}
+
+// With ranking enabled, accumulate one maximum per omitted row while each
+// column's middle ranks are available. An empty slice skips this work entirely.
+fn deviations(
+    query: &[f64],
+    history: &[&[f64]],
+    spreads: &[Option<f64>],
+    floors: &[f64],
+    omitted: &mut [Option<f64>],
+) -> Vec<Option<f64>> {
+    let mut col = Vec::with_capacity(history.len());
     (0..query.len())
         .map(|j| {
             let spread = spreads
@@ -41,10 +95,125 @@ pub fn calibrated_deviations(
             if history.is_empty() {
                 return None;
             }
-            let mut col: Vec<f64> = history.iter().map(|h| h[j]).collect();
-            let med = median(&mut col);
+            col.clear();
+            col.extend(history.iter().map(|h| h[j]));
+            let middle = Middle::select(&mut col);
             let floor = floors.get(j).copied().unwrap_or(0.0);
-            (med.abs() > floor).then(|| (query[j] - med).abs() / med.abs() / spread)
+            let deviation = |x: f64, med: f64| {
+                (med.abs() > floor).then(|| (x - med).abs() / med.abs() / spread)
+            };
+            for (row, best) in history.iter().zip(omitted.iter_mut()) {
+                if let Some(d) = deviation(row[j], middle.without(row[j])) {
+                    *best = Some(best.map_or(d, |x| x.max(d)));
+                }
+            }
+            deviation(query[j], middle.median())
+        })
+        .collect()
+}
+
+// For matching widths the query and all omitted scores use the same selection.
+// O(w n) time for n rows of width w, with O(n) scratch in addition to the output.
+// Unequal widths retain the direct definition and its per-row width semantics.
+fn ranked_deviations(
+    query: &[f64],
+    history: &[&[f64]],
+    spreads: &[Option<f64>],
+    floors: &[f64],
+) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+    if history.iter().any(|row| row.len() != query.len()) {
+        let dev = calibrated_deviations(query, history, spreads, floors);
+        // Historically an undefined query short-circuits before reading
+        // additional columns of a ragged history.
+        let omitted = if dev.iter().any(Option::is_some) {
+            loo_scores_direct(history, spreads, floors)
+        } else {
+            Vec::new()
+        };
+        return (dev, omitted);
+    }
+    let mut omitted = vec![None; history.len()];
+    let dev = if history.len() < 2 {
+        calibrated_deviations(query, history, spreads, floors)
+    } else {
+        deviations(query, history, spreads, floors, &mut omitted)
+    };
+    (dev, omitted)
+}
+
+fn midrank(score: Option<f64>, omitted: Vec<Option<f64>>) -> (Option<f64>, usize) {
+    let mut count = 0;
+    let mut weight = 0.0;
+    for s in omitted.into_iter().flatten() {
+        count += 1;
+        if let Some(q) = score {
+            if s < q {
+                weight += 1.0;
+            } else if s == q {
+                weight += 0.5;
+            }
+        }
+    }
+    (
+        (score.is_some() && count >= 2).then(|| weight / count as f64),
+        count,
+    )
+}
+
+/// Query deviations and optional empirical rank. A missing count means the
+/// caller skipped ranking. Zero means no leave-one-out score was defined.
+pub struct Summary {
+    pub deviations: Vec<Option<f64>>,
+    pub score: Option<f64>,
+    pub quantile: Option<f64>,
+    pub defined: Option<usize>,
+}
+
+/// For matching widths, each active column takes one linear selection and
+/// scans of the resulting partitions. With unequal widths, the direct path
+/// can take quadratic work per column and skips ranking an undefined query.
+pub fn summary(
+    query: &[f64],
+    history: &[&[f64]],
+    spreads: &[Option<f64>],
+    floors: &[f64],
+    rank: bool,
+) -> Summary {
+    let (deviations, omitted) = if rank {
+        ranked_deviations(query, history, spreads, floors)
+    } else {
+        (
+            calibrated_deviations(query, history, spreads, floors),
+            Vec::new(),
+        )
+    };
+    let score = deviations.iter().copied().flatten().reduce(f64::max);
+    let ranked = rank && omitted.len() == history.len();
+    let (quantile, count) = midrank(score, omitted);
+    Summary {
+        deviations,
+        score,
+        quantile,
+        defined: ranked.then_some(count),
+    }
+}
+
+/// Score each row against the other rows using its own column count.
+/// Keep undefined rows in place to check row identity as well as the final rank.
+fn loo_scores_direct(
+    history: &[&[f64]],
+    spreads: &[Option<f64>],
+    floors: &[f64],
+) -> Vec<Option<f64>> {
+    (0..history.len())
+        .map(|i| {
+            let others: Vec<&[f64]> = history
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| *k != i)
+                .map(|(_, h)| *h)
+                .collect();
+            score(history[i], &others, spreads, floors)
         })
         .collect()
 }
@@ -70,114 +239,87 @@ pub fn score_quantile(
     spreads: &[Option<f64>],
     floors: &[f64],
 ) -> Option<f64> {
-    let q = score(query, history, spreads, floors)?;
-    let loo = loo_scores(history, spreads, floors);
-    if loo.len() < 2 {
-        return None;
-    }
-    let below = loo.iter().filter(|s| **s < q).count() as f64;
-    let equal = loo.iter().filter(|s| **s == q).count() as f64;
-    Some((below + 0.5 * equal) / loo.len() as f64)
-}
-
-/// The defined leave-one-out scores, in row order: each history row scored against all other rows.
-///
-/// Bitwise the same as scoring each row against a copy of the others ([`loo_scores_direct`]), in O(w·n)
-/// for rows of equal width instead of O(w·n² log n) (#763): per active column one selection
-/// (`select_nth_unstable_by`) and a linear scan of each side of it, no sort. Rows of unequal width take
-/// the direct path, which keeps its O(w·n² log n). The caller's query score ([`score`]) still sorts each
-/// column once, O(w·n log n), which is now the larger cost. Removing one value
-/// from a sorted column of n values leaves a median that depends only on how the removed value
-/// compares with the middle value `b = s[n/2]` of the sorted column `s` (by `f64::total_cmp`, the
-/// order `median` sorts by):
-/// - n even (n - 1 left, odd): `b` when the removed value is below `b`, else `a = s[n/2 - 1]`;
-/// - n odd (n - 1 left, even): `(b + c) / 2`, `(a + c) / 2` or `(a + b) / 2` when it is below, equal to or
-///   above `b`, with `c = s[n/2 + 1]`; the two values are added in the order `median` adds them.
-///
-/// Values equal under `total_cmp` have the same bits, so which copy is removed does not matter. Deviations,
-/// floors and the maximum over columns are computed as in [`calibrated_deviations`] and [`score`]. Rows of
-/// unequal length take the direct path, which keeps its behaviour for such input.
-fn loo_scores(history: &[&[f64]], spreads: &[Option<f64>], floors: &[f64]) -> Vec<f64> {
-    let n = history.len();
-    let w = history.first().map_or(0, |h| h.len());
-    if n < 2 || history.iter().any(|h| h.len() != w) {
-        return loo_scores_direct(history, spreads, floors);
-    }
-    let half = n / 2;
-    // Per column: the usable spread and the middle values (a, b, c) of the sorted column.
-    let cols: Vec<Option<(f64, f64, f64, f64)>> = (0..w)
-        .map(|j| {
-            let spread = spreads
-                .get(j)
-                .copied()
-                .flatten()
-                .filter(|s| *s > 0.0 && s.is_finite())?;
-            let mut col: Vec<f64> = history.iter().map(|h| h[j]).collect();
-            // Selection puts the value of rank n/2 at `b`, smaller ones (by total_cmp) left of it and
-            // larger ones right; its neighbours in sorted order are the largest left, the smallest right.
-            let (left, b, right) = col.select_nth_unstable_by(half, f64::total_cmp);
-            let pick = |keep: std::cmp::Ordering| {
-                move |m: f64, v: &f64| if v.total_cmp(&m) == keep { *v } else { m }
-            };
-            let a = left[1..]
-                .iter()
-                .fold(left[0], pick(std::cmp::Ordering::Greater));
-            // Only odd n uses c; then `right` is not empty.
-            let c = right.split_first().map_or(f64::NAN, |(c0, rest)| {
-                rest.iter().fold(*c0, pick(std::cmp::Ordering::Less))
-            });
-            Some((spread, a, *b, c))
-        })
-        .collect();
-    history
-        .iter()
-        .filter_map(|row| {
-            cols.iter()
-                .enumerate()
-                .filter_map(|(j, col)| {
-                    let (spread, a, b, c) = (*col)?;
-                    let v = row[j];
-                    let below = v.total_cmp(&b);
-                    let med = if n.is_multiple_of(2) {
-                        if below.is_lt() {
-                            b
-                        } else {
-                            a
-                        }
-                    } else {
-                        match below {
-                            std::cmp::Ordering::Less => (b + c) / 2.0,
-                            std::cmp::Ordering::Equal => (a + c) / 2.0,
-                            std::cmp::Ordering::Greater => (a + b) / 2.0,
-                        }
-                    };
-                    let floor = floors.get(j).copied().unwrap_or(0.0);
-                    (med.abs() > floor).then(|| (v - med).abs() / med.abs() / spread)
-                })
-                .reduce(f64::max)
-        })
-        .collect()
-}
-
-/// Leave-one-out scores by scoring each row against a copy of the other rows: the definition
-/// [`loo_scores`] follows, used for rows of unequal length and as the reference in tests.
-fn loo_scores_direct(history: &[&[f64]], spreads: &[Option<f64>], floors: &[f64]) -> Vec<f64> {
-    (0..history.len())
-        .filter_map(|i| {
-            let others: Vec<&[f64]> = history
-                .iter()
-                .enumerate()
-                .filter(|(k, _)| *k != i)
-                .map(|(_, h)| *h)
-                .collect();
-            score(history[i], &others, spreads, floors)
-        })
-        .collect()
+    summary(query, history, spreads, floors, true).quantile
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_ranks_match_sorting_each_reduced_history() {
+        // Independent, sort-based reference including the old summation order.
+        let mut seed = 17_u64;
+        for n in 0..=64 {
+            for trial in 0..16 {
+                let data: Vec<[f64; 4]> = (0..n)
+                    .map(|_| {
+                        std::array::from_fn(|_| {
+                            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                            match (seed >> 32) % 8 {
+                                0 => -0.,
+                                k => k as f64 - 4.,
+                            }
+                        })
+                    })
+                    .collect();
+                let rows: Vec<&[f64]> = data.iter().map(|x| x.as_slice()).collect();
+                let q = [2., -1., 3., 0.];
+                let sp = [Some(0.3), Some(1.), None, Some(0.)];
+                let floors = [(trial % 4) as f64; 4];
+                let reference = |x: &[f64], skip: Option<usize>| {
+                    (0..4)
+                        .filter_map(|j| {
+                            let spread = sp[j].filter(|s| *s > 0.)?;
+                            let mut v: Vec<_> = rows
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, _)| Some(*i) != skip)
+                                .map(|(_, r)| r[j])
+                                .collect();
+                            if v.is_empty() {
+                                return None;
+                            }
+                            v.sort_by(f64::total_cmp);
+                            let r = v.len() / 2;
+                            let med = if v.len() % 2 == 1 {
+                                v[r]
+                            } else {
+                                (v[r - 1] + v[r]) / 2.
+                            };
+                            (med.abs() > floors[j]).then(|| (x[j] - med).abs() / med.abs() / spread)
+                        })
+                        .reduce(f64::max)
+                };
+                let expected: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| reference(x, Some(i)))
+                    .collect();
+                let mut actual = vec![None; n];
+                if n > 1 {
+                    deviations(&q, &rows, &sp, &floors, &mut actual);
+                }
+                assert_eq!(actual, expected);
+                let full = summary(&q, &rows, &sp, &floors, true);
+                let scores: Vec<_> = expected.into_iter().flatten().collect();
+                assert_eq!(full.defined, Some(scores.len()));
+                assert_eq!(full.score, reference(&q, None));
+                assert_eq!(
+                    full.quantile,
+                    full.score.filter(|_| scores.len() >= 2).map(|x| {
+                        let below = scores.iter().filter(|s| **s < x).count();
+                        let tied = scores.iter().filter(|s| **s == x).count();
+                        (below as f64 + 0.5 * tied as f64) / scores.len() as f64
+                    })
+                );
+                let quick = summary(&q, &rows, &sp, &floors, false);
+                assert_eq!(quick.score, full.score);
+                assert_eq!(quick.deviations, full.deviations);
+                assert_eq!((quick.quantile, quick.defined), (None, None));
+            }
+        }
+    }
 
     #[test]
     fn calibration_down_weights_noisy_values() {
@@ -235,7 +377,7 @@ mod tests {
         *seed >> 11
     }
 
-    /// The sorted-column leave-one-out scores are bit for bit the direct ones (#763), on random histories
+    /// The selected leave-one-out scores are bit for bit the direct ones (#763), on random histories
     /// with ties, signed zeros, NaN, negative and tiny values, floors and missing spreads, for every
     /// history size up to 41 and both parities.
     #[test]
@@ -283,9 +425,15 @@ mod tests {
                 } else {
                     (0..w).map(|_| (lcg(&mut seed) % 3) as f64 * 0.5).collect()
                 };
-                let fast = loo_scores(&h, &spreads, &floors);
+                let query = vec![1.5; w];
+                let (dev, fast) = ranked_deviations(&query, &h, &spreads, &floors);
                 let direct = loo_scores_direct(&h, &spreads, &floors);
-                let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                let bits =
+                    |v: &[Option<f64>]| v.iter().map(|x| x.map(f64::to_bits)).collect::<Vec<_>>();
+                assert_eq!(
+                    bits(&dev),
+                    bits(&calibrated_deviations(&query, &h, &spreads, &floors))
+                );
                 assert_eq!(bits(&fast), bits(&direct), "n={n} trial={trial}");
                 cases += 1;
             }
@@ -299,6 +447,16 @@ mod tests {
         let hist = [vec![1.0, 2.0, 3.0], vec![1.5, 2.5, 3.5], vec![2.0, 3.0]];
         let h: Vec<&[f64]> = hist.iter().map(|v| v.as_slice()).collect();
         let s = [Some(1.0), Some(1.0)];
-        assert_eq!(loo_scores(&h, &s, &[]), loo_scores_direct(&h, &s, &[]));
+        let (_, omitted) = ranked_deviations(&[2., 2.], &h, &s, &[]);
+        assert_eq!(omitted, loo_scores_direct(&h, &s, &[]));
+
+        // Even rectangular history rows can be wider than the query. The
+        // second column makes all omitted scores positive, breaking the tie.
+        let wider: &[&[f64]] = &[&[1., 1.], &[1., 2.], &[1., 5.]];
+        assert_eq!(score_quantile(&[1.], wider, &s, &[]), Some(0.));
+        let full = summary(&[1.], wider, &s, &[], true);
+        assert_eq!((full.quantile, full.defined), (Some(0.), Some(3)));
+        let short: &[&[f64]] = &[&[0.], &[0., 1.]];
+        assert_eq!(score_quantile(&[0.], short, &s, &[]), None);
     }
 }
