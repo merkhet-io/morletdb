@@ -232,10 +232,11 @@ impl Store {
     /// is truncated when it restarts so that its size shows what is waiting. Without a file to share, SQLite's
     /// own automatic checkpoint stays as it was.
     fn start_checkpointer(&mut self, path: &Path, wal_bytes: u64) -> Result<()> {
-        self.checkpointer = checkpoint::Checkpointer::start(path, wal_bytes);
+        let limits = checkpoint::Limits::for_file(&self.conn, wal_bytes)?;
+        self.checkpointer = checkpoint::Checkpointer::start(path, limits);
         if self.checkpointer.is_some() {
             self.conn
-                .pragma_update(None, "wal_autocheckpoint", checkpoint::SAFETY_NET_PAGES)?;
+                .pragma_update(None, "wal_autocheckpoint", limits.auto_pages)?;
             self.conn.pragma_update(None, "journal_size_limit", 0)?;
         }
         Ok(())
@@ -883,7 +884,7 @@ impl Store {
 
     /// Before an append's write transaction: finishes a background checkpoint that has nearly caught up (#705), so
     /// that this transaction starts the WAL over. Run before, not after, the commit, so that it never copies the
-    /// append's own frames: only the at most `CATCH_UP_FRAMES` the background pass left, plus what was committed
+    /// append's own frames: only the at most 1 MiB of pages the background pass left, plus what was committed
     /// since.
     fn before_append(&self) {
         if let Some(ck) = &self.checkpointer {
