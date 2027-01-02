@@ -53,12 +53,40 @@ pub(crate) struct Checkpointer {
     handle: Option<JoinHandle<()>>,
 }
 
+// Read the main filename from SQLite itself. Connection::path() loses
+// non-UTF-8 names on Unix, even for an ordinary UTF-8 symlink.
+#[cfg(unix)]
+fn database_path(row: &rusqlite::Row<'_>) -> rusqlite::Result<PathBuf> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    match row.get_ref(2)? {
+        rusqlite::types::ValueRef::Text(bytes) => Ok(PathBuf::from(OsStr::from_bytes(bytes))),
+        _ => Ok(PathBuf::new()),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn sqlite_filename_preserves_raw_bytes() {
+    // Exercise the same result-column conversion even on filesystems
+    // that reject such a filename on disk.
+    let conn = Connection::open_in_memory().unwrap();
+    let path = conn
+        .query_row(
+            "SELECT 0, 'main', CAST(x'2f78ff' AS TEXT)",
+            [],
+            database_path,
+        )
+        .unwrap();
+    assert_eq!(path.as_os_str().as_encoded_bytes(), b"/x\xff");
+}
+
 impl Checkpointer {
     /// Starts a checkpointer for the database at `path`, or returns `None` when there is no file to share
     /// (an in-memory database) or the thread cannot be started; SQLite's automatic checkpoint then stays.
     pub(crate) fn start(path: &Path, wal_bytes: u64) -> Option<Checkpointer> {
-        let p = path.to_str()?;
-        if p.is_empty() || p == ":memory:" || p.starts_with("file::memory:") {
+        let p = path.as_os_str().as_encoded_bytes();
+        if p.is_empty() || p == b":memory:" || p.starts_with(b"file::memory:") {
             return None;
         }
         let conn = Connection::open(path).ok()?;
@@ -66,7 +94,16 @@ impl Checkpointer {
         // SQLite locates the WAL beside its resolved database file. The
         // caller may have supplied a symlink, a relative name or a file: URI.
         // Leave automatic checkpointing alone if there is no shared file.
-        let mut wal = PathBuf::from(conn.path().filter(|name| !name.is_empty())?);
+        // This fresh connection has only the main database.
+        #[cfg(unix)]
+        let mut wal = conn
+            .query_row("PRAGMA database_list", [], database_path)
+            .ok()?;
+        #[cfg(not(unix))]
+        let mut wal = PathBuf::from(conn.path()?);
+        if wal.as_os_str().is_empty() {
+            return None;
+        }
         wal.as_mut_os_string().push("-wal");
         let stop = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicU64::new(0));

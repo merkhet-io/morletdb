@@ -202,3 +202,15 @@ fn named_memory_database_needs_no_file_worker() {
     let store = Store::open("file:checkpoint-test?mode=memory&cache=shared").unwrap();
     assert!(store.checkpointer.is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn checkpoint_handles_symlink_to_non_utf8_filename() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let path = dir("bytes").join(OsStr::from_bytes(b"store-\xff.morlet"));
+    let link = path.with_file_name("link.morlet");
+    std::fs::File::create(&path).unwrap();
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    check_wal_through_alias(&path, &link);
+}
