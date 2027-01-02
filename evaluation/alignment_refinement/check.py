@@ -34,13 +34,18 @@ def verify_case(family, duration, original):
                  for j in range(0, W+1, 512)}
     target = signal(family, duration, 5)
     for offset in range(2048):
+        # The source event is centered at 3W/2. Cropping shifts it to
+        # midpoint in the trace, so the two starts move in opposite directions.
+        midpoint = W + offset
+        crop_start = 3 * W // 2 - midpoint
+        aligned_start = midpoint - W // 2
         for j in range(0, W+1, 512):
-            distances[3, j] = scores(target, 2048-offset+j)
+            distances[3, j] = scores(target, crop_start + j)
         coarse = [key for key in distances if key[1] % 2048 == 0]
 
         def hit(key):
             rid, start = key
-            return rid == 3 and start <= W+offset < start+W
+            return rid == 3 and start <= midpoint < start + W
 
         def final(key):
             return distances[key][0.075], key
@@ -59,7 +64,7 @@ def verify_case(family, duration, original):
             assert (winner == dense) == (dense in eligible)
             if budget == 12:
                 assert len(eligible) == 36 and winner == dense
-            near = any(i == 3 and abs(j-2048-offset) <= 300 for i, j in eligible)
+            near = any(i == 3 and abs(j - aligned_start) <= 300 for i, j in eligible)
             extra = len(eligible) - len(coarse)
             before, after, fine = map(hit, (base, winner, dense))
             row = (before, after, after and not before, before and not after,
