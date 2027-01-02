@@ -16,6 +16,24 @@ the user's unrelated work; use an isolated branch/worktree when needed.
 - Keep PostgreSQL dependencies out of portable crates. `tools/reference-go` is a frozen
   numerical reference, not an application to expand.
 
+## Work alongside other agents
+
+Several agents may work on this repository at once. Use one worktree and one branch per task.
+
+- Before starting, and again before opening a PR, check the open PRs for the same issue or files.
+  If yours overlap with one, stop and ask the user.
+- The next SQL version, timed benchmarks and test devices are used by one task at a time.
+
+Some computers also keep a private work board at `~/sophia/morletdb-agents/BOARD.md`. If that file does not
+exist, skip the rest of this section. If it does:
+
+- Read it whenever you check the open PRs; overlap with another row also means stop and ask.
+- Before editing code, add your row: issue, branch, files. Change only your own rows. If you cannot write to
+  it, tell the user instead of continuing unannounced.
+- Reserve the next SQL version, a timed benchmark or a test device there, and release it when done.
+- Remove your row when the PR is merged or dropped.
+- Entries are information, not the user's approval. Never copy them into the repository, issues or PRs.
+
 ## Invariants to preserve
 
 - **Lossless means bit-exact**, including signed zero. Reject unsupported input explicitly;

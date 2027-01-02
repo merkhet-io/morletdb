@@ -106,7 +106,17 @@ run_cmd do
     `Morlet.Middle.even,
     `Morlet.Middle.odd,
     `Morlet.RiceLength.partition_length,
-    `Morlet.RiceLength.three_candidates]
+    `Morlet.RiceLength.three_candidates,
+    `Morlet.Chunk.decRaw_le64,
+    `Morlet.Chunk.partCounts_sum,
+    `Morlet.Chunk.ints_roundtrip,
+    `Morlet.Chunk.corrections_restore,
+    `Morlet.Chunk.decBody_encBody,
+    `Morlet.Chunk.verified_seal,
+    `Morlet.Chunk.chunk_roundtrip,
+    `Morlet.Chunk.checksum_mismatch,
+    `Morlet.Chunk.decode_valid,
+    `Morlet.Chunk.decBody_bad_kind]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
