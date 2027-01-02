@@ -27,8 +27,11 @@ table `ct j` computed by `sin_cos`, which is not modelled: its accuracy is the h
 - `fft_error_dft`: with twiddles `ω^j`, `|ω| = 1`, `ω^(n/2) = −1`, the exact transform is the DFT
   `X[u] = Σ_{t<n} x[t]·ω^(t·u)` (`FftDft.fftNew_is_dft` in the complex numbers over `K`, `cxRing`), so the bound is
   against the DFT itself.
-`r` is any number with `r ≥ 0` and `r² ≥ 2` (it stands for `√2`). The forward transform is covered; the inverse's final
-`1/n` scaling is not. -/
+- `ifft_error_dft`: with the inverse-sign root, the last loop divides the real and imaginary parts by `n`.
+  Write `E = m · (L·M + H)`. The normalized error per bin is at most `(1 + u)·E + u·M + r·η`.
+
+`r` is any number with `r ≥ 0` and `r² ≥ 2` (it stands for `√2`). For the inverse we also assume the same rounding
+model for each final division by the exactly represented length. -/
 
 namespace Morlet.FftError
 open Lean.Grind Morlet.Fft
@@ -576,6 +579,38 @@ theorem fft_error_closed {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u �
   fun k hk => bnd_mono (fft_error hfl hu hη hr hr2 M0 wt ct m hw hc x hx k hk)
     (errB_le hu hη hr hτ hM0 hL hH m h1 h2 m (Nat.le_refl m))
 
+/-- Exact normalization by the reciprocal of a positive length cancels the growth factor in a bin bound. -/
+private theorem normalize_bnd {c N A : K} {z : K × K} (hN : 1 ≤ N) (hc : c * N = 1)
+    (hz : Bnd z (N * A)) : Bnd (c * z.1, c * z.2) A := by
+  have hc0 : 0 ≤ c := by
+    rcases (Std.le_total : 0 ≤ c ∨ c ≤ 0) with h | h
+    · exact h
+    · have := OrderedRing.mul_le_mul_of_nonneg_right h (show 0 ≤ N by grind)
+      grind
+  have h := bnd_cmul (show Bnd (c, 0) c from ⟨hc0, by unfold sq; grind⟩) hz
+  rw [← Semiring.mul_assoc, hc, Semiring.one_mul] at h
+  refine bnd_congr h ?_
+  unfold cmul
+  apply Prod.ext <;> simp only <;> grind
+
+/-- A single rounded division of each component by `N`. The unnormalized exact bin is bounded by
+`N·M` and the error before division by `N·E`. Here `c·N = 1` describes exact division inside `fl`. -/
+theorem inverse_scale_error {fl : K → K} {u η r c N E M : K} (hfl : RoundModel fl u η)
+    (hu : 0 ≤ u) (hη : 0 ≤ η) (hr : 0 ≤ r) (hr2 : 2 ≤ r * r) (hN : 1 ≤ N) (hc : c * N = 1)
+    {z y : K × K} (he : Bnd (csub z y) (N * E)) (hy : Bnd y (N * M)) :
+    Bnd (csub (fl (c * z.1), fl (c * z.2)) (c * y.1, c * y.2)) ((1 + u) * E + u * M + r * η) := by
+  have he' := normalize_bnd hN hc he
+  have hy' := normalize_bnd hN hc hy
+  have hz : Bnd (c * z.1, c * z.2) (E + M) := by
+    refine bnd_congr (bnd_add he' hy') ?_
+    unfold cadd csub
+    apply Prod.ext <;> simp only <;> grind
+  have h := bnd_add (round_pair hfl hu hη hr hr2 hz) he'
+  rw [show (1 + u) * E + u * M + r * η = u * (E + M) + r * η + E by grind]
+  refine bnd_congr h ?_
+  unfold cadd csub
+  apply Prod.ext <;> simp only <;> grind
+
 end Whole
 
 /-! ## The hypotheses can hold
@@ -687,6 +722,17 @@ omit [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K] i
 theorem cx_neg_one : (-1 : K × K) = ((-1 : K), 0) := by
   simp only [cx_neg, cx_ofNat]; apply Prod.ext <;> simp only <;> grind [Semiring.natCast_succ, Semiring.natCast_zero]
 
+omit [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K] in
+private theorem exact_fft_eq_dft (ω : K × K) (m : Nat)
+    (hω : 0 < m → cpow ω (2 ^ (m - 1)) = ((-1 : K), 0)) (x : Arr (K × K)) (k : Nat) (hk : k < 2 ^ m) :
+    fftNew exactBf (cpow ω) m (fun x j => x (FftDft.rev m j)) id x k =
+      @FftDft.dft (K × K) cxRing ω (2 ^ m) x k := by
+  have e : (exactBf : K × K → K × K → K × K → (K × K) × (K × K)) = @FftDft.bf (K × K) cxRing := by
+    funext w a b; exact exactBf_eq_bf w a b
+  have hω' : 0 < m → ω ^ 2 ^ (m - 1) = -1 := fun hm => by rw [cx_pow, hω hm, cx_neg_one]
+  rw [e]
+  exact @FftDft.fftNew_is_dft (K × K) cxRing ω m hω' x k hk
+
 /-- **Against the DFT.** With `ω` of modulus one and `ω^(n/2) = −1` (for the reals, `ω = e^(−2πi/n)`), table
 entries within `τ` of `ω^j`, and inputs of modulus at most `M0`: every output bin of the shipped forward transform
 computed with rounded arithmetic is within `errB m` of `X[u] = Σ_{t<n} x[t]·ω^(t·u)`. -/
@@ -698,13 +744,33 @@ theorem fft_error_dft {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) 
     ∀ k, k < 2 ^ m → Bnd (csub (fftNew (compBf fl) ct m (fun x j => x (FftDft.rev m j)) id x k)
       (@FftDft.dft (K × K) cxRing ω (2 ^ m) x k)) (errB u η r τ M0 m) := by
   intro k hk
-  have h1 := fft_error hfl hu hη hr hr2 M0 (cpow ω) ct m (fun j _ => sq_cpow ω hω1 j) hc x hx k hk
-  have e : (exactBf : K × K → K × K → K × K → (K × K) × (K × K)) = @FftDft.bf (K × K) cxRing := by
-    funext w a b; exact exactBf_eq_bf w a b
-  have hω' : 0 < m → ω ^ 2 ^ (m - 1) = -1 := fun hm => by rw [cx_pow, hω hm, cx_neg_one]
-  have h2 := @FftDft.fftNew_is_dft (K × K) cxRing ω m hω' x k hk
-  rw [e] at h1
-  exact h2 ▸ h1
+  rw [← exact_fft_eq_dft ω m hω x k hk]
+  exact fft_error hfl hu hη hr hr2 M0 (cpow ω) ct m (fun j _ => sq_cpow ω hω1 j) hc x hx k hk
+
+/-- **Rounded inverse FFT against the normalized DFT.** Take the inverse-sign root `ω` and `c·2^m = 1`.
+The two divisions in Rust's final loop each round once. The signal-dependent error is bounded per complex bin,
+including the absolute rounding term even when the quotient is subnormal. -/
+theorem ifft_error_dft {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) (hu : 0 ≤ u) (hη : 0 ≤ η)
+    (hr : 0 ≤ r) (hr2 : 2 ≤ r * r) (hτ : 0 ≤ τ) (M0 L H : K) (hM0 : 0 ≤ M0) (hL : 0 ≤ L) (hH : 0 ≤ H)
+    (m : Nat) (c : K) (hs : c * (2 : K) ^ m = 1)
+    (h1 : (cA u r τ - 2) * (m : K) * L + cB u r τ ≤ 2 * L)
+    (h2 : (cA u r τ - 2) * (m : K) * H + cC u η r ≤ 2 * H)
+    (ω : K × K) (hω1 : sq ω = 1) (hω : 0 < m → cpow ω (2 ^ (m - 1)) = ((-1 : K), 0))
+    (ct : Nat → K × K) (hc : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct j) (cpow ω j)) τ)
+    (x : Arr (K × K)) (hx : ∀ t, t < 2 ^ m → Bnd (x t) M0) :
+    ∀ k, k < 2 ^ m →
+      let y := @FftDft.dft (K × K) cxRing ω (2 ^ m) x k
+      Bnd (csub (fftNew (compBf fl) ct m (fun x j => x (FftDft.rev m j))
+        (fun z j => (fl (c * (z j).1), fl (c * (z j).2))) x k) (c * y.1, c * y.2))
+        ((1 + u) * ((m : K) * (L * M0 + H)) + u * M0 + r * η) := by
+  intro k hk
+  have h := run_error hfl hu hη hr hr2 M0 (cpow ω) ct m (fun j _ => sq_cpow ω hω1 j) hc
+    (fun j => x (FftDft.rev m j)) (fun j _ => hx _ (FftDft.rev_lt m j)) k hk
+  have he := bnd_mono h.1 (errB_le hu hη hr hτ hM0 hL hH m h1 h2 m (Nat.le_refl m))
+  have hs' := inverse_scale_error hfl hu hη hr hr2 (two_pow_ge_one m) hs he h.2
+  dsimp only
+  rw [← exact_fft_eq_dft ω m hω x k hk]
+  exact hs'
 
 /-- The `ω` hypotheses of `fft_error_dft` hold, for example for `n = 2` over `Rat` with `ω = −1`. -/
 example : sq (((-1 : Rat), (0 : Rat))) = 1 ∧ cpow ((-1 : Rat), (0 : Rat)) (2 ^ (1 - 1)) = ((-1 : Rat), 0) := by
