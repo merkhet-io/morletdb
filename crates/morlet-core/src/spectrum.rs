@@ -230,13 +230,12 @@ pub struct Params {
 /// `MIN_SEGMENT`, at most `MAX_SEGMENT`, and no longer than the interval (the largest power of two that fits).
 pub fn default_segment(rate: f64, samples: usize) -> usize {
     let want = if rate.is_finite() && rate > 0.0 {
-        rate.ceil() as u64
+        rate.ceil() as usize
     } else {
-        MIN_SEGMENT as u64
+        MIN_SEGMENT
     };
-    let mut n = (want.max(MIN_SEGMENT as u64))
-        .next_power_of_two()
-        .min(MAX_SEGMENT as u64) as usize;
+    // Clamp before rounding up. A finite rate can saturate the integer cast.
+    let mut n = want.clamp(MIN_SEGMENT, MAX_SEGMENT).next_power_of_two();
     while n > MIN_SEGMENT && n > samples {
         n /= 2;
     }
@@ -262,7 +261,10 @@ pub fn segment_for_resolution(rate: f64, resolution_hz: f64) -> Result<usize, Sp
 /// with at least `2.56 * lines` samples.
 pub fn segment_for_lines(lines: usize) -> Result<usize, SpectrumError> {
     let want = (lines as f64 * 2.56).ceil() as usize;
-    let n = want.max(MIN_SEGMENT).next_power_of_two();
+    let n = want
+        .max(MIN_SEGMENT)
+        .checked_next_power_of_two()
+        .ok_or(SpectrumError::Segment(want))?;
     if n > MAX_SEGMENT {
         return Err(SpectrumError::Segment(n));
     }
@@ -1349,6 +1351,28 @@ mod tests {
                 && Detrend::parse("x").is_err()
         );
         assert_eq!(spectrum(&x, 1000.0, p).unwrap().values.len(), 513);
+    }
+
+    #[test]
+    fn extreme_default_segment_stays_within_the_interval() {
+        for rate in [2.0_f64.powi(64), f64::MAX] {
+            assert_eq!(default_segment(rate, usize::MAX), MAX_SEGMENT);
+            assert_eq!(default_segment(rate, 3000), 2048);
+            assert_eq!(default_segment(rate, 1), MIN_SEGMENT);
+        }
+    }
+
+    #[test]
+    fn extreme_line_counts_cannot_wrap_to_zero() {
+        assert_eq!(segment_for_lines(51_200), Ok(MAX_SEGMENT));
+        assert_eq!(
+            segment_for_lines(51_201),
+            Err(SpectrumError::Segment(2 * MAX_SEGMENT))
+        );
+        assert_eq!(
+            segment_for_lines(usize::MAX),
+            Err(SpectrumError::Segment(usize::MAX))
+        );
     }
 
     #[test]
