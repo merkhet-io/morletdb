@@ -223,7 +223,9 @@ including when the caller supplied a symlink or a file URI. In-memory databases 
   storage bandwidth.
 - When a background pass leaves at most 1 MiB of pages, the next append tries to copy the rest, including any
   frames committed since that pass, just before its write transaction. With a single writer,
-  that transaction can restart the log. A reader holding an older snapshot can delay the restart.
+  that transaction can restart the log. A reader holding an older snapshot can prevent the copy from
+  finishing. A second writer (another `Store` on the same file) can also commit between the copy and the
+  next write transaction. Either case can defer the restart to a later append without failing this one.
 - The append connection keeps SQLite's automatic checkpoint at 256 MiB of pages as a safety net.
 
 The 1 MiB and 256 MiB thresholds count page payload, excluding WAL headers. The library uses the file's
