@@ -360,7 +360,7 @@ class Readers(unittest.TestCase):
 class Exchange(unittest.TestCase):
     """morlet-exchange files (written as morlet_export.py writes them) read back exactly."""
 
-    def write(self, path, recs, tamper=False):
+    def write(self, path, recs, tamper=False, version="morlet-energy-v1", declared=None, second=None):
         import hashlib
         import pyarrow as pa
         import pyarrow.parquet as pq
@@ -370,12 +370,15 @@ class Exchange(unittest.TestCase):
         for rid, x, quantum, meta in recs:
             x = np.asarray(x, "<f8")
             manifest["recordings"][rid] = {"samples": int(x.size), "sha256": hashlib.sha256(x.tobytes()).hexdigest()}
+            if declared is not None:
+                manifest["recordings"][rid]["stored_with"] = {"extractor_version": declared}
             for a in range(0, x.size, 3):
                 part = x[a:a + 3].tolist()
                 if tamper and a == 0:
                     part[0] += 0.001
                 rows.append({"recording_id": rid, "sample_rate_hz": 1000.0, "channel": "acc", "unit": "g",
-                             "metadata": json.dumps(meta), "sample_quantum": quantum, "extractor": "morlet-energy-v1",
+                             "metadata": json.dumps(meta), "sample_quantum": quantum,
+                             "extractor": second if a and second is not None else version,
                              "start_sample": a, "samples": part})
         w = pq.ParquetWriter(path, me.SCHEMA)
         w.write_batch(pa.RecordBatch.from_pylist(rows, me.SCHEMA))
@@ -395,6 +398,31 @@ class Exchange(unittest.TestCase):
         self.write(bad, [("a", [0.001, 0.002, 0.003], 0.001, {})], tamper=True)
         with self.assertRaisesRegex(ValueError, "checksum"):
             mi.recordings(bad, opts())
+
+    def test_exchange_extractor_precedence_and_conflicts(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.parquet"
+            recs = [("a", [1., 2., 3., 4.], 1., {})]
+
+            def read(override=None):
+                return next(mi.chunk_reader(opts(extractor=override))(f, mi.Config(), {}))[1][5]
+
+            self.write(f, recs, version="none")
+            self.assertEqual(read(), "none")
+            self.assertEqual(read("morlet-energy-v2"), "morlet-energy-v2")
+            self.write(f, recs, version=None, declared="morlet-energy-v2")
+            self.assertEqual(read(), "morlet-energy-v2")
+            self.write(f, recs, version=None)
+            self.assertEqual(read(), "morlet-energy-v1")
+            self.write(f, recs, version="morlet-energy-lowrate-v2")
+            with self.assertRaisesRegex(ValueError, "sample_rate_hz"):
+                read()
+            self.write(f, recs, version="none", declared="morlet-energy-v1")
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                read()
+            self.write(f, recs, version="none", second="morlet-energy-v1")
+            with self.assertRaisesRegex(ValueError, "across chunks"):
+                read()
 
     def test_plain_parquet_is_not_an_exchange_file(self):
         import pyarrow as pa
