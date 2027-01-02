@@ -1,0 +1,42 @@
+$ date
+Wed Dec 16 21:36:17 CET 2026
+
+$ uptime
+21:36  up 50 days,  6:32, 27 users, load averages: 4.11 4.05 4.81
+
+$ pmset -g batt
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23134307)	100%; charged; 0:00 remaining present: true
+
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+$ docker ps --format '{{.Names}} {{.Status}}'
+lane-a-pg Up 4 hours
+iu4-db Up 4 weeks
+dec-prof Up 4 weeks
+morletdb-agent-demo-db-1 Up 4 weeks (healthy)
+langfuse-langfuse-web-1 Up 4 weeks
+langfuse-langfuse-worker-1 Up 4 weeks
+langfuse-langfuse-postgres-1 Up 4 weeks (healthy)
+langfuse-langfuse-redis-1 Up 5 weeks (healthy)
+langfuse-langfuse-clickhouse-1 Up 4 weeks (healthy)
+langfuse-langfuse-minio-1 Up 4 weeks
+
+$ top -l 2 -s 1 -n 12 -o cpu -stats pid,cpu,mem,command | tail -n 14
+
+PID    %CPU MEM    COMMAND         
+0      22.9 78M+   kernel_task     
+80284  18.2 32G    com.apple.Virtua
+755    12.7 37M+   corespotlightd  
+2655   9.9  1382M+ 2.1.311         
+96273  8.9  10M+   top             
+20902  7.5  1371M+ com.apple.WebKit
+762    7.1  767M+  iTerm2          
+69529  5.0  445M+  com.apple.WebKit
+69541  2.7  1302M  2.1.316         
+8996   2.1  2336K  sysmond         
+391    1.4  15M+   dasd            
+674    1.1  45M    AppleCentauriAlp

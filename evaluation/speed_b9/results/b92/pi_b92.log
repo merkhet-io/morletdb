@@ -1,0 +1,37 @@
+2026-12-16T21:39:13Z pi_b92 start (deadline 2026-12-18T21:39:13Z)
+inputs/cx.bin: OK
+inputs/ims.bin: OK
+inputs/sleep.bin: OK
+inputs/ecg.bin: OK
+inputs/pad-c-b6.bin: OK
+inputs/pad-p-b6.bin: OK
+inputs/b3-vibration_1.bin: OK
+inputs/b3-phase_current_1.bin: OK
+inputs/b3-phase_current_2.bin: OK
+inputs/b3-force.bin: OK
+inputs/b3-speed.bin: OK
+inputs/b3-torque.bin: OK
+b3-phase_current_1.part1of3.bin 2193 8915311 91ca5d5ecbe11f3a64102855baa1e910f764ef3d08f2a4f75804659c9a1ec418
+b3-phase_current_1.part2of3.bin 2193 8914813 fe51402818139f1ee5be0190a697dadbaa3448a53cdeb696bfbcce27729cbbb0
+b3-phase_current_1.part3of3.bin 2193 8914539 d4fe4b4b8f111553a6f6a1069d9eabcb5f4024385077987ab0831f488ff5b1c5
+b3-phase_current_2.part1of3.bin 2193 8915311 490cb83ff326cd971b6c116b907d679e46ca538d73672a006b50d864282a7999
+b3-phase_current_2.part2of3.bin 2193 8914813 a6aeff0bf8e216ffe45b5eccb5e479fd76d81e186509c2af7222e6a8e699a807
+b3-phase_current_2.part3of3.bin 2193 8914539 169543a17c0b4283af7964d53ecb6e5c42a4ff938c336c60794f9b64af1e15e0
+2026-12-16T21:40:59Z inputs verified and split
+2026-12-16T21:59:55Z hashes done
+2026-12-16T22:01:15Z tests done
+2026-12-16T22:01:15Z speed 1 (start bound: B9 rule, below 60 C)
+DONE done
+2026-12-17T00:31:19Z speed 1 done
+2026-12-17T00:31:19Z speed 2 (start bound: 50.0)
+DONE done
+2026-12-17T02:09:26Z speed 2 done
+2026-12-17T02:09:26Z speed 3 (start bound: 50.0)
+DONE done
+2026-12-17T06:49:16Z speed 3 done
+2026-12-17T06:49:16Z speed 4 (start bound: B9 rule, below 60 C)
+DONE done
+2026-12-17T07:35:18Z speed 4 done
+2026-12-17T07:35:18Z pi_b92 done
+2026-12-17T15:20:43Z pi_b92 start (deadline 2026-12-18T21:39:13Z)
+2026-12-17T15:20:43Z pi_b92 done

@@ -1,0 +1,20 @@
+     Running unittests src/lib.rs (/tmp/t/debug/deps/grizzbit-e820c74d10a43a08)
+test result: ok. 46 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 61.39s
+     Running tests/codec_golden.rs (/tmp/t/debug/deps/codec_golden-dd91739b26095db1)
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.72s
+     Running tests/codec_props.rs (/tmp/t/debug/deps/codec_props-966f5fbb26dbac32)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.17s
+     Running tests/corpus_bytes.rs (/tmp/t/debug/deps/corpus_bytes-5ed1ceae96fcb3a3)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s
+     Running tests/encoder_equivalence.rs (/tmp/t/debug/deps/encoder_equivalence-5e4408ccd94a7d96)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/float32.rs (/tmp/t/debug/deps/float32-ac03d22d1b8b1967)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.46s
+     Running tests/float32_equivalence.rs (/tmp/t/debug/deps/float32_equivalence-ac13ef9691d8b88f)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.41s
+     Running tests/grizzbit21.rs (/tmp/t/debug/deps/grizzbit21-7a5e613fe901df51)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.35s
+     Running tests/grizzbit21_edges.rs (/tmp/t/debug/deps/grizzbit21_edges-f0ce4f90a3e3dd18)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+x86 test exit 0

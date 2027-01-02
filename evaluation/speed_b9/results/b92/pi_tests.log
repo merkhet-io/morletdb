@@ -1,0 +1,66 @@
+Linux nextcloudpi 6.1.21-v8+ #1642 SMP PREEMPT Mon Apr  3 17:24:16 BST 2023 aarch64 GNU/Linux
+ed62ee0260c8508bf61c8f15746d74815605bce5d7e47b47c19ba9739d63f93f  pitest92/bins/codec_golden-0284b6930897214d
+04ea04621e6a16bd1011db68a09cfb0d34ab337c162975fac443335db57577fe  pitest92/bins/codec_props-0d6f82b396173321
+4036fedb89980320e125e3097b77c9df9df5773191907fa2821132ec96dff2f8  pitest92/bins/corpus_bytes-07255de64729dc68
+6da55f1093bec9b095a5ac924d5be26ed40518d627c14e1631d0eabe33e93fb7  pitest92/bins/encoder_equivalence-a5b9f2293f9863b0
+6a4a9af7a211746a1d941075f8023b3b882eb15d8eb194ed3098456755d4b6fb  pitest92/bins/float32-d07aefbd9fda8623
+e575d66ef8aab18bc299c1c354fe8e42f0add93f0c377ebf63f547c35252e596  pitest92/bins/float32_equivalence-91e1aea8704c38dc
+548d8e882f77bbf2fd802f4185e85cd4f4c4b7069cb577223592b062ae2d53d5  pitest92/bins/grizzbit-890bf77ae1f10869
+b580f17ef60a076918aaa8b46e0035b203db3e00253b7c1ecf7562490bc59730  pitest92/bins/grizzbit21-f356d7e5cb74be5e
+f59f2bbc494d1e3c47d91aa5ebc0e4409c3f343bd890ea50b37a30977d7af615  pitest92/bins/grizzbit21_edges-8b513c9897503372
+== codec_golden
+
+running 5 tests
+test every_case_has_a_frozen_file_of_the_intended_shape ... ok
+test every_version5_case_has_a_frozen_file_of_the_intended_shape ... ok
+test every_version6_case_has_a_frozen_file_of_the_intended_shape ... ok
+test frozen_chunks_decode_bit_for_bit ... ok
+test write_missing_golden_files ... ignored
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.65s
+
+== encoder_equivalence
+
+running 2 tests
+test encoder_reproduces_the_frozen_bytes ... ok
+test write_frozen_bytes ... ignored
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.05s
+
+== float32_equivalence
+
+running 2 tests
+test float32_encoder_reproduces_the_frozen_bytes ... ok
+test write_frozen_bytes ... ignored
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.60s
+
+== corpus_bytes
+
+running 2 tests
+test corpus_bytes_match_the_baseline ... corpus: 60 chunks; G1 (version, kind) {(2, 0), (2, 1), (2, 2), (3, 1)}; G21 correction modes {0, 1, 2, 3}, LPC orders chosen {1, 4, 7, 8, 9, 10, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 26, 28, 29, 30, 31, 32}; version-6 kinds {1, 3}; fixed LPC orders written {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}
+G1: b138e4024387a1960d46781ecf0170a46d1436453da019f1f55cd99b45270a4f
+G1+6: f1a9f646b472fe9dd6d779b0b8bfd98ef1f123705a39759f4e758ae712deccaa
+G21: 8e0169f102edb7c3a1d85d58dae36264046b8f10681844e79b376c25d150fbd0
+G21+6: d7def72606bd593df1bcf633585945b6dbef9cb5e4ab41a44711a73ffd1861cd
+G21 fixed LPC orders: fda01ac57c3ce2d9aabd44669067d23c4ca9df2be011c67967c49d7e1b9fd4cc
+ok
+test sha256_matches_the_test_vectors ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.53s
+
+== grizzbit lib lpc_kernel::tests
+
+running 7 tests
+test lpc_kernel::tests::detected_kernel_is_available ... LPC kernels: [Scalar, Neon], detected Neon
+ok
+test lpc_kernel::tests::kernels_agree_on_streams ... ok
+test lpc_kernel::tests::kernels_match_the_definition_on_extremes ... ok
+test lpc_kernel::tests::kernels_match_the_definition_on_random_windows ... ok
+test lpc_kernel::tests::narrow_kernels_match_the_definition ... ok
+test lpc_kernel::tests::narrow_path_switches_over_mid_chunk ... ok
+test lpc_kernel::tests::window8_restore_matches_the_scalar_kernel ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 50.92s
+
+overall exit 0

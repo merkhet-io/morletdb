@@ -1,0 +1,25 @@
+")\016\000\000\000\000\000\000" # Uses: 8651
+"\000\006" # Uses: 7379
+"\237\010\000\000\000\000\000\000" # Uses: 4921
+"\226\030\000\000\000\000\000\000" # Uses: 4901
+"\000\000\000\000\342\267\273\216" # Uses: 2363
+###### End of recommended dictionary. ######
+Done 80893778 runs in 7601 second(s)
+     7601.58 real      3435.25 user        42.92 sys
+           737181696  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              143555  page reclaims
+                  28  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 323  signals received
+                 150  voluntary context switches
+             5255534  involuntary context switches
+           160702745  instructions retired
+            77816167  cycles elapsed
+             2179432  peak memory footprint

@@ -1,0 +1,17 @@
+[package]
+name = "b92tool"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# B9.2 diagnosis tool (development diagnostic). grizzbit is its only (path) dependency, so the same source builds
+# against any arm's crate, offline.
+[dependencies]
+grizzbit = { path = "../../../../crates/grizzbit" }
+
+[workspace]
+
+# B8's and B9's release profile.
+[profile.release]
+panic = "unwind"
+lto = "thin"

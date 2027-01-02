@@ -1,0 +1,25 @@
+"\377)" # Uses: 13808
+"\002\000" # Uses: 12086
+"\377\377\377\377\377\377\002\313" # Uses: 10438
+"\000\000\000\000\000\000\000\027" # Uses: 3446
+"@\000\000\000" # Uses: 2890
+###### End of recommended dictionary. ######
+Done 274111705 runs in 7601 second(s)
+     7601.59 real      3435.68 user        43.21 sys
+           693059584  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               99280  page reclaims
+                  22  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 323  signals received
+                  88  voluntary context switches
+             5234479  involuntary context switches
+           155123933  instructions retired
+            75967970  cycles elapsed
+             2179432  peak memory footprint

@@ -1,0 +1,25 @@
+"\000\000`^\222\261b\261" # Uses: 31985
+"\000\010" # Uses: 30083
+"\002\003\000\000\000\000\000\000" # Uses: 26243
+"G\000\000\000" # Uses: 15795
+"\377\377\377\377\377\377\377\031" # Uses: 12122
+###### End of recommended dictionary. ######
+Done 196819956 runs in 7601 second(s)
+     7601.59 real      3424.91 user        52.70 sys
+           838385664  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             2370560  page reclaims
+                  38  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 323  signals received
+                 211  voluntary context switches
+             5234222  involuntary context switches
+           155739976  instructions retired
+            74446700  cycles elapsed
+             2113896  peak memory footprint

@@ -1,0 +1,17 @@
+{"header":"B9.2 results","candidate":"b73f1b8478876b7ebfe8a035eb84bbc730cc90e0","baseline":"9361aba718855f62dd24f81be1cf6834db93b693","written":"2026-12-16T08:58:27Z"}
+{"input": "cx", "attempt": 1, "block": "set aside", "reason": "start condition not met within the wait limit", "machine": "mac", "label": "b92"}
+{"input": "ims", "attempt": 1, "block": "set aside", "reason": "start condition not met within the wait limit", "machine": "mac", "label": "b92"}
+{"input": "sleep", "attempt": 1, "block": "set aside", "reason": "start condition not met within the wait limit", "machine": "mac", "label": "b92"}
+{"input": "ecg", "attempt": 1, "block": "set aside", "reason": "start condition not met within the wait limit", "machine": "mac", "label": "b92"}
+{"input": "pad-c-b6", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "pad-p-b6", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "b3-vibration_1", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "b3-phase_current_1", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "b3-phase_current_2", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "b3-force", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "b3-speed", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "b3-torque", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "cx", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "ims", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "sleep", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}
+{"input": "ecg", "block": "not measured", "reason": "the step overran its budget", "machine": "mac", "label": "b92"}

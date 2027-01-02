@@ -1,0 +1,44 @@
+$ date
+Mon Nov 16 14:13:24 CET 2026
+
+$ uptime
+14:13  up 19 days, 23:09, 18 users, load averages: 2.10 2.02 2.22
+
+$ pmset -g batt
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23134307)	100%; charged; 0:00 remaining present: true
+
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+
+$ docker ps --format '{{.Names}} {{.Status}}'
+cto-live-acc-relay-1 Up 4 hours
+cto-live-acc-1 Up 4 hours
+cto-live-gate-1 Up 4 hours
+iu4-db Up 4 days
+dec-prof Up 4 days
+morletdb-agent-demo-db-1 Up 3 days (healthy)
+langfuse-langfuse-web-1 Up 3 days
+langfuse-langfuse-worker-1 Up 3 days
+langfuse-langfuse-postgres-1 Up 3 days (healthy)
+langfuse-langfuse-redis-1 Up 9 days (healthy)
+langfuse-langfuse-clickhouse-1 Up 3 days (healthy)
+langfuse-langfuse-minio-1 Up 3 days
+
+$ top -l 2 -s 1 -n 12 -o cpu -stats pid,cpu,mem,command | tail -n 14
+
+PID    %CPU MEM    COMMAND         
+410    18.6 2064M- WindowServer    
+80284  14.3 32G    com.apple.Virtua
+23302  12.1 834M+  Google Chrome He
+65993  11.7 8016K+ top             
+8996   9.0  2416K+ sysmond         
+0      6.8  67M    kernel_task     
+804    4.6  308M-  Google Chrome   
+1023   3.7  1032M- Google Chrome He
+87407  2.7  337M   2.1.318         
+786    2.6  80M    Tailscale       
+22992  1.8  458M-  2.1.311         
+762    1.3  417M-  iTerm2          

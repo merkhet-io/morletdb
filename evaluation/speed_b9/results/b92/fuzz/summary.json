@@ -1,0 +1,199 @@
+{
+ "decode_sealed": {
+  "rounds": [
+   {
+    "round": "r2",
+    "completed": false,
+    "exit": "exit 1",
+    "start": "2026-12-15T11:30:02Z",
+    "end": "2026-12-15T12:24:16Z",
+    "user_s": 1353.38,
+    "sys_s": 18.64,
+    "executions": 20
+   },
+   {
+    "round": "r3",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-16T06:48:37Z",
+    "end": "2026-12-16T08:55:19Z",
+    "user_s": 3776.24,
+    "sys_s": 64.34,
+    "executions": 146181109
+   },
+   {
+    "round": "r1",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-15T09:21:43Z",
+    "end": "2026-12-15T11:28:25Z",
+    "user_s": 3424.91,
+    "sys_s": 52.7,
+    "executions": 196819956
+   }
+  ],
+  "cpu_hours_completed": 2.033,
+  "findings": [],
+  "slow_units": [
+   "slow-unit-42811bb91a51c416187fac8ff1e4515643cb029f",
+   "slow-unit-4938d0e9f7192bdc18f44fb5148766f0e69c8f0b",
+   "slow-unit-4cc5d95064b71cd02415285725acabc031c0d86e",
+   "slow-unit-622e2a17c9803f2325d2f9d648a70baa3700f263",
+   "slow-unit-6eae78e95788d98d6f825f42750224557aac048b",
+   "slow-unit-876dd73a26dd508256116127c7375221d2658a0b",
+   "slow-unit-ab86ff99253a422fb39812ebeee529acbb9dd018",
+   "slow-unit-b2a5538a97d77ed1132fd3d0e34ef576f0b051b9",
+   "slow-unit-ca4c7e8c1c1e8f666a8fb3c9a1748c083ed7d6ba",
+   "slow-unit-d27f964b51a7725861c5cb5dc4e98c13952ddc08",
+   "slow-unit-de4f3e30d40016ae9d61d3f98d277a652238ecff",
+   "slow-unit-e74d6f83c2be07b00e27028596b41fb4e13405d3"
+  ]
+ },
+ "decode_v5": {
+  "rounds": [
+   {
+    "round": "r2",
+    "completed": false,
+    "exit": "exit 1",
+    "start": "2026-12-15T11:30:02Z",
+    "end": "2026-12-15T12:24:16Z",
+    "user_s": 1358.01,
+    "sys_s": 14.21,
+    "executions": 21
+   },
+   {
+    "round": "r3",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-16T06:48:37Z",
+    "end": "2026-12-16T08:55:19Z",
+    "user_s": 3782.06,
+    "sys_s": 60.19,
+    "executions": 270440875
+   },
+   {
+    "round": "r1",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-15T09:21:43Z",
+    "end": "2026-12-15T11:28:25Z",
+    "user_s": 3435.68,
+    "sys_s": 43.21,
+    "executions": 274111705
+   }
+  ],
+  "cpu_hours_completed": 2.034,
+  "findings": [],
+  "slow_units": [
+   "slow-unit-15777f7523b2e90d4b60bd627e9861827c68a09d",
+   "slow-unit-1c7f504cfc964a24636cbd1d5460c060e2448866",
+   "slow-unit-53f835de25ac77fa24c283661bff6b20b34057a1",
+   "slow-unit-765ea7658858f4f8f47dab9f5a48440153bd2058",
+   "slow-unit-a4d36d9aebff76e358c697b3824522694ed21ed7",
+   "slow-unit-c70d18a20b326aba9f06119fa45c6ced1930220c",
+   "slow-unit-d47e1fc9862bfac10f45403de69fd4731590783c",
+   "slow-unit-dbaf65f390843fea1123b960deb1f7c346acf035",
+   "slow-unit-e2c30f4f4d6eb1cc1e44cd89bf4bf767ed2b1bd0"
+  ]
+ },
+ "decode_v6": {
+  "rounds": [
+   {
+    "round": "r2",
+    "completed": false,
+    "exit": "exit 1",
+    "start": "2026-12-15T11:30:02Z",
+    "end": "2026-12-15T12:24:16Z",
+    "user_s": 1358.17,
+    "sys_s": 14.03,
+    "executions": 19
+   },
+   {
+    "round": "r3",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-16T06:48:37Z",
+    "end": "2026-12-16T08:55:19Z",
+    "user_s": 3787.62,
+    "sys_s": 54.07,
+    "executions": 108095491
+   },
+   {
+    "round": "r1",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-15T09:21:43Z",
+    "end": "2026-12-15T11:28:25Z",
+    "user_s": 3435.25,
+    "sys_s": 42.92,
+    "executions": 80893778
+   }
+  ],
+  "cpu_hours_completed": 2.033,
+  "findings": [],
+  "slow_units": [
+   "slow-unit-008942ed70b866bd605d97ecb8f24dc325aa842d",
+   "slow-unit-048e5677f1709fbccb5766b0fe1fb840632af273",
+   "slow-unit-0b8713b54ecb1c4cc6f16b50caedc5bda2a4ee64",
+   "slow-unit-0d8e8d84ccbc16fbb4759a2f5921a5677cf1c038",
+   "slow-unit-1dc721635481d1675075a630e22e209f1f187e41",
+   "slow-unit-33978a9b7e4651761ec8495d8117323b230eedcf",
+   "slow-unit-67204881b6b08f4691993cd226bcc25f9b5668ae",
+   "slow-unit-7e84907b5d353b552afc839da7753f9c8003e309",
+   "slow-unit-9d08fee238faefa8bc1b3ebe0607b3ad66dfd2d5",
+   "slow-unit-a7ee4072b50c9b8dbadc2472db25941c72fa3adc",
+   "slow-unit-c22c828c04782cd9fc0ed4d8c9d0b49165b27f12",
+   "slow-unit-e405a2054d07d865cb20800df3b46bde3d68d171"
+  ]
+ },
+ "roundtrip": {
+  "rounds": [
+   {
+    "round": "r2",
+    "completed": false,
+    "exit": "exit 1",
+    "start": "2026-12-15T11:30:02Z",
+    "end": "2026-12-15T12:24:16Z",
+    "user_s": 1303.29,
+    "sys_s": 68.75,
+    "executions": 19
+   },
+   {
+    "round": "r3",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-16T06:48:37Z",
+    "end": "2026-12-16T08:55:19Z",
+    "user_s": 3611.91,
+    "sys_s": 228.88,
+    "executions": 1941294
+   },
+   {
+    "round": "r1",
+    "completed": true,
+    "exit": "exit 0",
+    "start": "2026-12-15T09:21:43Z",
+    "end": "2026-12-15T11:28:25Z",
+    "user_s": 3232.4,
+    "sys_s": 244.41,
+    "executions": 2518927
+   }
+  ],
+  "cpu_hours_completed": 2.033,
+  "findings": [],
+  "slow_units": [
+   "slow-unit-0a118332e3554768d3ddb3a9a502a68341c22fb6",
+   "slow-unit-10fe440a3e606d5c054d798c079becee0fd65999",
+   "slow-unit-307e37fe87d0d7b1be3d7a7309112438cff12c9a",
+   "slow-unit-42035466a0358dbee95702281cf3f68492726d45",
+   "slow-unit-605d4a7a870f28073b51a6ca75a848e19637ba59",
+   "slow-unit-74c35e5f318d4b4fef0f619dec60ba6fd760dcd7",
+   "slow-unit-7ce05f9160f1cd318e53193988b024529b66fd41",
+   "slow-unit-80b66b3a9f0ad27dc52e323b046f0dd02990007d",
+   "slow-unit-87619f1ffd2637e886ea768dd12d22ab7fd1406e",
+   "slow-unit-8d50f9defba4c51a7b31427a8cd7d0ac9b9e79bb",
+   "slow-unit-9bdb27855d7710b3fba8f101a4e7f5f02226b5a2",
+   "slow-unit-d13831c436d8b2dc6dd93ec8414e059abdc6fc42"
+  ]
+ }
+}

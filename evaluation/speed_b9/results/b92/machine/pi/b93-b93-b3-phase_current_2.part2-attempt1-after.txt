@@ -1,0 +1,36 @@
+$ date
+Thu 19 Nov 06:18:39 GMT 2026
+
+$ uname -a
+Linux nextcloudpi 6.1.21-v8+ #1642 SMP PREEMPT Mon Apr  3 17:24:16 BST 2023 aarch64 GNU/Linux
+
+$ uptime
+ 06:18:39 up 8 days, 10:23,  0 users,  load average: 0.99, 0.44, 0.32
+
+$ free -m
+               total        used        free      shared  buff/cache   available
+Mem:             909         120         168           0         620         729
+Swap:             99          48          51
+
+$ docker ps -a --format '{{.Names}} {{.Status}}'
+stick-db Exited (137) 6 days ago
+iu4-pi Exited (0) 2 days ago
+dec-real Exited (0) 2 days ago
+pc-p1-steward Exited (0) 8 days ago
+pc-p1-writer Exited (1) 8 days ago
+pc-p1-db Exited (0) 6 days ago
+
+$ cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+ondemand
+ondemand
+ondemand
+ondemand
+
+$ vcgencmd measure_temp
+temp=56.4'C
+
+$ vcgencmd measure_clock arm
+frequency(48)=1400000000
+
+$ vcgencmd get_throttled
+throttled=0x80000

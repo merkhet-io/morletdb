@@ -1,0 +1,40 @@
+B9.2 gate 2 on the candidate b73f1b8478876b7ebfe8a035eb84bbc730cc90e0, 27.0.1 arm64, 2026-12-15T09:13:01Z
+     Running unittests src/lib.rs (target/debug/deps/grizzbit-29322849d0a74b9b)
+test result: ok. 46 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 46.34s
+     Running tests/codec_golden.rs (target/debug/deps/codec_golden-3700766c915099d0)
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.38s
+     Running tests/codec_props.rs (target/debug/deps/codec_props-36ef9e13a97742d6)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.39s
+     Running tests/corpus_bytes.rs (target/debug/deps/corpus_bytes-55380b5a8ed8406b)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+     Running tests/encoder_equivalence.rs (target/debug/deps/encoder_equivalence-2bf70ca76238ad3c)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/float32.rs (target/debug/deps/float32-28f4ad94ab3f91af)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s
+     Running tests/float32_equivalence.rs (target/debug/deps/float32_equivalence-be8723ddb3b2834b)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests/grizzbit21.rs (target/debug/deps/grizzbit21-56fd32c248089f65)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.71s
+     Running tests/grizzbit21_edges.rs (target/debug/deps/grizzbit21_edges-6c76116da468b8a5)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+     Running unittests src/lib.rs (target/debug/deps/morlet_core-4a10dee05463b01b)
+test result: ok. 76 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.35s
+     Running tests/golden.rs (target/debug/deps/golden-ba3cef0f6779ee55)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running unittests src/lib.rs (target/debug/deps/morlet_ffi-f2591c225065e2e8)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running unittests src/lib.rs (target/debug/deps/morlet_sqlite-831406b599a185c7)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/morlet-sqlite.rs (target/debug/deps/morlet_sqlite-352476cba991431c)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/store.rs (target/debug/deps/store-d6f6790c4fc007de)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test exit 0
+    Checking morlet-ffi v0.3.12 (/private/tmp/claude-502/-Users-zin-sophia-morletdb/b9124922-fe68-4e87-a54d-94a8303730c0/scratchpad/b92/src-cand/crates/morlet-ffi)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.35s
+clippy exit 0
+fmt exit 0
