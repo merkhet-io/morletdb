@@ -425,7 +425,8 @@ the Pearson fourth standardized moment. A constant has zero standard deviation a
 kurtosis (`null`). An all-zero interval also has undefined crest factor. Adjacent floating-point
 values can have a nonzero spread even when the exact mean lies between representable values.
 
-A spectrum needs at least 16 samples and positive non-DC energy after applying the Hann window.
+The spectrum in interval statistics needs at least 16 samples and positive non-DC energy after
+applying the Hann window. The separate `envelope_spectrum` tool requires at least 256 samples.
 For example, a positive impulse at the first sample and its negative at the last can have nonzero
 RMS but zero windowed energy. In that case the interval keeps its time-domain statistics and
 omits the spectral fields. A mixed `trend` leaves those band cells blank and skips change detection

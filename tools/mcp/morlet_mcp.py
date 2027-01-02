@@ -474,7 +474,14 @@ def read(conn, collection, recording_id, start, end):
     return np.concatenate([np.asarray(p, dtype=np.float64) for p in parts])
 
 
-def stats(x, rate, edges=None, min_hz=0.0):
+# Common internal amplitude units for comparisons only. Samples are bounded
+# by 1e9 (< 2^30). Even a minimum-subnormal impulse among 2 million samples
+# has std >= 2^-1086. Multiplication by sqrt(a nonzero binary64 fraction)
+# costs at most another 537 bits, so a 768-bit shift keeps both ends normal.
+_COMPARISON_SHIFT = 768
+
+
+def stats(x, rate, edges=None, min_hz=0.0, *, comparison=False):
     """Level, impulsiveness and spectrum of x. Band power is each band's share of the variance, in unit²,
     so intervals of different lengths compare. min_hz excludes lower frequencies (for example ocean
     microseism or machine drift) from the dominant frequency and centroid; bands are unaffected."""
@@ -526,7 +533,13 @@ def stats(x, rate, edges=None, min_hz=0.0):
             m = (f >= lo) & ((f < hi) | ((i == len(edges) - 1) & (f <= hi)))
             frac[f"{lo:g}-{hi:g} Hz"] = float(p[m].sum() / total)
         out["band_energy_fraction"] = frac
-        out["band_power"] = {k: v * sd * sd for k, v in frac.items()}
+        out["band_power"] = {k: math.ldexp(v * variance, 2 * exponent) for k, v in frac.items()}
+        if comparison:
+            # Never restore physical units before comparing levels. The
+            # returned physical standard deviation can itself round to zero.
+            level = math.ldexp(math.sqrt(variance), exponent + _COMPARISON_SHIFT)
+            out["_level"] = level
+            out["_bands"] = {k: level * math.sqrt(v) for k, v in frac.items()}
     return out
 
 
@@ -1517,11 +1530,6 @@ def describe_interval(collection: str, recording_id: str, start_sample: int, end
             **stats(x, rec["rate"], parse_bands(bands, rec["rate"]), max(0.0, min_frequency_hz))}
 
 
-def _band_rms(row):
-    """Keep amplitudes until the last step. Their squares can round to zero."""
-    return {k: row["std"] * math.sqrt(f) for k, f in row["band_energy_fraction"].items()}
-
-
 def _median_rms(values):
     """Square root of the median power, including even window counts."""
     values = sorted(values)
@@ -1535,15 +1543,16 @@ def background(x_before, x_after, n, rate, edges):
     rows = []
     for seg in (x_before, x_after):
         for i in range(0, seg.size - n + 1, n):
-            st = stats(seg[i:i + n], rate, edges)
+            st = stats(seg[i:i + n], rate, edges, comparison=True)
             if "band_power" in st:
                 rows.append(st)
     if len(rows) < 3:
         raise ValueError("too little data around the interval for a background estimate; give a reference")
-    bands = [_band_rms(row) for row in rows]
-    levels = {k: _median_rms(b[k] for b in bands) for k in bands[0]}
-    return {"std": _median_rms(row["std"] for row in rows), "band_rms": levels,
-            "band_power": {k: v * v for k, v in levels.items()}, "windows": len(rows)}
+    level = _median_rms(row["_level"] for row in rows)
+    bands = {k: _median_rms(row["_bands"][k] for row in rows) for k in rows[0]["_bands"]}
+    return {"std": math.ldexp(level, -_COMPARISON_SHIFT), "_level": level, "_bands": bands,
+            "band_power": {k: math.ldexp(v, -_COMPARISON_SHIFT) ** 2 for k, v in bands.items()},
+            "windows": len(rows)}
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -1569,13 +1578,13 @@ def compare_intervals(collection: str, recording_id: str, start_sample: int, end
         rate = rec["rate"]
         edges = parse_bands(bands, rate)
         x = read(conn, c, recording_id, start_sample, end_sample)
-        sx = stats(x, rate, edges)
+        sx = stats(x, rate, edges, comparison=True)
         if explicit:
             ref = rec if ref_id == recording_id else recording(conn, c, ref_id)
             if ref["rate"] != rate:
                 raise ValueError(f"sample rates differ ({rate:g} and {ref['rate']:g} Hz)")
             y = read(conn, c, ref_id, reference_start_sample, reference_end_sample)
-            sy = stats(y, rate, edges)
+            sy = stats(y, rate, edges, comparison=True)
             if y.size >= 15 * rate and float(sta_lta(y - y.mean(), rate, 0.5, 10.0).max()) >= 4.0:
                 warnings.append("the reference contains an onset (short-term energy over 4x the preceding 10 s); "
                                 "it may not be background")
@@ -1597,8 +1606,7 @@ def compare_intervals(collection: str, recording_id: str, start_sample: int, end
     def db(a, b):
         return None if a <= 0 or b <= 0 else round(20 * (math.log10(a) - math.log10(b)), 2)
 
-    signal = _band_rms(sx)
-    reference = _band_rms(sy) if explicit else sy["band_rms"]
+    signal, reference = sx["_bands"], sy["_bands"]
     # Form excess fractions at a common scale. Only the absolute powers
     # are limited by the representable range of squared physical units.
     scale = max(max(signal.values()), max(reference.values())) or 1.0
@@ -1614,7 +1622,7 @@ def compare_intervals(collection: str, recording_id: str, start_sample: int, end
                         "start_utc": at(start_time(rec["metadata"]), rate, start_sample),
                         **{k: sx.get(k) for k in keep}},
            "reference": {**ref_desc, **{k: sy.get(k) for k in keep if k in sy}},
-           "power_ratio_db": db(sx["std"], sy["std"]), "bands": per_band}
+           "power_ratio_db": db(sx["_level"], sy["_level"]), "bands": per_band}
     if warnings:
         out["warnings"] = warnings
     return out

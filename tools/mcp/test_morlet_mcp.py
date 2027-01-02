@@ -86,7 +86,25 @@ class IntervalNumbers(unittest.TestCase):
         self.assertEqual(out["power_ratio_db"], 6.02)
         self.assertEqual(out["bands"]["4-8 Hz"]["ratio_db"], 6.02)
         self.assertAlmostEqual(sum(b["excess_fraction"] for b in out["bands"].values()), 1.)
-        self.assertEqual(bg["band_rms"]["4-8 Hz"], wave.max()*np.sqrt(m.stats(wave, 16)["band_energy_fraction"]["4-8 Hz"]))
+
+    def test_relative_levels_when_even_std_rounds_to_zero(self):
+        # The true deviation is sqrt(15)/16 of the one nonzero sample.
+        wave = np.zeros(16)
+        wave[7] = np.nextafter(0., 1.)
+        rec = {"rate": 16, "metadata": {}, "unit": "V", "samples": 64}
+        for explicit in (True, False):
+            with self.subTest(explicit=explicit), mock.patch.multiple(
+                    m, connect=mock.MagicMock(), checked=mock.Mock(return_value="t"),
+                    recording=mock.Mock(return_value=rec), anchored_recordings=mock.Mock(return_value=set()),
+                    anchor_table=mock.Mock(return_value="anchors"),
+                    read=mock.Mock(side_effect=[2*wave, wave if explicit else np.tile(wave, 3)])):
+                out = m.compare_intervals("t", "r", 48, 64, 0 if explicit else -1, 16, bands="0-8")
+                json.dumps(out, allow_nan=False)
+                self.assertEqual(out["reference"]["std"], 0.)
+                self.assertEqual(out["power_ratio_db"], 6.02)
+                self.assertEqual(out["bands"]["0-8 Hz"]["ratio_db"], 6.02)
+                self.assertEqual(out["bands"]["0-8 Hz"]["excess_fraction"], 1.)
+                self.assertFalse(any(k.startswith("_") for k in out["interval"]))
 
     def test_even_background_takes_median_in_power_units(self):
         wave = np.tile([-1., 1.], 8)
