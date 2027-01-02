@@ -108,7 +108,11 @@ def count(x):
     return type(x) is int and x >= 0
 
 
-def verification(rows, probes):
+def valid_archive_counts(row):
+    return count(row.get("recordings")) and count(row.get("stored_samples"))
+
+
+def verification(rows, observed):
     """Check the JSONL emitted by morlet_verify, including its terminal totals."""
     for row in rows:
         summary = row.get("summary")
@@ -136,10 +140,7 @@ def verification(rows, probes):
         return None, "summary does not match the recording rows"
     # This soak appends throughout the week without expiring data. A
     # self-consistent partial verification can still be too small.
-    # A failed round (e.g. during D2) has no archive observation.
-    observed = [r for r in probes if "error" not in r or "recordings" in r or "stored_samples" in r]
-    if not observed or any(not count(r.get("recordings")) or not count(r.get("stored_samples"))
-                           for r in observed):
+    if not observed or not all(valid_archive_counts(r) for r in observed):
         return None, "missing or invalid archive counts in probe output"
     if not expected["samples"] or not expected["chunks"] or any(
             r["recordings"] > expected["recordings"] or r["stored_samples"] > expected["samples"]
@@ -199,13 +200,28 @@ def analyze(a) -> dict:
     t0 = ts(a.start)
     t1 = t0 + a.days * 86400
     w = a.window_hours * HOUR
-    inweek = lambda r: t0 <= r.get("at", -1) < t1
-    malformed = {f: sum(1 for r in lines(p) if "unparsable" in r)        # malformed rows: their checks stay PENDING
-           for f, p in (("probe", res / "probe.jsonl"), ("host", res / "host.jsonl"), ("gaps", spool / "gaps.jsonl"))}
-    probe = [r for r in lines(res / "probe.jsonl") if inweek(r)]
-    host = [r for r in lines(res / "host.jsonl") if inweek(r)]
-    gaps = [r for r in lines(spool / "gaps.jsonl") if inweek(r)]
-    dist = {d.get("id"): d for d in lines(res / "disturbances.jsonl") if inweek(d)}
+    malformed = {}
+
+    def week_rows(name, path):
+        # Without a valid timestamp we cannot tell which week a row belongs to.
+        rows = []
+        malformed[name] = 0
+        for row in lines(path):
+            when = row.get("at")
+            if "unparsable" in row or not (type(when) is int or (type(when) is float and math.isfinite(when))):
+                malformed[name] += 1
+            elif t0 <= when < t1:
+                rows.append(row)
+        return rows
+
+    probe = week_rows("probe", res / "probe.jsonl")
+    # A failed round during D2 has only an error message. A partial
+    # measurement still counts against completeness for both H1 and H5.
+    observations = [r for r in probe if "recordings" in r or "stored_samples" in r
+                    or not (isinstance(r.get("error"), str) and r["error"].strip())]
+    host = week_rows("host", res / "host.jsonl")
+    gaps = week_rows("gaps", spool / "gaps.jsonl")
+    dist = {d.get("id"): d for d in week_rows("disturbances", res / "disturbances.jsonl")}
     # S2: both disturbances are scheduled (disturb.sh schedule/due); a missed one is a line with "missed"
     sched = lines(res / "schedule.json")
     sched = sched[0].get("disturbances", {}) if sched else {}
@@ -232,7 +248,7 @@ def analyze(a) -> dict:
     else:
         V.add("H1", "verify_fdsn: 0 samples differ from the archive", None, "report not given")
     if a.morlet_verify:
-        ok, info = verification(lines(Path(a.morlet_verify)), probe)
+        ok, info = verification(lines(Path(a.morlet_verify)), observations)
         if ok and malformed["probe"]:
             ok, info = None, "unparsable probe output"
         V.add("H1", "morlet_verify at the end: 0 problems", ok if complete or ok is False else None, info)
@@ -420,7 +436,8 @@ def analyze(a) -> dict:
     V.add("H5", "collector backlog never above 10,000 packets",
           False if backlog and mx[0] > 10000 else (True if observed else None),
           {"max_packets": mx[0], "at": iso(mx[1]), "snapshots": len(backlog)})
-    pr = [r for r in probe if count(r.get("stored_samples"))]
+    pr = [r for r in observations if count(r.get("stored_samples"))]
+    invalid_probes = malformed["probe"] + sum(not valid_archive_counts(r) for r in observations)
     ok, info = end_coverage(lines(Path(a.coverage_end)) if a.coverage_end else [], t1)
     V.add("H5", "at the end, >= 99% of samples older than 1 h searchable",
           ok if complete or ok is False else None, info)
@@ -432,11 +449,19 @@ def analyze(a) -> dict:
         for g in gaps:
             causes[g.get("cause", "?")] = causes.get(g.get("cause", "?"), 0) + 1
         explained = {k: v for k, v in causes.items() if k not in ("new UTC day",)}
-        ok = None if share is None else (True if share >= 0.97 else (None if explained else False))
-        V.add("H5", "stored >= 97% of the nominal 3,600 samples/s (shortfall explained)", ok if complete else None,
+        # A missing recording count alone leaves a measured shortfall intact.
+        # Passing requires usable timestamps and both counts throughout.
+        ok = None
+        if complete and share is not None and not malformed["probe"] and len(pr) == len(observations):
+            if share >= 0.97:
+                ok = True if not invalid_probes else None
+            elif not explained:
+                ok = False
+        V.add("H5", "stored >= 97% of the nominal 3,600 samples/s (shortfall explained)", ok,
               {"stored_per_s": None if rate is None else round(rate, 1), "share_of_nominal": None if share is None else round(share, 4),
-               "gap_causes": causes,
-               "note": "below 97%: PENDING until each shortfall is matched to a logged gap or D1/D2" if ok is None and share else ""})
+               "gap_causes": causes, "invalid_probe_rows": invalid_probes,
+               "note": "below 97%: PENDING until each shortfall is matched to a logged gap or D1/D2"
+                       if explained and share is not None and share < 0.97 else ""})
     else:
         V.add("H5", "stored >= 97% of the nominal 3,600 samples/s (shortfall explained)", None, "fewer than 2 probe rounds")
 

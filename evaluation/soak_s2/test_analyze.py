@@ -94,6 +94,35 @@ class Evidence(unittest.TestCase):
         self.write("probe.jsonl", dict(at=0, stored_samples=0), self.last)
         self.check("stored >= 97%", "FAIL")
 
+    def test_ambiguous_probe_times_prevent_verification_and_rate_passes(self):
+        self.write("verify", self.detail, {"summary": self.summary})
+        first = dict(self.last, at=self.end - 2700, stored_samples=33_520_000)
+        middle = dict(recordings=1, stored_samples=36_760_000)
+        for when in (None, "bad", False, float("nan"), float("inf"), "missing"):
+            with self.subTest(when=when):
+                row = middle if when == "missing" else dict(middle, at=when)
+                self.write("probe.jsonl", first, row, self.last)
+                self.check("morlet_verify", "PENDING")
+                self.check("stored >= 97%", "PENDING")
+        # A known out-of-week observation cannot affect this week's result.
+        self.write("probe.jsonl", dict(at=-1), first, self.last, dict(at=self.end))
+        self.check("morlet_verify", "PASS")
+        self.check("stored >= 97%", "PASS")
+
+    def test_valid_rate_endpoints_cannot_hide_a_bad_observation(self):
+        first = dict(at=0, recordings=0, stored_samples=0)
+        last = dict(self.last, stored_samples=self.last["at"] * 3600)
+        middle = dict(at=900, recordings=1)
+        for bad in (None, dict(at=900, error=True), middle, dict(middle, stored_samples=None),
+                    dict(middle, stored_samples="1"),
+                    dict(middle, stored_samples=True), dict(middle, stored_samples=-1),
+                    dict(at=900, stored_samples=900 * 3600)):
+            with self.subTest(bad=bad):
+                self.write("probe.jsonl", first, bad, last)
+                self.check("stored >= 97%", "PENDING")
+        self.write("probe.jsonl", first, dict(at=900, error="database unavailable"), last)
+        self.check("stored >= 97%", "PASS")
+
     def test_verify_problems_survive_truncation(self):
         self.write("probe.jsonl")
         self.write("verify", dict(self.detail, problems=["missing chunk"]))

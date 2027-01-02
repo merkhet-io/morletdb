@@ -110,7 +110,10 @@ No confirmation data were used to set these rules.
   recordings and matching nonempty totals covering at least the archive counts observed during
   the week. Require at least one archive observation and valid recording and stored-sample
   counts in each one. An explicit probe error with neither count contributes no observation.
-  These lower bounds can detect a partial run but cannot prove recording identity.
+  A missing or invalid probe timestamp leaves the week ambiguous. Neither verification nor the
+  H5 storage rate can pass with such a row or with malformed in-week counters. Valid timestamps
+  outside the half-open week are ignored. These lower bounds can detect a partial run but
+  cannot prove recording identity.
   Report a recorded problem even if the verifier stopped before writing its summary.
 - For restart and OOM checks, require start times, restart counts and OOM flags for all four
   long-running containers. Use the existing two-round tolerance at the ends of the week and
