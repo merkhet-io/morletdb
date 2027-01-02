@@ -1411,6 +1411,22 @@ mod tests {
         assert_eq!((re, im), ([0.25], [-0.5]));
     }
 
+    // Start from the actual rounded forward bins, including the forward transform's error.
+    fn check_round_trip(input: &[(f64, f64)], re: &mut [f64], im: &mut [f64], bound: f64) -> f64 {
+        fft(re, im, true);
+        let mut worst = 0.0_f64;
+        for (k, &(a, b)) in input.iter().enumerate() {
+            let error = (re[k] - a).hypot(im[k] - b);
+            assert!(
+                error <= bound,
+                "n={} round trip bin={k}: {error:e} > {bound:e}",
+                input.len()
+            );
+            worst = worst.max(error);
+        }
+        worst
+    }
+
     /// The numerical side of the Lean bounds (`fft_error_closed`, `ifft_error_dft`, #749):
     /// - its twiddle premise: every table entry is within `τ = 2^-50` of the exact twiddle. An entry carries the
     ///   error of `(2π)_f64` (up to 1.2e-16 at angle π), the rounding of `2π·j` (half an ulp of the angle, up to
@@ -1428,6 +1444,7 @@ mod tests {
         let l = f64::from_bits(0x3CC8_D413_CCD0_0053); // 0x1.8d413ccd00053p-51, an upper bound of L
         let mut worst_twiddle = 0.0f64;
         let mut worst_ratio = [0.0f64; 2];
+        let mut worst_round_trip = 0.0_f64;
         let h = f64::from_bits(2); // 2^-1073, an upper bound of H
         let u = f64::EPSILON / 2.;
         let r_eta = f64::from_bits(1); // upper bound since r < 2 and eta = 2^-1075
@@ -1506,10 +1523,26 @@ mod tests {
                     if m == M_MAX {
                         eprintln!("n={n} inverse={inverse}: largest bin error {worst:.3e}, bound {bound:.3e}");
                     }
+                    if !inverse {
+                        // FftError.round_trip_error with M = 1. D bounds the forward
+                        // error and P bounds the magnitude entering the inverse.
+                        let d = n as f64 * e;
+                        let p = n as f64 + d;
+                        let total = m as f64 * (l * p + h) + d;
+                        let limit = ((1. + f64::EPSILON) * total + u + r_eta) * (1. + 1e-12);
+                        let err = check_round_trip(input, &mut re, &mut im, limit);
+                        worst_round_trip = worst_round_trip.max(err / limit);
+                        if m == M_MAX {
+                            eprintln!(
+                                "n={n} round trip: largest error {err:.3e}, bound {limit:.3e}"
+                            );
+                        }
+                    }
                 }
             }
         }
         eprintln!("largest twiddle error {worst_twiddle:.3e} (premise: {tau:.3e})");
         eprintln!("largest error / bound over all sizes (forward, inverse): {worst_ratio:?}");
+        eprintln!("largest round-trip error / bound: {worst_round_trip:.3e}");
     }
 }
