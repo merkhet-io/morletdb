@@ -8,6 +8,7 @@ on:
       - 'crates/morlet-core/src/envelope*'
       - 'testdata/fft-model/**'
       - 'testdata/bitstream-model/**'
+      - 'testdata/rawcodec/**'
       - '.github/workflows/lean.yml'
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - 'crates/morlet-core/src/envelope*'
       - 'testdata/fft-model/**'
       - 'testdata/bitstream-model/**'
+      - 'testdata/rawcodec/**'
       - '.github/workflows/lean.yml'
   workflow_dispatch:
 permissions:
@@ -48,3 +50,6 @@ jobs:
       - name: Check the bit-layer models against Grizzbit (testdata/bitstream-model)
         working-directory: formal/lean
         run: lake env lean -DwarningAsError=true Morlet/BitstreamModelCheck.lean
+      - name: Check the chunk model against the golden chunks (testdata/rawcodec)
+        working-directory: formal/lean
+        run: lake env lean -DwarningAsError=true Morlet/ChunkModelCheck.lean

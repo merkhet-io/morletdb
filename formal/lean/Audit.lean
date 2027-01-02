@@ -102,7 +102,17 @@ run_cmd do
     `Morlet.BitWriter.finish_bits,
     `Morlet.BitWriter.ops_bytes,
     `Morlet.BitWriter.decStream_truncated,
-    `Morlet.BitWriter.stream_roundtrip]
+    `Morlet.BitWriter.stream_roundtrip,
+    `Morlet.Chunk.decRaw_le64,
+    `Morlet.Chunk.partCounts_sum,
+    `Morlet.Chunk.ints_roundtrip,
+    `Morlet.Chunk.corrections_restore,
+    `Morlet.Chunk.decBody_encBody,
+    `Morlet.Chunk.verified_seal,
+    `Morlet.Chunk.chunk_roundtrip,
+    `Morlet.Chunk.checksum_mismatch,
+    `Morlet.Chunk.decode_valid,
+    `Morlet.Chunk.decBody_bad_kind]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()

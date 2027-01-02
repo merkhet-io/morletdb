@@ -9,3 +9,4 @@ import Morlet.FftDft
 import Morlet.FftError
 import Morlet.Bitstream
 import Morlet.BitWriter
+import Morlet.Chunk

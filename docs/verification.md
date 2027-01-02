@@ -23,8 +23,9 @@ more than this page.
   and had no effect in release builds. Fixed in #94 before this work was merged.
 
 A sentence that matches this page: *"Raw chunks decode bit for bit to the appended samples. The arithmetic
-that guarantees this is machine-checked for all inputs, and the encoder and decoder are fuzz- and
-property-tested."* Not: "proven lossless".
+that guarantees this is machine-checked for all inputs, the round trip of Grizzbit 1 chunks is proven in a Lean
+model of their bytes, and the encoder and decoder are fuzz- and property-tested."* Not: "proven lossless" for the
+shipped code, nor for versions 5 and 6.
 
 ## Lean mathematical models
 
@@ -52,9 +53,17 @@ Grizzbit's bit layer (#751, step 1) is modelled too: the bit writer, including R
 32-bit word emission, the bit reader, Rice codes, escaped partitions, zero padding and varints. A stream written
 by the writer decodes from its bytes to the values written, and truncated input is rejected. The models are
 compared with the shipped code on a Rust-generated fixture (`Morlet/BitstreamModelCheck.lean`).
-These are manually transcribed models, not proofs of the Rust byte parser;
-chunk headers, lengths, checksums, prediction and version dispatch are not yet modelled, so the shipped codec's
-complete serialized round trip remains tested and fuzzed, not proven.
+Grizzbit 1 chunks, format versions 2 and 3 (#751, step 2), are modelled on bytes as well: the header, the sample
+count, the raw, float and grid kinds, the index and correction streams with their lengths, the fixed predictors of
+order 0–4 and the checksum. In that model, decoding a sealed chunk returns its samples bit for bit for every encoder
+choice the format allows (`chunk_roundtrip`), a chunk whose stored checksum differs from the checksum of its other
+bytes is rejected, and every sample the decoder returns is finite and within ±1e9. The theorem holds for every
+checksum function and every grid-value function shared by encoder and decoder, so it does not depend on CRC-32C or on
+float64 rounding; the encoder's search is not modelled, only the bytes it can write. `Morlet/ChunkModelCheck.lean`
+decodes the 16 version-2/3 golden chunks under the model to their recorded samples.
+These are manually transcribed models, not proofs of the Rust byte parser (that needs Rust-to-Lean extraction,
+#750). Versions 5 and 6 and the version dispatch are not yet modelled; for them the shipped round trip remains
+tested and fuzzed, not proven.
 
 ## Anneal proofs of Rust MIR
 
@@ -216,8 +225,9 @@ parser. The codec's own checksum verification is what is under test.
   - What is proven is the part that makes the round trip exact once a grid is chosen: corrections restore
     any sample, and integer coding is lossless at the level of the predictor and zigzag.
   - The integer stream's Rice and bit coding is proven in a Lean model of the writer and reader (#751, step 1),
-    compared with the Rust code by a fixture, not by a refinement proof. Its composition with headers,
-    checksums and prediction into a chunk round trip is tested and fuzzed, not proven.
+    and its composition with headers, lengths, prediction and the checksum into a version-2/3 chunk round trip in
+    a Lean model of those bytes (#751, step 2). Both are compared with the Rust code by fixtures and golden chunks,
+    not by a refinement proof. Versions 5 and 6 are tested and fuzzed, not proven.
 - **Kani harnesses attempted and dropped.** Each was attempted and exceeded a 20-minute limit without a
   verdict, so none was dropped for failing:
   - the bit writer and reader with symbolic widths;
