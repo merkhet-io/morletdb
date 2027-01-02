@@ -1,17 +1,17 @@
-import Morlet.ChunkV6
+import Morlet.ChunkV5
 
-/-! # The chunk models against the golden chunks (issue #751, steps 2 and 3)
+/-! # The chunk models against the golden chunks (issue #751, steps 2 to 4)
 
 A test, not a proof. `testdata/rawcodec` holds chunks the shipped encoder wrote (`.chunk`) and the samples they
 hold (`.f64`, little-endian float64 bit patterns); the Rust tests decode them to exactly those samples. This file
-runs the model's `decode` (`Morlet/Chunk.lean`) on every version-2 and version-3 chunk there, and `decode6`
-(`Morlet/ChunkV6.lean`) on every version-6 chunk, with the parameters the proofs leave open instantiated as the
+runs the model's `decode` (`Morlet/Chunk.lean`) on every version-2 and version-3 chunk there, `decode5`
+(`Morlet/ChunkV5.lean`) on every version-5 chunk and `decode6` (`Morlet/ChunkV6.lean`) on every version-6 chunk, with the parameters the proofs leave open instantiated as the
 shipped code computes them:
 - `crc`: CRC-32C (reflected polynomial `0x82F63B78`, initial value and final XOR `0xFFFFFFFF`), a byte at a time from
   a table, compared with the bit-by-bit definition on every chunk;
 - `gv`: `Grid::value`, in Lean's `Float`, which is IEEE binary64 arithmetic: the index converted with
   `Int64.toFloat` (C's `(double)`, round to nearest, as Rust's `as f64`), multiplied by or divided by the scale, then
-  the offset added in version 3;
+  the offset added in versions 3 and 5 (with the offset flag);
 - `gv6`: `grid_value` of `f32k.rs`, `(offset + k as f64 * scale) as f32`, with `Float.toFloat32` (round to nearest);
 - `wid`: `y as f64`, with `Float32.toFloat` (exact).
 
@@ -19,10 +19,10 @@ Every chunk must decode to its recorded samples, bit for bit, and must be reject
 change per tested position (the byte plus 1, modulo 256), at every byte of chunks up to 600 bytes and, in larger ones,
 at the first and last 8 bytes and every 97th byte. CRC-32C
 detects every single-byte change, so this exercises the modelled checksum comparison rather than the header and
-stream checks behind it. The version-6 chunks include LPC streams (`Morlet/Lpc.lean`). The version-5 chunks are not
-decoded here (#751 step 4). -/
+stream checks behind it. Both the version-5 and the version-6 chunks include LPC streams (`Morlet/Lpc.lean`); the version-5
+chunks cover every correction mode. -/
 namespace Morlet.ChunkModelCheck
-open Morlet.Chunk Morlet.Codec Morlet.ChunkV6
+open Morlet.Chunk Morlet.Codec Morlet.ChunkV6 Morlet.ChunkV5
 
 /-- CRC-32C bit by bit, the definition. -/
 def crc32cBits (bs : List Nat) : Nat := Id.run do
@@ -105,6 +105,8 @@ def check (dir : System.FilePath) (prefixes : List String) (dec : List Nat → O
 #eval show IO Unit from do
   let c ← check "../../testdata/rawcodec" ["v2-", "v3-"] (decode crc32c gv)
   if c != 16 then throw (IO.userError s!"expected 16 version-2/3 golden chunks, checked {c}")
+  let c5 ← check "../../testdata/rawcodec" ["v5-"] (decode5 crc32c gv)
+  if c5 != 8 then throw (IO.userError s!"expected 8 version-5 golden chunks, checked {c5}")
   let c6 ← check "../../testdata/rawcodec" ["v6-"] (decode6 crc32c gv6 wid)
   if c6 != 10 then throw (IO.userError s!"expected 10 version-6 golden chunks, checked {c6}")
 

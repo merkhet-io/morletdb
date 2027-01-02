@@ -132,7 +132,22 @@ run_cmd do
     `Morlet.ChunkV6.decBody6_bad_kind,
     `Morlet.ChunkV6.decSignMag_bad_sign,
     `Morlet.ChunkV6.checkRuns_sum,
-    `Morlet.ChunkV6.corr6_out_of_range]
+    `Morlet.ChunkV6.corr6_out_of_range,
+    `Morlet.ChunkV5.posFromGaps_gapsOf,
+    `Morlet.ChunkV5.readExc_enc,
+    `Morlet.ChunkV5.foldl_set,
+    `Morlet.ChunkV5.applyExc_restore,
+    `Morlet.ChunkV5.decFix_enc,
+    `Morlet.ChunkV5.decBody5_encBody5,
+    `Morlet.ChunkV5.verified_seal5,
+    `Morlet.ChunkV5.chunk5_roundtrip,
+    `Morlet.ChunkV5.checksum_mismatch5,
+    `Morlet.ChunkV5.decode5_valid,
+    `Morlet.ChunkV5.decBody5_bad_flags,
+    `Morlet.ChunkV5.decFix_trailing,
+    `Morlet.ChunkV5.decFix_no_exceptions,
+    `Morlet.ChunkV5.readExc_count,
+    `Morlet.ChunkV5.posFromGaps_bad]
   for name in expected do
     match env.find? name with
     | some (.thmInfo _) => pure ()
