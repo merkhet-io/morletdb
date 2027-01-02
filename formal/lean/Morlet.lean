@@ -11,3 +11,4 @@ import Morlet.Bitstream
 import Morlet.BitWriter
 import Morlet.Middle
 import Morlet.RiceLength
+import Morlet.Chunk
