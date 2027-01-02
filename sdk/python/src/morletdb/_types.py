@@ -11,6 +11,28 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 @dataclass(frozen=True)
+class SearchProgress:
+    """Visible rows for one envelope grid. A disabled probe index has probe_windows=None."""
+    collection: str
+    recording_id: str
+    window: int
+    stride: int
+    received_samples: int
+    envelope_windows: int
+    probe_windows: int | None
+    off_grid_windows: int
+
+    @property
+    def expected_windows(self) -> int:
+        return max(0, 1 + (self.received_samples - self.window) // self.stride)
+
+    @property
+    def complete(self) -> bool:
+        return (self.off_grid_windows == 0 and self.envelope_windows == self.expected_windows
+                and self.probe_windows in (None, self.expected_windows))
+
+
+@dataclass(frozen=True)
 class Recording:
     """A stored recording: one uniformly sampled channel.
 

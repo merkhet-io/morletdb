@@ -47,7 +47,9 @@ with morletdb.Client.connect("postgresql://...") as db:  # commits on a clean ex
 | `Client.connect(conninfo)` / `Client(connection)` | owned connection (commit on exit) / your connection (you commit) |
 | `create_collection(name, searchable=True, summaries=True)` | create a collection if missing; enable search envelopes and, on SQL 0.3.3 servers, per-chunk summaries |
 | `ingest(collection, recording_id, samples, sample_rate_hz=, channel=, unit=, start_time=, metadata=, search_window=4096, search_stride=None)` | store a complete waveform (samples 0..n-1) and build its search windows |
-| `append(collection, recording_id, start_sample, samples)` | continue a recording at the next sample |
+| `append(collection, recording_id, start_sample, samples)` | continue a recording at the next sample, leaving search maintenance to the caller or worker |
+| `append_searchable(collection, recording_id, start_sample, samples, window=4096, stride=None, max_windows=10000)` | append and require complete envelope and enabled probe rows for this grid in the same transaction (experimental) |
+| `search_progress(collection, recording_id, window=4096, stride=None)` | inspect received samples, expected windows, stored envelopes and optional probes for this grid (experimental) |
 | `read(collection, recording_id, start, end)` / `read_ref(ref)` | original samples of `[start, end)` as float64 |
 | `search(collection, recording_id, start, end=None, metadata_filter=, top_k=10, time_from=, time_to=, before_only=, evidence=)` | similar stored intervals with their distances; time filters and inline evidence on SQL 0.3.3 |
 | `investigate(collection, recording_id, start, end=None, segment_id=None, ...)` | bounded snapshot of search, query statistics, compatible-recording coverage and optional context comparison; see the [investigation contract](../../docs/python-sdk.md#investigate-an-interval) |
