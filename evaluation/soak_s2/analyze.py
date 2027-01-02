@@ -13,6 +13,7 @@ Inputs (all JSON lines unless noted), from the soak file system:
 - SPOOL_DIR/gaps.jsonl           the collector's segment ends, reconnects and replays (default RESULTS_DIR/../spool)
 - --verify-fdsn                  the reports of verify_fdsn.py --out (H1), one or more
 - --morlet-verify                the output of tools/verify/morlet_verify.py --json at the end (H1)
+- --coverage-end                 the dedicated probe.py --coverage-only JSONL output after the week
 - --manual-actions               the owner's count of manual actions in the week besides D1 and D2 (H2)
 
 The week is [start, start + --days). H4 compares the first and the last --window-hours of it (24 by the protocol).
@@ -51,7 +52,8 @@ def lines(p: Path) -> list[dict]:
     for ln in p.read_text().splitlines():
         if ln.strip():
             try:
-                out.append(json.loads(ln))
+                row = json.loads(ln)
+                out.append(row if isinstance(row, dict) else {"unparsable": ln[:200]})
             except json.JSONDecodeError:
                 out.append({"unparsable": ln[:200]})
     return out
@@ -102,6 +104,90 @@ class Verdicts:
         return "FAIL" if "FAIL" in v else "PENDING" if "PENDING" in v else "PASS"
 
 
+def count(x):
+    return type(x) is int and x >= 0
+
+
+def verification(rows, probes):
+    """Check the JSONL emitted by morlet_verify, including its terminal totals."""
+    for row in rows:
+        summary = row.get("summary")
+        if isinstance(row.get("problems"), list) and row["problems"]:
+            return False, row
+        bad = summary.get("recordings_with_problems") if isinstance(summary, dict) else None
+        if count(bad) and bad:
+            return False, summary
+    # The verifier writes the summary to stderr and recording rows to
+    # stdout. Buffering can put the summary first in a combined capture.
+    summaries = [r["summary"] for r in rows if "summary" in r]
+    if len(summaries) != 1 or not isinstance(summaries[0], dict):
+        return None, "expected one summary (capture both stdout and stderr)"
+    summary = summaries[0]
+    details = [r for r in rows if "summary" not in r]
+    if not details or any(not isinstance(r.get("recording_id"), str)
+                          or r.get("problems") != [] or not count(r.get("samples"))
+                          or not count(r.get("chunks")) for r in details):
+        return None, "missing or invalid recording rows"
+    if len({r["recording_id"] for r in details}) != len(details):
+        return None, "duplicate recording"
+    expected = {"recordings": len(details), "recordings_with_problems": 0,
+                "samples": sum(r["samples"] for r in details), "chunks": sum(r["chunks"] for r in details)}
+    if any(not count(summary.get(k)) or summary[k] != n for k, n in expected.items()):
+        return None, "summary does not match the recording rows"
+    # This soak appends throughout the week without expiring data. A
+    # self-consistent partial verification can still be too small.
+    if not expected["samples"] or not expected["chunks"] or any(
+            r.get("recordings", 0) > expected["recordings"] or r.get("stored_samples", 0) > expected["samples"]
+            for r in probes):
+        return None, "verification does not cover the observed archive"
+    return True, summary
+
+
+def recovery(d):
+    """disturb.sh measures growth from the first count after the command."""
+    if "resume_s" not in d:
+        return None
+    seconds = d["resume_s"]
+    if seconds is None:  # explicit timeout or interrupted disturbance
+        return False
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+        return None
+    if seconds > 300:
+        return False
+    base, after, resumed = d.get("base"), d.get("stored_after"), d.get("resumed_at")
+    if not count(base) or not count(after) or after <= base or type(resumed) not in (int, float):
+        return None
+    elapsed = resumed - d["at"]
+    if not math.isfinite(elapsed) or elapsed < 0 or round(elapsed, 1) != seconds:
+        return None
+    return elapsed <= 300  # avoid rounding 300.04 seconds down to a pass
+
+
+def end_coverage(rows, end):
+    """One dedicated post-week measurement. Never estimate age from the nominal feed rate."""
+    if len(rows) != 1:
+        return None, "expected one --coverage-end measurement"
+    row = rows[0]
+    when = row.get("at")
+    if type(when) not in (int, float) or not end <= when <= end + 1800:
+        return None, "end measurement outside the 30-minute window"
+    cov, clipped, older = row.get("coverage"), row.get("coverage_older"), row.get("stored_older")
+    if (row.get("checks") != [] or "error" in row or "coverage_error" in row
+            or not count(row.get("stored_samples")) or not count(older) or not older
+            or not isinstance(cov, dict) or not isinstance(clipped, dict)
+            or not all(count(n) for n in cov.values()) or sum(cov.values()) < row["stored_samples"]
+            or any(not count(n) or n > cov.get(state, -1) for state, n in clipped.items())
+            or sum(clipped.values()) != older):
+        return None, "missing or inconsistent coverage-only evidence"
+    # Coverage ranges and the clipped counts come from one statement.
+    # stored_samples was collected earlier and can lag a concurrent append.
+    unsearchable = sum(cov.values()) - cov.get("searchable", 0)
+    searchable = clipped.get("searchable", 0)
+    return 100 * searchable >= 99 * older, {
+        "searchable_older": searchable, "stored_older": older, "searchable_fraction_of_older": searchable / older,
+        "unsearchable_h_of_feed": round(unsearchable / NOMINAL / HOUR, 3), "at": iso(when)}
+
+
 def analyze(a) -> dict:
     res = Path(a.results)
     spool = Path(a.spool) if a.spool else res.parent / "spool"
@@ -141,14 +227,8 @@ def analyze(a) -> dict:
     else:
         V.add("H1", "verify_fdsn: 0 samples differ from the archive", None, "report not given")
     if a.morlet_verify:
-        summ, bad = None, 0
-        for r in lines(Path(a.morlet_verify)):
-            if "summary" in r:
-                summ = r["summary"]
-            elif r.get("problems"):
-                bad += 1
-        ok = None if summ is None else (summ.get("recordings_with_problems", bad) == 0 and bad == 0)
-        V.add("H1", "morlet_verify at the end: 0 problems", ok, summ or "no summary line")
+        ok, info = verification(lines(Path(a.morlet_verify)), probe)
+        V.add("H1", "morlet_verify at the end: 0 problems", ok if complete or ok is False else None, info)
     else:
         V.add("H1", "morlet_verify at the end: 0 problems", None, "output not given")
     holes = [g for g in gaps if g.get("cause") == "spool hole on replay"]
@@ -162,18 +242,32 @@ def analyze(a) -> dict:
           "owner's statement not given" if a.manual_actions is None else {"manual_actions": a.manual_actions})
     starts, ooms, restarts = {}, [], {}
     prev = {}
+    unreadable = malformed["host"]
+    host_times = [t0] + [r["at"] for r in host] + [t1]
+    gaps_over_30min = sum(b - a > 1800 for a, b in zip(host_times, host_times[1:]))
     for r in host:
-        for name, st in (r.get("state") or {}).items():
+        seen = set()
+        state = r.get("state")
+        for name, st in (state.items() if isinstance(state, dict) else []):
             c = container(name)
-            if c not in SOAK:
+            if c not in SOAK or not isinstance(st, dict):
                 continue
-            if st.get("oom"):
+            if st.get("oom") is True:
                 ooms.append((iso(r["at"]), c))
-            restarts[c] = st.get("restarts", 0)
             s = st.get("started")
-            if c in prev and s != prev[c]:
+            if not isinstance(s, str) or not s or not count(st.get("restarts")) or type(st.get("oom")) is not bool:
+                continue
+            seen.add(c)
+            # StartedAt records only the last restart. A counter jump of
+            # two or more cannot be explained by one scheduled event.
+            delta = st["restarts"] - restarts.get(c, 0)
+            restarts[c] = st["restarts"]
+            if (c in prev and s != prev[c]) or delta > 0:
                 starts.setdefault(c, []).append(r["at"])
+                if delta > 1:
+                    starts[c].append(r["at"])
             prev[c] = s
+        unreadable += seen != set(SOAK)
     allowed = {"D1": "collector", "D2": "db"}
     unexplained = []
     for c, times in starts.items():
@@ -183,8 +277,11 @@ def analyze(a) -> dict:
                 allowed.pop(d)
             else:
                 unexplained.append((iso(t), c))
-    V.add("H2", "no container restart besides D1 and D2, no OOM kill", not unexplained and not ooms,
-          {"unexplained_starts": unexplained, "oom": ooms, "docker_restart_counts": restarts})
+    host_complete = bool(host) and not unreadable and not gaps_over_30min
+    V.add("H2", "no container restart besides D1 and D2, no OOM kill",
+          False if unexplained or ooms else (True if host_complete else None),
+          {"unexplained_starts": unexplained, "oom": ooms, "docker_restart_counts": restarts,
+           "incomplete_snapshots": unreadable, "gaps_over_30min": gaps_over_30min})
     levels = []
     for r in host:
         txt = r.get("steward")
@@ -203,7 +300,7 @@ def analyze(a) -> dict:
     counts = {k: sum(1 for _, lvl, _ in levels if lvl == k) for k in ("NORMAL", "ATTENTION", "ACTION REQUIRED")}
     V.add("H2", "steward never ACTION REQUIRED > 1 h, never sets the ingest hold",
           # an unreadable status snapshot proves nothing: PENDING until each is explained
-          (False if worst > HOUR or hold else (None if unknown else True)) if levels else None,
+          (False if worst > HOUR or hold else (None if unknown or gaps_over_30min else True)) if levels else None,
           {"status_records": counts, "unreadable": unknown, "longest_action_required_h": round(worst / HOUR, 2),
            "hold_seen": hold})
 
@@ -226,7 +323,7 @@ def analyze(a) -> dict:
             continue
         rs = d.get("resume_s")   # an explicit null: the 15-minute poll saw no resumption (FAIL); missing: PENDING
         V.add("H3", f"{k} ({what}): storing resumes within 5 min",
-              (None if "resume_s" not in d else False) if rs is None else rs <= 300,
+              recovery(d),
               {"at": iso(d["at"]), "resume_s": rs, "stored_before": d.get("stored_before"), "base": d.get("base"),
                "stored_after": d.get("stored_after"), "measured": "database stored counts (sum of stored ends)"})
     d1 = dist.get("D1")
@@ -311,33 +408,13 @@ def analyze(a) -> dict:
     backlog = [((r.get("collector") or {}).get("backlog"), r["at"]) for r in host]
     backlog = [(b, t) for b, t in backlog if b is not None]
     mx = max(backlog, default=(None, None))
-    V.add("H5", "collector backlog never above 10,000 packets", None if not backlog else mx[0] <= 10000,
+    observed = bool(host) and len(backlog) == len(host) and not gaps_over_30min and not malformed["host"]
+    V.add("H5", "collector backlog never above 10,000 packets",
+          False if backlog and mx[0] > 10000 else (True if observed else None),
           {"max_packets": mx[0], "at": iso(mx[1]), "snapshots": len(backlog)})
     pr = [r for r in probe if "stored_samples" in r]
-    # S2: the end measurement (probe.py --coverage-only after the week, --coverage-end); S1's probe: its last round
-    if a.coverage_end is not None:
-        # within 30 minutes after the week (PROTOCOL.md, H5): a later run could show a backlog that caught up since
-        ends = [r for r in lines(Path(a.coverage_end)) if "stored_samples" in r and t1 <= r.get("at", 0) <= t1 + 1800]
-        endp = ends[-1] if ends else None
-    else:
-        endp = pr[-1] if pr and "coverage" in pr[-1] and "coverage_older" not in pr[-1] else None
-    if endp and "coverage" in endp:
-        cov = endp["coverage"]
-        stored = endp["stored_samples"]
-        unsearchable = stored - cov.get("searchable", 0)
-        if "coverage_older" in endp:   # S2: both sides clipped at one hour before each recording's end
-            older = endp.get("stored_older")
-            frac = None if not older else min(1.0, endp["coverage_older"].get("searchable", 0) / older)
-        else:                          # S1's probe: older samples at the nominal rate
-            older = max(1, stored - int(NOMINAL * HOUR))
-            frac = min(1.0, cov.get("searchable", 0) / older)
-        V.add("H5", "at the end, >= 99% of samples older than 1 h searchable",
-              None if frac is None or not complete else frac >= 0.99,
-              {"searchable_fraction_of_older": None if frac is None else round(frac, 5), "unsearchable_h_of_feed": round(unsearchable / NOMINAL / HOUR, 3),
-               "at": iso(endp["at"])})
-    else:
-        V.add("H5", "at the end, >= 99% of samples older than 1 h searchable", None,
-              "no end measurement within 30 min after the week: run probe.py --coverage-only then and pass --coverage-end")
+    ok, info = end_coverage(lines(Path(a.coverage_end)) if a.coverage_end else [], t1)
+    V.add("H5", "at the end, >= 99% of samples older than 1 h searchable", ok if complete else None, info)
     if len(pr) >= 2:
         span = pr[-1]["at"] - pr[0]["at"]
         rate = (pr[-1]["stored_samples"] - pr[0]["stored_samples"]) / span if span > 0 else None
