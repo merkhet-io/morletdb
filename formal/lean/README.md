@@ -20,7 +20,7 @@ The [CI workflow](../../.github/workflows/lean.yml) builds the project and runs 
 
 ## What is proved
 
-The audit requires 133 named theorems. Names below are qualified by `Morlet.Codec`,
+The audit requires 135 named theorems. Names below are qualified by `Morlet.Codec`,
 `Morlet.Envelope`, `Morlet.Readback`, `Morlet.Fft`, `Morlet.Binary64`, `Morlet.FftDft`, `Morlet.FftError`,
 `Morlet.Bitstream`, `Morlet.BitWriter`, `Morlet.Middle`, `Morlet.RiceLength`, `Morlet.Chunk`, `Morlet.Lpc`,
 `Morlet.ChunkV6`, or `Morlet.ChunkV5`.
@@ -83,7 +83,7 @@ See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/
 
 `Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
 dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the six
-exact generated native-check axiom names. It requires all 133 named theorems and all six native-check
+exact generated native-check axiom names. It requires all 135 named theorems and all six native-check
 axioms to exist; generated auxiliary theorems are also audited. Review changes to this allowlist like changes to a proof assumption.
 
 ## Remaining proof obligations, in order
