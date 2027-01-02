@@ -57,14 +57,18 @@ class Config:
             raise ValueError("sample_quantum must be finite and positive")
 
 
-# Disjoint sample-rate domains of the server's representation versions.
+# Each extractor generation uses the same standard and low-rate domains.
 # "none" stores raw samples only (no segments, not feature-searchable).
 RATE_DOMAINS = {"morlet-energy-v1": (128, 200000, True),
                 "morlet-energy-lowrate-v1": (1, 128, False),
+                "morlet-energy-v2": (128, 200000, True),
+                "morlet-energy-lowrate-v2": (1, 128, False),
                 "none": (0, 100_000_000, True)}
 
 
 def sample_rate(value, extractor):
+    if extractor not in RATE_DOMAINS:
+        raise ValueError("extractor must be one of " + ", ".join(RATE_DOMAINS))
     low, high, inclusive = RATE_DOMAINS[extractor]
     try:
         rate = number(value, "sample_rate_hz", low, high)
@@ -141,9 +145,6 @@ def chunks(path, config, mapping=None):
                 # Optional per-recording columns (e.g. from morlet_export.py) override the run-wide settings.
                 quantum = number(row.get("sample_quantum") or config.sample_quantum, "sample_quantum", 1e-12, 1e9)
                 extractor = row.get("extractor") or config.extractor
-                if extractor not in RATE_DOMAINS:
-                    raise ValueError("extractor must be one of " + ", ".join(RATE_DOMAINS))
-                sample_rate(row["sample_rate_hz"], extractor)
                 row_spec += (quantum, extractor)
             values = row["samples"] if config.layout == "chunks" else [row["value"]]
             if not isinstance(values, list) or not 1 <= len(values) <= 32768:
@@ -371,7 +372,7 @@ def main():
     parser.add_argument("--stride", type=int, default=256)
     parser.add_argument("--normalization", choices=["none", "demean", "zscore"], default="zscore")
     parser.add_argument("--extractor", choices=sorted(RATE_DOMAINS), default="morlet-energy-v1",
-                        help="representation version; low-rate recordings (<128 Hz) need morlet-energy-lowrate-v1; none stores raw samples only")
+                        help="representation version; recordings at 1 to <128 Hz need a low-rate extractor; none stores raw samples only")
     parser.add_argument("--sample-quantum", type=float, default=1.0,
                         help="sample grid for lossless integer chunk storage, e.g. 0.001 for 3-decimal values")
     parser.add_argument("--validate-only", action="store_true")

@@ -29,7 +29,7 @@ import wave
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from parquet_import import Config, ImportFailure, import_files  # noqa: E402
+from parquet_import import Config, ImportFailure, RATE_DOMAINS, import_files, sample_rate  # noqa: E402
 import influx_lp  # noqa: E402
 
 SUFFIXES = {".wav": "wav", ".edf": "edf", ".bdf": None, ".mseed": "mseed", ".miniseed": "mseed",
@@ -50,6 +50,12 @@ class Recording:
     context: list = field(default_factory=list)          # (key, value, start_sample, end_sample), from CSV columns
     anchors: list = field(default_factory=list)          # (sample, utc_ns, uncertainty_ns, break_before), #393/#383
     times_ns: list = None                                # original per-sample timestamps (influx), for verification
+    stored_extractor: str = None                         # exchange version, absent on older exports
+
+    def selected_extractor(self, override):
+        version = override or self.stored_extractor or extractor_for(self.rate)
+        sample_rate(self.rate, version)
+        return version
 
 
 def extractor_for(rate):
@@ -255,6 +261,8 @@ def read_exchange(path, opts):
                 order.append(rid)
                 groups[rid] = {"row": row, "parts": [], "next": 0}
             g = groups[rid]
+            if row.get("extractor") != g["row"].get("extractor"):
+                raise ValueError(f"{path.name}: {rid} has inconsistent extractor versions across chunks")
             if row["start_sample"] != g["next"]:
                 raise ValueError(f"{path.name}: {rid} is not contiguous at sample {row['start_sample']}")
             g["parts"].append(np.asarray(row["samples"], dtype="<f8"))
@@ -266,8 +274,16 @@ def read_exchange(path, opts):
         if want is None or x.size != want["samples"] or hashlib.sha256(x.tobytes()).hexdigest() != want["sha256"]:
             raise ValueError(f"{path.name}: {rid} does not match the file's checksum manifest")
         r = g["row"]
+        declared = want.get("stored_with", {}).get("extractor_version")
+        version = r.get("extractor")
+        if declared is not None and version is not None and declared != version:
+            raise ValueError(f"{path.name}: {rid} extractor does not match the manifest")
+        if version is None:
+            version = declared
+        if version is not None and (not isinstance(version, str) or not version):
+            raise ValueError(f"{path.name}: {rid} has an invalid extractor")
         rec = Recording(rid, float(r["sample_rate_hz"]), r["channel"], r["unit"], float(r["sample_quantum"] or 1.0), x,
-                        json.loads(r["metadata"] or "{}"))
+                        json.loads(r["metadata"] or "{}"), stored_extractor=version)
         rec.metadata = rec.metadata if isinstance(rec.metadata, dict) else {}
         out.append(rec)
     return out
@@ -851,7 +867,7 @@ def chunk_reader(opts):
     """import_files reader: canonical chunks, with each recording's quantum and extractor in its spec."""
     def read(path, config, _mapping):
         for r in recordings(path, opts):
-            extractor = opts.extractor or extractor_for(r.rate)
+            extractor = r.selected_extractor(opts.extractor)
             spec = (r.rate, r.channel, r.unit, r.metadata, r.quantum, extractor)
             for start in range(0, r.samples.size, config.chunk_size):
                 yield r.recording_id, spec, start, np.asarray(r.samples[start:start + config.chunk_size], np.float64)
@@ -1055,8 +1071,8 @@ def main(argv=None):
     p.add_argument("--tdms-values", choices=["scaled", "raw"], default="scaled",
                    help="TDMS: store scaled (physical) values or the raw stored values")
     p.add_argument("--prefix", default="", help="prefix for recording identifiers")
-    p.add_argument("--extractor", choices=["morlet-energy-v1", "morlet-energy-lowrate-v1", "none"],
-                   help="segment features (default: by sample rate)")
+    p.add_argument("--extractor", choices=sorted(RATE_DOMAINS),
+                   help="override segment features (default: exchange file setting, otherwise by sample rate)")
     p.add_argument("--window", type=int, default=4096, help="envelope window for search (power of two, 512..32768)")
     p.add_argument("--probes", action="store_true", help="enable probe search (needs pgvector)")
     p.add_argument("--no-build", action="store_true", help="append only; build envelopes later")
@@ -1068,7 +1084,7 @@ def main(argv=None):
         check_unique(recs)
         plan = [{"file": f, "recording_id": r.recording_id, "rate_hz": r.rate, "channel": r.channel, "unit": r.unit,
                  "samples": int(r.samples.size), "quantum": r.quantum,
-                 "extractor": opts.extractor or extractor_for(r.rate),
+                 "extractor": r.selected_extractor(opts.extractor),
                  **({"time_axis": r.metadata["time_axis"]} if "time_axis" in r.metadata else {}),
                  **({"context_rows": len(r.context)} if r.context else {})} for f, r in recs]
         skipped = [dict(s, file=Path(f).name, path=f) for f in sorted(SKIPPED) for s in SKIPPED[f]]

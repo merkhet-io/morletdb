@@ -133,7 +133,14 @@ The Grizzbit 1 chunk model (#751, step 2) is checked against the frozen golden c
 filled in, and fails unless each decodes to its `.f64` samples bit for bit and is rejected after a single-byte
 change: one change per tested position (the byte plus 1, modulo 256), at every byte of chunks up to 600 bytes and, in
 larger ones, at the first and last 8 bytes and every 97th. The Rust tests
-decode the same files to the same samples, so the model and the shipped decoder agree on them.
+decode the same files to the same samples, so the model and the shipped decoder agree on them. The version-6 model
+(#751, step 3) is checked the same way on every version-6 chunk there, with `grid_value` as
+`(offset + k as f64 * scale) as f32` in Lean's `Float` and `Float.toFloat32`, and the widening with `Float32.toFloat`;
+several of those chunks use LPC streams, so the LPC model is compared with the shipped decoder too. The version-5
+model (#751, step 4) decodes every version-5 chunk there with `Grid::value` as in versions 2 and 3; those chunks
+cover all four correction modes (none, per sample, table with exceptions, exceptions only), with and without the
+offset, several with LPC index streams. The CRC is
+computed a byte at a time from a table and compared with the bit-by-bit definition on every chunk.
 
 The codec maps, read-back and envelope models predate these checks and are still related to the Rust code only by
 transcription and by the Rust tests. A similar fixture would suit the bit maps and the residual stream next. `bv_decide` proves properties
