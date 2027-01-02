@@ -216,8 +216,9 @@ PostgreSQL. From C: `morlet_sqlite_create_capture_series`, `morlet_sqlite_append
 
 SQLite copies the write-ahead log into the file in checkpoints. By default the append that takes the log past a
 threshold does that copy itself, and on slow storage, such as a Raspberry Pi's SD card, that append then stalls for
-seconds. Since the next release a file opened by the embedded edition has its own background thread for this
-(`morlet-checkpoint`, with its own connection):
+seconds. Each file opened by the embedded edition has its own background thread for this
+(`morlet-checkpoint`, with its own connection). It monitors the WAL next to the file SQLite opened,
+including when the caller supplied a symlink or a file URI. In-memory databases have no WAL to monitor.
 - it copies the log once it passes 32 MiB, and holds no lock an append waits for (both still share the storage, so
   on a busy device an append's write can wait behind the checkpoint's writes);
 - once at most 1 MiB (256 pages) is left, the next append copies the rest just before its write transaction, so that
