@@ -32,6 +32,22 @@ pub fn envelope(samples: &[f64]) -> Result<Vec<f64>, SignalError> {
         return Err(SignalError::EnvelopeLength);
     }
     let n = samples.len();
+    let magnitude = analytic_magnitude(samples);
+    // numpy "same": out[i] = sum of input[i-25 ..= i+24] / 50, zeros outside.
+    let mut env = Vec::with_capacity(n.div_ceil(DECIMATE));
+    for i in (0..n).step_by(DECIMATE) {
+        let lo = i.saturating_sub(SMOOTH / 2);
+        let hi = (i + SMOOTH / 2 - 1).min(n - 1);
+        // Each term is weighted by the kernel value 1/50 (= numpy's ones(50)/50).
+        let w = 1.0 / SMOOTH as f64;
+        let acc: f64 = (lo..=hi).rev().map(|j| magnitude[j] * w).sum();
+        env.push(acc);
+    }
+    Ok(zscore(env))
+}
+
+fn analytic_magnitude(samples: &[f64]) -> Vec<f64> {
+    let n = samples.len();
     // As evaluation/retrieval.py::normalize("zscore"): shift by the first sample, then centre.
     let shifted: Vec<f64> = samples.iter().map(|v| v - samples[0]).collect();
     let mean = shifted.iter().sum::<f64>() / n as f64;
@@ -54,19 +70,12 @@ pub fn envelope(samples: &[f64]) -> Result<Vec<f64>, SignalError> {
         im[k] = 0.0;
     }
     fft(&mut re, &mut im, true);
-    let magnitude: Vec<f64> = re.iter().zip(&im).map(|(a, b)| a.hypot(*b)).collect();
-    // numpy "same": out[i] = sum of input[i-25 ..= i+24] / 50, zeros outside.
-    let mut env = Vec::with_capacity(n.div_ceil(DECIMATE));
-    for i in (0..n).step_by(DECIMATE) {
-        let lo = i.saturating_sub(SMOOTH / 2);
-        let hi = (i + SMOOTH / 2 - 1).min(n - 1);
-        // Each term is weighted by the kernel value 1/50 (= numpy's ones(50)/50).
-        let w = 1.0 / SMOOTH as f64;
-        let acc: f64 = (lo..=hi).rev().map(|j| magnitude[j] * w).sum();
-        env.push(acc);
-    }
-    Ok(zscore(env))
+    re.iter().zip(&im).map(|(a, b)| a.hypot(*b)).collect()
 }
+
+#[cfg(test)]
+#[path = "envelope_trial.rs"]
+mod trial;
 
 fn zscore(mut v: Vec<f64>) -> Vec<f64> {
     zscore_in_place(&mut v);
