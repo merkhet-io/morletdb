@@ -173,4 +173,25 @@ theorem rounding_examples :
     roundScalar (1 / 3) = 6004799503160661 / 2^54 := by
   decide +kernel
 
+open Morlet.FftError Morlet.Fft
+
+/-- A concrete instance for every four-point input of modulus at most one. For this length the
+exact roots are rational pairs, so the scalar rounding proof supplies the full rounding premise. -/
+theorem round_trip_four (x : Arr (Rat × Rat)) (hx : ∀ i, i < 4 → Bnd (x i) 1) (k : Nat) (hk : k < 4) :
+    let a := fftNew (compBf roundScalar) (cpow (0, -1)) 2 (Morlet.FftDft.bitrev 2) id x
+    let b := fftNew (compBf roundScalar) (cpow (0, 1)) 2 (Morlet.FftDft.bitrev 2)
+      (fun z i => (roundScalar ((1 / 4) * (z i).1), roundScalar ((1 / 4) * (z i).2))) a k
+    Bnd (csub b (x k)) (1 / 2^46) := by
+  obtain ⟨hu, he, hr, hr2, _, ht, hl, hh, h⟩ := binary64_error_constants
+  have hc (w : Rat × Rat) (j : Nat) (_ : j < 4 / 2) :
+      Bnd (csub (cpow w j) (cpow w j)) (1 / 2^50) := by
+    refine bnd_congr (bnd_zero _ ht) ?_
+    unfold csub
+    apply Prod.ext <;> simp only [Rat.sub_self]
+  have h12 := h ⟨2, by decide⟩
+  have hh' := round_trip_error round_model hu he hr hr2 ht 1 _ _ (by decide) hl hh 2 (1 / 4)
+    (by decide +kernel) h12.1 h12.2 (0, -1) (0, 1) (by decide +kernel) (by decide +kernel)
+    (fun _ => by decide +kernel) (by decide +kernel) _ _ (hc _) (hc _) x hx k hk
+  exact bnd_mono hh' (by decide +kernel)
+
 end Morlet.FftRounding

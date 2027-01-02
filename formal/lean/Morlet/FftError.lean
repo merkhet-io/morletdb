@@ -12,7 +12,7 @@ Complex numbers are pairs `(re, im)`. Magnitudes are handled without square root
 **Rounding model** (the hypothesis `hfl`). Each operation returns `fl (exact result)`, and for every `x` there are
 `d`, `e` with `fl x = x + x·d + e`, `|d| ≤ u` and `|e| ≤ η`. IEEE 754 binary64 round-to-nearest satisfies this with
 `u = 2^-53` and `η = 2^-1075` (the relative term for normal results, the absolute one for underflow). This file takes
-the model as a hypothesis; it is not derived from `Morlet/Binary64.lean`, which models only `*` and `/`.
+the model as a hypothesis. `Morlet/FftRounding.lean` proves it for a rational rounding map with gradual underflow.
 
 **Twiddles.** The exact transform uses twiddles `wt j` of modulus one (`re² + im² = 1`). The shipped code reads a
 table `ct j` computed by `sin_cos`, which is not modelled: its accuracy is the hypothesis `|ct j − wt j| ≤ τ`.
@@ -29,6 +29,8 @@ table `ct j` computed by `sin_cos`, which is not modelled: its accuracy is the h
   against the DFT itself.
 - `ifft_error_dft`: with the inverse-sign root, the last loop divides the real and imaginary parts by `n`.
   Write `E = m · (L·M + H)`. The normalized error per bin is at most `(1 + u)·E + u·M + r·η`.
+- `round_trip_error`: the inverse uses the rounded forward bins. For `D = n·E` and `P = n·M + D`,
+  the per-sample error is at most `(1 + u)·(m·(L·P + H) + D) + u·M + r·η`.
 
 `r` is any number with `r ≥ 0` and `r² ≥ 2` (it stands for `√2`). For the inverse we also assume the same rounding
 model for each final division by the exactly represented length. -/
@@ -793,6 +795,137 @@ theorem ifft_error_dft {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η)
 example : sq (((-1 : Rat), (0 : Rat))) = 1 ∧ cpow ((-1 : Rat), (0 : Rat)) (2 ^ (1 - 1)) = ((-1 : Rat), 0) := by
   refine ⟨by unfold sq; grind, ?_⟩
   simp only [cpow, cmul]; apply Prod.ext <;> simp only <;> grind
+
+/-! ## Forward followed by normalized inverse (#749) -/
+
+/-- Two exact transforms with the same unit twiddles amplify a per-bin input
+perturbation by at most the length. The normalized inverse cancels this factor. -/
+theorem exact_stability (m : Nat) (wt : Nat → K × K)
+    (hw : ∀ j, j < 2 ^ m / 2 → sq (wt j) = 1) (D : K) (x y : Arr (K × K))
+    (hxy : ∀ t, t < 2 ^ m → Bnd (csub (x t) (y t)) D) :
+    ∀ k, k < 2 ^ m → Bnd (csub
+      (fftNew exactBf wt m (FftDft.bitrev m) id x k)
+      (fftNew exactBf wt m (FftDft.bitrev m) id y k)) ((2 : K)^m * D) := by
+  refine run_rel exactBf exactBf wt wt m (fun p a b => Bnd (csub a b) ((2 : K)^p * D))
+    ?_ (FftDft.bitrev m x) (FftDft.bitrev m y) ?_ m (Nat.le_refl m)
+  · intro p hp k hk a b z w ha hz
+    have hm := bnd_cmul (bnd_one (hw _ (twiddle_index_lt m p k hp hk))) hz
+    rw [Semiring.one_mul] at hm
+    rw [show (2 : K)^(p+1) * D = 2^p * D + 2^p * D by rw [Semiring.pow_succ]; grind]
+    constructor
+    · refine bnd_congr (bnd_add ha hm) ?_
+      unfold exactBf rustButterfly cadd csub cmul
+      apply Prod.ext <;> simp only <;> grind
+    · refine bnd_congr (bnd_sub ha hm) ?_
+      unfold exactBf rustButterfly csub cmul
+      apply Prod.ext <;> simp only <;> grind
+  · intro j _
+    rw [Semiring.pow_zero, Semiring.one_mul]
+    exact hxy _ (FftDft.rev_lt m j)
+
+omit [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K] in
+private theorem cx_length (m : Nat) :
+    @FftDft.nat (K × K) cxRing (2^m) = ((2 : K)^m, 0) := by
+  have hn (n : Nat) : @FftDft.nat (K × K) cxRing n = ((n : K), 0) := by
+    induction n with
+    | zero =>
+      show (0 : K × K) = (((0 : Nat) : K), 0)
+      rw [cx_ofNat, Semiring.natCast_zero]
+    | succ n ih =>
+      show @FftDft.nat (K × K) cxRing n + 1 = (((n+1 : Nat) : K), 0)
+      rw [ih, cx_add, cx_ofNat, Semiring.natCast_succ]
+      apply Prod.ext <;> simp only <;> grind [Semiring.natCast_succ, Semiring.natCast_zero]
+  have h2 : ((2 : Nat) : K) = 2 := by grind [Semiring.natCast_succ, Semiring.natCast_zero]
+  rw [hn, Semiring.natCast_pow, h2]
+
+omit [LE K] [LT K] [Std.LawfulOrderLT K] [Std.IsLinearOrder K] [OrderedRing K] in
+private theorem exact_recovery (m : Nat) (c : K) (hs : c * (2 : K)^m = 1)
+    (ω ω' : K × K) (hω : 0 < m → cpow ω (2 ^ (m - 1)) = ((-1 : K), 0))
+    (hinv : cmul ω ω' = (1, 0)) (x : Arr (K × K)) (k : Nat) (hk : k < 2 ^ m) :
+    let y := fftNew exactBf (cpow ω) m (FftDft.bitrev m) id x
+    let z := fftNew exactBf (cpow ω') m (FftDft.bitrev m) id y k
+    (c * z.1, c * z.2) = x k := by
+  have hroot : 0 < m → ω ^ 2 ^ (m - 1) = -1 := fun hm => by rw [cx_pow, hω hm, cx_neg_one]
+  have one : (1 : K × K) = ((1 : K), 0) := by cx_tac
+  have hi : ω * ω' = 1 := by
+    rw [cx_mul, one, ← hinv]
+    unfold cmul
+    apply Prod.ext <;> simp only <;> grind
+  have hc : (c, (0 : K)) * @FftDft.nat (K × K) cxRing (2^m) = 1 := by
+    rw [cx_length, cx_mul, one]
+    apply Prod.ext <;> simp only <;> grind
+  have h := @FftDft.fft_inverse (K × K) cxRing ω ω' (c, 0) m hroot hi hc x k hk
+  have e : (exactBf : K × K → K × K → K × K → (K × K) × (K × K)) = @FftDft.bf (K × K) cxRing := by
+    funext w a b; exact exactBf_eq_bf w a b
+  dsimp only
+  rw [e]
+  let z := fftNew (@FftDft.bf (K × K) cxRing) (cpow ω') m (FftDft.bitrev m) id
+    (fftNew (@FftDft.bf (K × K) cxRing) (cpow ω) m (FftDft.bitrev m) id x) k
+  change (c, (0 : K)) * z = x k at h
+  change (c * z.1, c * z.2) = x k
+  rw [← h, cx_mul]
+  apply Prod.ext <;> simp only <;> grind
+
+private theorem recover_bnd {c N M : K} {y x : K × K}
+    (hN : 1 ≤ N) (hs : c * N = 1) (he : (c * y.1, c * y.2) = x)
+    (hx : Bnd x M) : Bnd y (N * M) := by
+  refine bnd_congr (bnd_cmul (show Bnd (N, 0) N from ⟨by grind, by unfold sq; grind⟩) hx) ?_
+  rw [← he]
+  unfold cmul
+  apply Prod.ext <;> simp only <;> grind
+
+/-- **Rounded round trip.** The inverse receives the computed forward bins, whose magnitude is
+at most `P = n·M + D` for forward error `D`. Exact inverse stages propagate at most `n·D` of
+that error before normalization. The final division rounds once per component. -/
+theorem round_trip_error {fl : K → K} {u η r τ : K} (hfl : RoundModel fl u η) (hu : 0 ≤ u) (hη : 0 ≤ η)
+    (hr : 0 ≤ r) (hr2 : 2 ≤ r * r) (hτ : 0 ≤ τ) (M L H : K) (hM : 0 ≤ M) (hL : 0 ≤ L) (hH : 0 ≤ H)
+    (m : Nat) (c : K) (hs : c * (2 : K)^m = 1)
+    (h1 : (cA u r τ - 2) * (m : K) * L + cB u r τ ≤ 2 * L)
+    (h2 : (cA u r τ - 2) * (m : K) * H + cC u η r ≤ 2 * H)
+    (ω ω' : K × K) (hw : sq ω = 1) (hw' : sq ω' = 1)
+    (hω : 0 < m → cpow ω (2 ^ (m - 1)) = ((-1 : K), 0)) (hinv : cmul ω ω' = (1, 0))
+    (ct ct' : Nat → K × K) (hc : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct j) (cpow ω j)) τ)
+    (hc' : ∀ j, j < 2 ^ m / 2 → Bnd (csub (ct' j) (cpow ω' j)) τ)
+    (x : Arr (K × K)) (hx : ∀ t, t < 2 ^ m → Bnd (x t) M) :
+    ∀ k, k < 2 ^ m →
+      let D := (2 : K)^m * ((m : K) * (L * M + H))
+      let P := (2 : K)^m * M + D
+      let y := fftNew (compBf fl) ct m (FftDft.bitrev m) id x
+      Bnd (csub (fftNew (compBf fl) ct' m (FftDft.bitrev m)
+        (fun z j => (fl (c * (z j).1), fl (c * (z j).2))) y k) (x k))
+        ((1 + u) * ((m : K) * (L * P + H) + D) + u * M + r * η) := by
+  intro k hk
+  let D := (2 : K)^m * ((m : K) * (L * M + H))
+  let P := (2 : K)^m * M + D
+  let y := fftNew (compBf fl) ct m (FftDft.bitrev m) id x
+  let Y := fftNew exactBf (cpow ω) m (FftDft.bitrev m) id x
+  have hf (j : Nat) (hj : j < 2^m) : Bnd (csub (y j) (Y j)) D ∧ Bnd (y j) P := by
+    have h := run_error hfl hu hη hr hr2 M (cpow ω) ct m (fun i _ => sq_cpow ω hw i) hc
+      (FftDft.bitrev m x) (fun i _ => hx _ (FftDft.rev_lt m i)) j hj
+    have hd := bnd_mono h.1 (errB_le hu hη hr hτ hM hL hH m h1 h2 m (Nat.le_refl m))
+    refine ⟨hd, bnd_congr (bnd_add h.2 hd) ?_⟩
+    change cadd (Y j) (csub (y j) (Y j)) = y j
+    unfold cadd csub
+    apply Prod.ext <;> simp only <;> grind
+  have hP := (hf k hk).2.1
+  have hi := fft_error_closed hfl hu hη hr hr2 hτ P L H hP hL hH (cpow ω') ct' m h1 h2
+    (fun j _ => sq_cpow ω' hw' j) hc' y (fun j hj => (hf j hj).2) k hk
+  have hp := exact_stability m (cpow ω') (fun j _ => sq_cpow ω' hw' j) D y Y
+    (fun j hj => (hf j hj).1) k hk
+  let z := fftNew (compBf fl) ct' m (FftDft.bitrev m) id y k
+  let Z := fftNew exactBf (cpow ω') m (FftDft.bitrev m) id Y k
+  have he : Bnd (csub z Z) ((2 : K)^m * ((m : K) * (L * P + H) + D)) := by
+    rw [Semiring.left_distrib]
+    refine bnd_congr (bnd_add hi hp) ?_
+    let t := fftNew exactBf (cpow ω') m (FftDft.bitrev m) id y k
+    change cadd (csub z t) (csub t Z) = csub z Z
+    unfold cadd csub
+    apply Prod.ext <;> simp only <;> grind
+  have hrec : (c * Z.1, c * Z.2) = x k := exact_recovery m c hs ω ω' hω hinv x k hk
+  have hZ := recover_bnd (two_pow_ge_one m) hs hrec (hx k hk)
+  have h := inverse_scale_error hfl hu hη hr hr2 (two_pow_ge_one m) hs he hZ
+  rw [hrec] at h
+  exact h
 
 end Dft
 
