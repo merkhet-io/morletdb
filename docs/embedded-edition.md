@@ -219,12 +219,18 @@ threshold does that copy itself, and on slow storage, such as a Raspberry Pi's S
 seconds. Each file opened by the embedded edition has its own background thread for this
 (`morlet-checkpoint`, with its own connection). It monitors the WAL next to the file SQLite opened,
 including when the caller supplied a symlink or a file URI. In-memory databases have no WAL to monitor.
-- it copies the log once it passes 32 MiB, and holds no lock an append waits for (both still share the storage, so
-  on a busy device an append's write can wait behind the checkpoint's writes);
-- once at most 1 MiB (256 pages) is left, the next append copies the rest just before its write transaction, so that
-  transaction starts the log over instead of letting it grow; a reader still on an older snapshot can stop that copy
-  short, and the log then starts over at a later append;
-- the append connection keeps SQLite's own automatic checkpoint at 256 MiB as a safety net.
+- The worker starts a passive checkpoint once the log reaches 32 MiB. The writer and worker still compete for
+  storage bandwidth.
+- When a background pass leaves at most 1 MiB of pages, the next append tries to copy the rest, including any
+  frames committed since that pass, just before its write transaction. With a single writer,
+  that transaction can restart the log. A reader holding an older snapshot can prevent the copy from
+  finishing. A second writer (another `Store` on the same file) can also commit between the copy and the
+  next write transaction. Either case can defer the restart to a later append without failing this one.
+- The append connection keeps SQLite's automatic checkpoint at 256 MiB of pages as a safety net.
+
+The 1 MiB and 256 MiB thresholds count page payload, excluding WAL headers. The library uses the file's
+actual page size. With 4 KiB pages the writer can take over at 256 remaining frames, with 64 KiB pages
+at 16 frames. Neither threshold caps the size of the WAL or the time spent by an append.
 
 The durability guarantees above are unchanged: a checkpoint only copies committed log frames, and recovery replays
 the log either way. With the default `synchronous=FULL` an acknowledged append survives a power loss; with

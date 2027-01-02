@@ -3,9 +3,9 @@
 //! SQLite checkpoints a WAL-mode database from the connection whose commit takes the WAL past
 //! `wal_autocheckpoint` pages, inside that commit. On a slow medium (a Raspberry Pi's SD card) that commit then
 //! waits for the checkpoint's writes and syncs: appends stalled for seconds, longer as the file grew. Here a
-//! thread with its own connection runs a PASSIVE checkpoint whenever the WAL is past [`WAL_BYTES`], so an append
-//! never waits for one. The append connection keeps an automatic checkpoint only as a safety net, at
-//! [`SAFETY_NET_PAGES`], for a checkpointer that cannot keep up. Durability is unchanged: a checkpoint only copies
+//! thread with its own connection runs a PASSIVE checkpoint whenever the WAL is past [`WAL_BYTES`], without taking
+//! a blocking writer lock. The append connection keeps an automatic checkpoint only as a safety net, at
+//! 256 MiB of pages, for a checkpointer that cannot keep up. Durability is unchanged: a checkpoint only copies
 //! committed WAL frames into the database file, and recovery replays the WAL either way.
 //!
 //! SQLite starts the WAL over only at a write transaction whose snapshot began with every frame already in the
@@ -13,8 +13,8 @@
 //! writer has always just committed new frames, so the WAL never started over and kept growing (#705, Pi run 1).
 //! RESTART from this thread forced it but held off writers while it copied and synced; on an SD card that
 //! outlasted the append connection's busy timeout and an append failed with "database is locked" (Pi run 2). So
-//! this thread never holds a lock a writer waits for: once its PASSIVE has left at most [`CATCH_UP_FRAMES`] frames
-//! (1 MiB), it raises a flag, and the append connection, just before its next write transaction, copies the frames
+//! this thread never holds a lock a writer waits for: once its PASSIVE has left at most 1 MiB of pages,
+//! it raises a flag, and the append connection, just before its next write transaction, copies the frames
 //! left itself ([`Checkpointer::finish_on_writer`]). PASSIVE waits for no lock, the copy is at most about 1 MiB plus
 //! what was committed since the flag, never the coming append's own frames, and with a single writer the write
 //! transaction that follows starts the WAL over. A reader still holding an older snapshot can stop the copy short,
@@ -33,10 +33,31 @@ use std::time::Duration;
 /// that many appends change once instead of many times, which matters on an SD card (#705: a 40 MiB WAL tripled
 /// throughput there).
 pub(crate) const WAL_BYTES: u64 = 32 << 20;
-/// The append connection's own automatic checkpoint, in pages (256 MiB of 4 KiB pages): a safety net only.
-pub(crate) const SAFETY_NET_PAGES: i64 = 65536;
-/// Frames (pages) the background checkpoint may leave for the append connection to copy: 1 MiB of 4 KiB pages.
-pub(crate) const CATCH_UP_FRAMES: i64 = 256;
+/// SQLite counts frames for both writer thresholds. One frame contains one database page.
+/// Count page payload only, excluding WAL headers. The worker's file size trigger is already in bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    wal_bytes: u64,
+    pub(crate) auto_pages: i64,
+    catch_up_frames: i64,
+}
+
+impl Limits {
+    pub(crate) fn for_file(conn: &Connection, wal_bytes: u64) -> rusqlite::Result<Self> {
+        let page_size: i64 = conn.pragma_query_value(None, "page_size", |r| r.get(0))?;
+        // SQLite page sizes are powers of two from 512 to 65536. Both divisions are exact.
+        Ok(Self {
+            wal_bytes,
+            auto_pages: (256 << 20) / page_size,
+            catch_up_frames: (1 << 20) / page_size,
+        })
+    }
+
+    pub(crate) fn writer_can_finish(&self, frames_left: i64) -> bool {
+        frames_left <= self.catch_up_frames
+    }
+}
+
 /// How often the checkpointer looks at the WAL's size.
 const POLL: Duration = Duration::from_millis(200);
 
@@ -44,7 +65,7 @@ const POLL: Duration = Duration::from_millis(200);
 pub(crate) struct Checkpointer {
     stop: Arc<AtomicBool>,
     done: Arc<AtomicU64>,
-    /// Set when a background pass left at most `CATCH_UP_FRAMES` frames, for the append connection to copy.
+    /// Set when a background pass left at most 1 MiB of pages, for the append connection to copy.
     ready: Arc<AtomicBool>,
     /// Frames the last background pass left uncopied, or -1 before the first pass (for tests and diagnostics).
     left: Arc<AtomicI64>,
@@ -84,7 +105,7 @@ fn sqlite_filename_preserves_raw_bytes() {
 impl Checkpointer {
     /// Starts a checkpointer for the database at `path`, or returns `None` when there is no file to share
     /// (an in-memory database) or the thread cannot be started; SQLite's automatic checkpoint then stays.
-    pub(crate) fn start(path: &Path, wal_bytes: u64) -> Option<Checkpointer> {
+    pub(crate) fn start(path: &Path, limits: Limits) -> Option<Checkpointer> {
         let p = path.as_os_str().as_encoded_bytes();
         if p.is_empty() || p == b":memory:" || p.starts_with(b"file::memory:") {
             return None;
@@ -112,7 +133,7 @@ impl Checkpointer {
         let (s, d, r, l) = (stop.clone(), done.clone(), ready.clone(), left.clone());
         let handle = std::thread::Builder::new()
             .name("morlet-checkpoint".into())
-            .spawn(move || run(conn, &wal, wal_bytes, &s, &d, &r, &l))
+            .spawn(move || run(conn, &wal, limits, &s, &d, &r, &l))
             .ok()?;
         Some(Checkpointer {
             stop,
@@ -125,7 +146,7 @@ impl Checkpointer {
     }
 
     /// Called on the append connection just before an append's write transaction: when the background pass has
-    /// left at most `CATCH_UP_FRAMES` frames, copies them (PASSIVE: it waits for no lock, and no other writer adds
+    /// left at most 1 MiB of pages, copies them (PASSIVE: it waits for no lock, and no other writer adds
     /// frames meanwhile), so that the write transaction starts the WAL over. A busy or incomplete checkpoint (a
     /// reader on an older snapshot) is left for a later pass; it never fails the append.
     pub(crate) fn finish_on_writer(&self, conn: &Connection) {
@@ -168,7 +189,7 @@ impl Checkpointer {
 fn run(
     conn: Connection,
     wal: &Path,
-    wal_bytes: u64,
+    limits: Limits,
     stop: &AtomicBool,
     done: &AtomicU64,
     ready: &AtomicBool,
@@ -185,7 +206,7 @@ fn run(
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        if !std::fs::metadata(wal).is_ok_and(|m| m.len() >= wal_bytes) {
+        if !std::fs::metadata(wal).is_ok_and(|m| m.len() >= limits.wal_bytes) {
             continue;
         }
         // PASSIVE never blocks a writer. Returns (busy, frames in the WAL, frames now in the database file);
@@ -208,7 +229,7 @@ fn run(
         // transaction whose snapshot began with every frame already copied, and under continuous appends the
         // writer has always just committed new frames. So the writer finishes the copy itself, before its next
         // write transaction.
-        if log - copied <= CATCH_UP_FRAMES {
+        if limits.writer_can_finish(log - copied) {
             ready.store(true, Ordering::Release);
         } else {
             // only while passes make progress: a reader holding an old snapshot stops the copy, and then the

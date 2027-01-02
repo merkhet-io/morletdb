@@ -35,7 +35,11 @@ fn appends_leave_checkpoints_to_the_background_thread() {
         .conn
         .pragma_query_value(None, "journal_size_limit", |r| r.get(0))
         .unwrap();
-    assert_eq!((auto, limit), (crate::checkpoint::SAFETY_NET_PAGES, 0));
+    let page_size: i64 = s
+        .conn
+        .pragma_query_value(None, "page_size", |r| r.get(0))
+        .unwrap();
+    assert_eq!((auto * page_size, limit), (256 << 20, 0));
     // a small threshold for the test, so that a few appends pass it
     s.checkpointer = None;
     s.start_checkpointer(&path, 64 << 10).unwrap();
@@ -213,4 +217,139 @@ fn checkpoint_handles_symlink_to_non_utf8_filename() {
     std::fs::File::create(&path).unwrap();
     std::os::unix::fs::symlink(&path, &link).unwrap();
     check_wal_through_alias(&path, &link);
+}
+
+fn open_with_page_size(path: &std::path::Path, page_size: i64) -> Store {
+    // Simulate an existing file packed by another SQLite writer.
+    drop(Store::open(path).unwrap());
+    {
+        let c = rusqlite::Connection::open(path).unwrap();
+        c.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        c.pragma_update(None, "page_size", page_size).unwrap();
+        c.execute_batch("VACUUM").unwrap();
+    }
+    let store = Store::open(path).unwrap();
+    let actual: i64 = store
+        .conn
+        .pragma_query_value(None, "page_size", |r| r.get(0))
+        .unwrap();
+    assert_eq!(actual, page_size);
+    store
+}
+
+#[test]
+fn checkpoint_budgets_follow_the_file_page_size() {
+    for size in [65536, 512, 4096] {
+        let path = dir(&format!("pages-{size}")).join("r.morlet");
+        let mut store = open_with_page_size(&path, size);
+        let pages: i64 = store
+            .conn
+            .pragma_query_value(None, "wal_autocheckpoint", |r| r.get(0))
+            .unwrap();
+        assert_eq!(pages * size, 256 << 20, "safety net at page size {size}");
+        let limits =
+            crate::checkpoint::Limits::for_file(&store.conn, crate::checkpoint::WAL_BYTES).unwrap();
+        let boundary = (1 << 20) / size;
+        assert!(limits.writer_can_finish(boundary));
+        assert!(!limits.writer_can_finish(boundary + 1));
+        store
+            .create_recording("r", 1000., "x", "V", 1., "{}")
+            .unwrap();
+        let samples = noise(8192, &mut 705);
+        store.append("r", 0, &samples, 4096).unwrap();
+        assert_eq!(store.read("r", 0, 8192).unwrap(), samples);
+    }
+}
+
+/// Development control for #705. Measure SQLite frames, not device I/O or time.
+/// See evaluation/capture_wal/README.md for the protocol and interpretation.
+#[test]
+#[ignore = "development measurement, run in release mode"]
+fn capture_wal_volume() {
+    use crate::captures::{acquisition_id, role_recording_id, CaptureAppend};
+
+    fn samples(n: usize, seed: &mut u64) -> Vec<f64> {
+        let mut x = noise(n, seed);
+        x[0] = -0.0;
+        x
+    }
+
+    const COUNT: i64 = 64;
+    println!(
+        "sqlite={} samples,page_size,frames,wal_bytes,growth_bytes",
+        rusqlite::version()
+    );
+    for n in [128, 32768] {
+        let setup = format!(
+            r#"{{"roles":{{"x":{{"rate_hz":"32768","buffer_samples":{n},"pretrigger_samples":2}}}}}}"#
+        );
+        for size in [512, 1024, 2048, 4096, 8192, 16384, 65536] {
+            let d = dir(&format!("volume-{n}-{size}"));
+            let path = d.join("r.morlet");
+            let mut s = open_with_page_size(&path, size);
+            // Keep every frame from the first to the last commit in the same WAL.
+            s.checkpointer = None;
+            s.conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+            s.create_capture_series("s", "m", "triggered", "{}", 1)
+                .unwrap();
+            let checkpoint = |store: &Store, sql: &str| {
+                store
+                    .conn
+                    .query_row(sql, [], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    })
+                    .unwrap()
+            };
+            assert_eq!(checkpoint(&s, "PRAGMA wal_checkpoint(TRUNCATE)"), (0, 0, 0));
+            let before = std::fs::metadata(&path).unwrap().len();
+            let mut seed = 705;
+            for seq in 1..=COUNT {
+                let x = samples(n, &mut seed);
+                let capture = CaptureAppend {
+                    series_id: "s",
+                    epoch: "boot",
+                    seq: Some(seq),
+                    trigger_utc_ns: seq * 1_000_000_000,
+                    trigger_uncertainty_ns: Some(0),
+                    clock_source: "controller",
+                    trigger_sample: 2,
+                    setup_json: &setup,
+                    roles: &[("x", &x)],
+                    complete: true,
+                    metadata_json: "{}",
+                };
+                assert!(s.append_capture(&capture, capture.trigger_utc_ns).unwrap());
+                let bytes = wal_len(&path);
+                assert!(!s
+                    .append_capture(&capture, capture.trigger_utc_ns + 1)
+                    .unwrap());
+                assert_eq!(wal_len(&path), bytes);
+            }
+            let bytes = wal_len(&path);
+            let (busy, frames, copied) = checkpoint(&s, "PRAGMA wal_checkpoint(PASSIVE)");
+            assert_eq!((busy, copied), (0, frames));
+            // One WAL header and one 24-byte header for each full page.
+            assert_eq!(bytes, 32 + frames as u64 * (size as u64 + 24));
+            drop(s);
+            let growth = std::fs::metadata(&path).unwrap().len() - before;
+            let s = Store::open(&path).unwrap();
+            let mut seed = 705;
+            for seq in 1..=COUNT {
+                let id = acquisition_id("s", "boot", Some(seq), seq * 1_000_000_000);
+                let rid = role_recording_id(&id, "x");
+                let got = s.read(&rid, 0, n as i64).unwrap();
+                assert!(got
+                    .iter()
+                    .map(|x| x.to_bits())
+                    .eq(samples(n, &mut seed).iter().map(|x| x.to_bits())));
+            }
+            println!("{n},{size},{frames},{bytes},{growth}");
+            drop(s);
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
 }
