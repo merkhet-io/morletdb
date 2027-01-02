@@ -20,7 +20,7 @@ Each trace has independent deterministic uniform background noise in
 [-0.06, 0.06). Use the same query, negative gallery and target background for
 all placements within a condition. Translate the entire target waveform,
 including its noise, so that comparing at the aligned start gives exactly
-the same input at every placement.
+the same input at every placement. See the [reproduction addendum](#reproduction-addendum) for the exact noise sequence.
 
 - Query event midpoint at 2,048. Target midpoint at `4096 + p` for every
   integer `p` from 0 to 2,047. The aligned target window starts at `2048 + p`.
@@ -57,3 +57,25 @@ gallery. For each configuration discard a warm-up, then take the median
 of eleven batches, three builds or 100 scans per batch. Record host and
 toolchain. These costs exclude ingestion, SQL, query preparation, I/O,
 network and index maintenance. Do not extrapolate to a deployment.
+
+## Reproduction addendum
+
+Added after the sweep to document the generator in the measured code
+(`e83e93ca`). The original protocol commit `4917d7c3` specified the noise
+range and pairing but omitted the recurrence and seeds. This clarification
+leaves the recorded results and all settings unchanged.
+
+For each family and duration, restart the query at seed 1, the three
+distractors in the listed order at seeds 2, 3 and 4, and the target at seed
+5. For each trace generate 12,288 samples in order. Update before emitting
+the first sample, with integer arithmetic for the state.
+
+```text
+state = (6364136223846793005 * state + 1) mod 2^64
+noise = 0.12 * ((state >> 11) / 2^53 - 0.5)
+```
+
+Use binary64 for the noise conversion and addition. Add the event to noise
+starting at sample `6144 - d/2` of the full trace. Slice the query at
+`[4096, 8192)`. For a requested recording midpoint `m`, take 8,192 samples
+starting at `6144 - m`. This fixes noise phase as well as event alignment.

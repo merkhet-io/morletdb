@@ -63,11 +63,27 @@ envelope and evaluates its distance with a prepared query. The timings are
 local release-mode medians on an Apple M5 Max, macOS 27.0.1, Rust 1.99.0.
 The work excludes SQL, disk, indexing, raw ingestion and query preparation.
 
-| Stride | Windows | Payload bytes | Build µs | Scan µs at 0 | Scan µs at 0.075 | Scan µs at 0.15 |
-|---:|---:|---:|---:|---:|---:|---:|
-| 2,048 | 12 | 9,852 | 1,176.82 | 22.44 | 109.99 | 151.66 |
-| 1,024 | 20 | 16,420 | 1,943.79 | 37.42 | 183.18 | 252.75 |
-| 512 | 36 | 29,556 | 3,523.99 | 67.08 | 329.95 | 454.50 |
+| Stride | Windows | Payload bytes | Build µs |
+|---:|---:|---:|---:|
+| 2,048 | 12 | 9,852 | 1,176.82 |
+| 1,024 | 20 | 16,420 | 1,943.79 |
+| 512 | 36 | 29,556 | 3,523.99 |
+
+For each envelope of length 410, lag `k` contributes `410 - |k|` scalar
+products. Sum those lengths over both lag directions, counting zero once,
+and multiply by the number of stored windows.
+
+| Stride | Lag fraction | Products | Scan µs |
+|---:|---:|---:|---:|
+| 2,048 | 0 | 4,920 | 22.44 |
+| 2,048 | 0.075 | 288,960 | 109.99 |
+| 2,048 | 0.15 | 559,776 | 151.66 |
+| 1,024 | 0 | 8,200 | 37.42 |
+| 1,024 | 0.075 | 481,600 | 183.18 |
+| 1,024 | 0.15 | 932,960 | 252.75 |
+| 512 | 0 | 14,760 | 67.08 |
+| 512 | 0.075 | 866,880 | 329.95 |
+| 512 | 0.15 | 1,679,328 | 454.50 |
 
 Each complete window adds 821 bytes of encoded payload. The number of
 windows per recording is `1 + floor((8192 - 4096) / stride)`. Thus the
