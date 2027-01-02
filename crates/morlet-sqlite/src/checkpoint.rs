@@ -63,9 +63,11 @@ impl Checkpointer {
         }
         let conn = Connection::open(path).ok()?;
         conn.busy_timeout(Duration::from_secs(10)).ok()?;
-        let mut wal = path.as_os_str().to_owned();
-        wal.push("-wal");
-        let wal = PathBuf::from(wal);
+        // SQLite locates the WAL beside its resolved database file. The
+        // caller may have supplied a symlink, a relative name or a file: URI.
+        // Leave automatic checkpointing alone if there is no shared file.
+        let mut wal = PathBuf::from(conn.path().filter(|name| !name.is_empty())?);
+        wal.as_mut_os_string().push("-wal");
         let stop = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicU64::new(0));
         let ready = Arc::new(AtomicBool::new(false));

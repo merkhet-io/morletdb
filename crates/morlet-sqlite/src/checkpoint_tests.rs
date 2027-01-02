@@ -153,3 +153,52 @@ fn continuous_appends_restart_the_wal_without_blocking() {
     let mut seed = 7050;
     assert_eq!(s.read("r", 0, 8192).unwrap(), noise(8192, &mut seed));
 }
+
+#[cfg(unix)]
+fn check_wal_through_alias(path: &std::path::Path, alias: &std::path::Path) {
+    let mut store = Store::open(alias).unwrap();
+    store.checkpointer = None;
+    store.start_checkpointer(alias, 64 << 10).unwrap();
+    store
+        .create_recording("r", 1000., "x", "V", 1., "{}")
+        .unwrap();
+    let samples = noise(32_768, &mut 705);
+    let end = store.append("r", 0, &samples, 4096).unwrap();
+    assert!(wal_len(path) >= 64 << 10);
+    assert_eq!(wal_len(alias), 0);
+    let worker = store.checkpointer.as_ref().unwrap();
+    let start = Instant::now();
+    while worker.frames_left() != 0 && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(worker.frames_left(), 0, "worker missed the real WAL");
+    drop(store);
+    assert_eq!(
+        Store::open(path).unwrap().read("r", 0, end).unwrap(),
+        samples
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn checkpoint_follows_database_symlink() {
+    let path = dir("link").join("store.morlet");
+    drop(Store::open(&path).unwrap());
+    let link = path.with_file_name("link.morlet");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    check_wal_through_alias(&path, &link);
+}
+
+#[cfg(unix)]
+#[test]
+fn checkpoint_uses_database_filename_for_uri() {
+    let path = dir("uri").join("store.morlet");
+    let uri = PathBuf::from(format!("file:{}?mode=rwc", path.display()));
+    check_wal_through_alias(&path, &uri);
+}
+
+#[test]
+fn named_memory_database_needs_no_file_worker() {
+    let store = Store::open("file:checkpoint-test?mode=memory&cache=shared").unwrap();
+    assert!(store.checkpointer.is_none());
+}
