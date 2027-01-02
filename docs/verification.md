@@ -13,7 +13,7 @@ more than this page.
   - the last-place correction that restores a sample from its grid value.
   These hold for every 64-bit input, not a sample of them.
 - **Proven in a Lean model of the bytes, not for the shipped code:** the serialized round trip of chunk versions 2,
-  3 and 6, for every encoder choice the format allows. The model is transcribed from the Rust code by hand and
+  3, 5 and 6, for every encoder choice the format allows. The model is transcribed from the Rust code by hand and
   compared with it on the golden chunks; no refinement proof connects the two (see "Lean mathematical models").
 - **Tested, not proven, for the shipped code:** the round trip `decode(encode(x)) == x`, bit for bit.
   - Unit tests and frozen golden chunks.
@@ -26,9 +26,9 @@ more than this page.
   and had no effect in release builds. Fixed in #94 before this work was merged.
 
 A sentence that matches this page: *"Raw chunks decode bit for bit to the appended samples. The arithmetic
-that guarantees this is machine-checked for all inputs, the round trip of Grizzbit 1 and version-6 chunks is proven
-in a Lean model of their bytes, and the encoder and decoder are fuzz- and property-tested."* Not: "proven lossless"
-for the shipped code, nor for version 5.
+that guarantees this is machine-checked for all inputs, the round trip of every chunk version (2, 3, 5 and 6) is
+proven in a Lean model of its bytes, and the encoder and decoder are fuzz- and property-tested."* Not: "proven
+lossless" for the shipped code: the models are transcribed by hand and compared with it by tests.
 
 ## Lean mathematical models
 
@@ -72,9 +72,13 @@ LPC order, precision, shift and coefficient list the writer can write, and for e
 function shared by encoder and decoder. One `bv_decide` proof covers all 2^32 float32 patterns: `from_ord32` inverts
 `ord32`, a correction never overflows, and sign plus magnitude restore the pattern. The same check file decodes the
 10 version-6 golden chunks, several with LPC streams.
+Version 5, Grizzbit 2.1 (#751, step 4), completes the set: the flags byte, an index stream that may be LPC, and the
+four correction modes, including the table per distinct index and the exception blocks with their gap coding.
+Decoding a sealed version-5 chunk returns its samples bit for bit for every encoder choice the format allows
+(`chunk5_roundtrip`), whatever table and exception positions the encoder picks, as long as they reproduce the
+samples. The check file decodes the 8 version-5 golden chunks, which cover every correction mode.
 These are manually transcribed models, not proofs of the Rust byte parser (that needs Rust-to-Lean extraction,
-#750). Version 5 and the version dispatch are not yet modelled; for them the shipped round trip remains tested and
-fuzzed, not proven.
+#750). The version dispatch (which version's decoder a chunk goes to) is not yet modelled (#751 step 5).
 
 ## Anneal proofs of Rust MIR
 
@@ -134,6 +138,7 @@ study B6. What is checked about it:
 | `decode` on version-5 bodies | No panic; any success returns 1–32,768 finite samples within ±1e9 | fuzz `decode_v5` (arbitrary bodies behind a version-5 grid header, sealed); proptest (resealed mutations) | **fuzzed** |
 | Unrolled kernels for all orders 1–32 | Same integers as the format's definition, including values whose sums overflow | unit test `unrolled_lpc_matches_the_definition` (400 cases) | **tested** |
 | Version-5 golden chunks | 8 frozen chunks (`testdata/rawcodec/v5-*`): every correction mode, LPC and fixed predictors, an offset grid, 32,768 samples; they decode bit for bit and the encoder still writes each byte for byte, on every CI platform | `crates/grizzbit/tests/codec_golden.rs` | **tested** |
+| Serialized round trip | Decoding a sealed version-5 chunk returns its samples bit for bit, for every encoder choice the format allows (any table and exception positions that reproduce the samples; fixed or LPC streams) and every checksum and grid-value function | Lean `Morlet.ChunkV5.chunk5_roundtrip` in a hand-transcribed model, compared with the shipped decoder on the 8 golden chunks (`Morlet/ChunkModelCheck.lean`) | **proven in the model** (#751 step 4) |
 
 Not proven: the LPC fit (floating point, encoder only; it only chooses coefficients, and any coefficients
 decode exactly) and the table's first-occurrence numbering (tested against a reference implementation on both
@@ -239,9 +244,9 @@ parser. The codec's own checksum verification is what is under test.
     any sample, and integer coding is lossless at the level of the predictor and zigzag.
   - The integer stream's Rice and bit coding is proven in a Lean model of the writer and reader (#751, step 1),
     and its composition with headers, lengths, prediction and the checksum into a version-2/3 chunk round trip in
-    a Lean model of those bytes (#751, step 2), and for version 6 with LPC streams (#751, step 3). All are compared
-    with the Rust code by fixtures and golden chunks, not by a refinement proof. Version 5 is tested and fuzzed, not
-    proven.
+    a Lean model of those bytes (#751, step 2), for version 6 with LPC streams (#751, step 3) and for version 5
+    with tables and exceptions (#751, step 4). All are compared with the Rust code by fixtures and golden chunks,
+    not by a refinement proof.
 - **Kani harnesses attempted and dropped.** Each was attempted and exceeded a 20-minute limit without a
   verdict, so none was dropped for failing:
   - the bit writer and reader with symbolic widths;

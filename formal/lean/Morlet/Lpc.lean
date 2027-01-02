@@ -25,9 +25,10 @@ def dot : List Word → List Word → Word
   | c :: cs, x :: xs => c * x + dot cs xs
   | _, _ => 0
 
-/-- `Lpc::predict_at` with newest-first history `h` (so `h.length` is `i`). -/
+/-- `Lpc::predict_at` with newest-first history `h` (so `h.length` is `i`; `(h.take order).length < order` is
+`i < order` without walking the whole history). -/
 def lpcPredict (cs : List Word) (shift : Nat) (h : List Word) : Word :=
-  if h.length < cs.length then fixedPredict 2 h else (dot cs h).sshiftRight shift
+  if (h.take cs.length).length < cs.length then fixedPredict 2 h else (dot cs h).sshiftRight shift
 
 /-- The LPC stream after its 3-bit predictor field: partition order, LPC header, coefficients, partitions, padding.
 `none` for a precision above 15, a partition order above 8, `n >> porder = 0`, truncation or trailing bits. -/

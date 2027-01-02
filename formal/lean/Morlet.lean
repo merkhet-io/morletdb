@@ -14,3 +14,4 @@ import Morlet.RiceLength
 import Morlet.Chunk
 import Morlet.Lpc
 import Morlet.ChunkV6
+import Morlet.ChunkV5
