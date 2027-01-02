@@ -20,9 +20,9 @@ The [CI workflow](../../.github/workflows/lean.yml) builds the project and runs 
 
 ## What is proved
 
-The audit requires 142 named theorems. Names below are qualified by `Morlet.Codec`,
+The audit requires 156 named theorems. Names below are qualified by `Morlet.Codec`,
 `Morlet.Envelope`, `Morlet.Readback`, `Morlet.Fft`, `Morlet.Binary64`, `Morlet.FftDft`, `Morlet.FftError`, `Morlet.FftRounding`,
-`Morlet.Bitstream`, `Morlet.BitWriter`, `Morlet.Middle`, `Morlet.RiceLength`, `Morlet.Chunk`, `Morlet.Lpc`,
+`Morlet.WelchError`, `Morlet.Bitstream`, `Morlet.BitWriter`, `Morlet.Middle`, `Morlet.RiceLength`, `Morlet.Chunk`, `Morlet.Lpc`,
 `Morlet.ChunkV6`, or `Morlet.ChunkV5`.
 
 | Rust / contract | Lean model and principal results | Scope |
@@ -48,6 +48,7 @@ The audit requires 142 named theorems. Names below are qualified by `Morlet.Code
 | FFT error constants for binary64 (#749) | `FftError.binary64_error_constants` | Lean checks the two coefficient inequalities for every exponent from 0 to 17 by kernel reduction on exact rationals. It uses the conservative values from the Rust test, including `L = 0x18d413ccd00053 / 2^103` and `H = 2^-1073 = 4·η`. It also checks `r² ≥ 2` and `r·η ≤ 2^-1074` for the inverse. The correspondence to the Rust literals is checked by hand. |
 | Rounding error of the normalized inverse FFT (#749) | `FftError`: `inverse_scale_error`, `ifft_error_dft` | With the inverse-sign root, the same hypotheses as above and one rounding per component for division by the exact length, let `E = m·(L·M + H)`. Each complex bin differs from the normalized DFT by at most `(1 + u)·E + u·M + r·η`, where `r ≥ 0` and `r² ≥ 2`. The stage error contributes `E`. Division rounds a value of magnitude at most `M + E`, contributing at most `u·(M + E) + r·η`. The exact reciprocal in the theorem specifies the quotient before rounding. The Rust loop divides directly. The bound starts from the supplied frequency bins and excludes any earlier forward error. The same double-double test checks both signs at each size from 2 through 2^17. A two-point impulse tests ties at half and one and a half subnormal units. |
 | FFT round trip (#749) | `FftError.exact_stability`, `FftError.round_trip_error`, `FftRounding.round_trip_four` | Take `n = 2^m`, exact inverse scale `c·n = 1`, unit roots `ω, ω′` with `ω·ω′ = 1`, and `ω^(n/2) = −1` when `m > 0`. Assume `RoundModel fl u η`, input modulus at most `M`, and twiddle errors at most `τ` in both directions. The bounds `u, η, r, τ, M, L, H` are nonnegative, with `r² ≥ 2`, `(cA − 2)·m·L + cB ≤ 2·L` and `(cA − 2)·m·H + cC ≤ 2·H` (coefficients from `FftError`). Let `D = n·m·(L·M + H)` bound each forward error and `P = n·M + D` bound each computed bin. Applying the normalized inverse to the rounded forward bins returns each input sample within `(1 + u)·(m·(L·P + H) + D) + u·M + r·η`. This worst-case bound assumes no intermediate filtering. For four inputs of modulus at most one with rational components and exact twiddles ±i and 1, the concrete rounding map gives error at most `2^-46` without any further rounding or table hypotheses. The Rust test feeds the actual forward bins to the inverse and compares against the original complex samples. |
+| Welch spectrum (#749) | `WelchError` — `sample_error`, `fft_mean_error`, `welch_mean_error`, `window_sums`, `psd_error`, `magnitude_error` | [Absolute error per bin](#welch-error-bounds) for fixed-scale arithmetic. Includes sequential summation, division and the final one-sided factors. Takes bounds on the fitted coefficients, window taps and twiddles as inputs. |
 | `crates/morlet-core/src/envelope.rs`: `distance`, `max_lagged_sum` | `dot`, `bestThrough`, `distance`; symmetry, `lag_sum_le_best`, `bestThrough_upper`, `distance_antitone` | Exact **rational** envelope entries, overlap dot products, maximum over both lag signs, full-length denominator. Symmetry requires equal lengths; distance monotonicity requires a positive denominator. Rust also requires lag < length; these statements hold even for the model's zero-padded extension beyond that limit. |
 | `crates/morlet-core/src/envelope_screen.rs`: `Screener::admit`, `prune`, `finish` | `rejected_has_better_witnesses`, `top_kept`, `threshold_tie_kept` | Given valid finite rational lower/upper bounds and m **distinct** upper-bound witnesses at or below the threshold, keeping lower ≤ threshold retains every tie-inclusive top-m item. The Rust heap's witness invariant and its computed floating-point bounds are not proved here. |
 
@@ -57,6 +58,61 @@ model starts **after** extraction/normalization; it does not prove the FFT/Hilbe
 Rationals avoid rounding and cover exact values represented by finite binary floats, but the model's
 intermediate operations are exact, whereas Rust rounds. These theorems cannot be read as bitwise
 symmetry/monotonicity guarantees for arbitrary floating-point executions.
+
+## Welch error bounds
+
+[WelchError.lean](Morlet/WelchError.lean) follows the arithmetic of
+[spectrum.rs](../../crates/morlet-core/src/spectrum.rs) at `4dafdb4f` for one bin.
+Use consistent units across segments. `Within a b E` means the absolute error between
+a computed scalar and its reference is at most `E`. A final rounding changes a bound
+`E` on a quantity of reference magnitude at most `B` to
+`rounded u η B E = E + (B+E)·u + η`. All error and magnitude bounds are nonnegative.
+
+1. **Preparation.** `sample_error` propagates errors in the fitted mean offset, slope
+   and window coefficient through the two centering subtractions, the slope product
+   and subtraction, and the final multiplication. It takes the sample, base and
+   centered time as exact. `S` bounds the exact base difference, centered value,
+   slope term and detrended sample, `T` bounds the absolute centered time and `W`
+   bounds the absolute tap. The error in estimating the fit and generating each
+   window coefficient must be supplied separately.
+2. **FFT.** Take length `N = 2^m`, exact prepared samples bounded by `M` and sample
+   error at most `E`. Use the FFT assumptions above, including `RoundModel`, unit
+   reference twiddles, table error at most `τ`, `r² ≥ 2` and the two inequalities
+   for `L,H`. Then `fft_mean_error` uses exact bin magnitude bound `B = N·M` and
+   error `D = N·m·(L·(M+E)+H) + N·E`. The last term propagates preparation error
+   through the exact butterflies. To identify that reference with the DFT, use
+   powers of a unit root with `ω^(N/2) = −1` for `m > 0`. The mean theorem
+   `welch_mean_error` also accepts tighter independent bin bounds.
+3. **Power and averaging.** Changing the bin by at most `D` changes the squared
+   modulus by at most `D·(2B+D)` before rounding. `powerError` adds rounding of
+   both squares and their sum. For `n` segments, reference powers at most `P = B²`,
+   power error `A` and `2·n·u ≤ 1`, set `Q = 2·(A + n·P·u + η)`. The sequential
+   sum has error at most `n·Q`, and the mean has error at most `rounded u η P Q`.
+   Every segment counts. A zero addend may be skipped. Use exact positive counts
+   and a single rounding of the exact quotient. For the zero-input shortcut take
+   `fl 0 = 0`.
+4. **Scaling.** `window_sums` covers the gain and energy sums under the same count
+   condition with the window length. `psd_error` includes the rounded rate times
+   energy. `magnitude_error` uses nonnegative exact roots of the computed and
+   reference powers followed by one rounding of the computed root. For power error
+   `A`, root error before rounding is at most any `H ≥ 0` with `H² ≥ A` or
+   `H·(root₁ + root₂) ≥ A`. The first choice works at zero. For positive
+   denominators, numerator error `E`, denominator error `F`, reference quotient
+   bounded by `Q` and exact reciprocal `c` of the computed denominator, division
+   contributes at most `c·(E+Q·F)` before rounding. The last multiplication
+   accounts for any factor error, including the approximation to √2 for interior
+   RMS bins. DC and Nyquist have factor one. Other amplitude and PSD bins use two.
+
+The [Rust check](../../crates/morlet-core/tests/welch_error.rs) uses impulse patterns
+with closed-form even and odd bin powers at every supported segment length.
+It exercises all three detrending modes, all three scalings, rectangular and
+periodic Hann windows, and silent segments. It uses exact preparation on these
+signals, analytic bin magnitude bounds, measured gain and energy errors and a
+small allowance for evaluating the reference and bound in binary64.
+
+The proof is conditional on the arithmetic model, finite in-range operations
+and a fixed scale. It does not cover changing power scales, residual transforms,
+saturation at the largest finite value, masks, or the Rust implementation itself.
 
 ## Read-back scope
 
@@ -86,7 +142,7 @@ See Lean's [proof validation documentation](https://lean-lang.org/doc/reference/
 
 `Audit.lean` walks the compiled theorem declarations under `Morlet`, follows their transitive axiom
 dependencies, prints them, and fails on `sorryAx` or an axiom outside the logical allowlist and the six
-exact generated native-check axiom names. It requires all 142 named theorems and all six native-check
+exact generated native-check axiom names. It requires all 156 named theorems and all six native-check
 axioms to exist; generated auxiliary theorems are also audited. Review changes to this allowlist like changes to a proof assumption.
 
 ## Remaining proof obligations, in order
@@ -116,8 +172,9 @@ axioms to exist; generated auxiliary theorems are also audited. Review changes t
    standard rounding hypothesis. `FftRounding.round_model` discharges it for a rational model of rounding
    the exact result. Connecting each shipped operation to that map, ruling out overflow and relating the
    rational computation to exact complex roots in a larger field remain open. The round-trip bound covers
-   the unmodified forward bins. Spectral masks, windows, Welch averaging and the indicators in
-   `crates/morlet-core/src/spectrum.rs` remain open. Rust's in-place bit-reversal swap loop is not
+   the unmodified forward bins. Welch has conditional bounds for fixed-scale bins. Estimation of the
+   mean and slope, trigonometric window generation, scale changes, residual transforms, spectral masks
+   and derived indicators remain open. Rust's in-place bit-reversal swap loop is not
    modelled. The Lean models are not mechanically tied to the Rust code (#740); the FFT model is compared with it on test inputs.
 
 The existing [verification inventory](../../docs/verification.md) and
