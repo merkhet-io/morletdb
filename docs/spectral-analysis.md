@@ -104,8 +104,15 @@ envelope. The steps for each segment, placed as for the spectrum:
 4. Remove the envelope's mean, apply the window, and average its power spectrum. Scaling is as for `morlet_spectrum`.
 
 For a sinusoidal carrier of peak amplitude A multiplied by `1 + m·sin(2π f t)` with `0 ≤ m ≤ 1`,
-amplitude scaling gives `|A|·m` at f in channel units. For A = 3 and m = 0.2 the peak is 0.6.
-This assumes a resolved carrier, both sidebands inside the band and a resolved modulation frequency.
+the unreduced envelope amplitude at f is `abs(A)·m` in channel units. With a unit carrier this
+gives m directly. To recover the dimensionless modulation index in general, divide the peak
+by the nonzero carrier peak amplitude measured in the original signal with the same amplitude scaling.
+For example, a 0.6 V envelope peak and a 3 V carrier give `m = 0.6 / 3 = 0.2`. The envelope spectrum
+has its mean removed, so its DC bin cannot supply the carrier reference.
+
+Use amplitude scaling, the same interval and the same window for both spectra. The formula assumes
+a steady carrier and modulation depth, resolved bin-centered carrier and modulation tones, and both
+sidebands strictly between DC and Nyquist and inside the selected band.
 Bins outside the band, energy leaking across its edges and sidebands that fall outside it change the recovered depth.
 Choose the band around the resonance the impacts excite, for example from the spectrogram. The band must lie within
 `0 <= low < high <= half the sample rate`. Count usable bins by counting integers k with
@@ -130,9 +137,16 @@ bins combined. For `amplitude` and `rms`, reduction takes the root of the sum of
 A unit cosine at bin 128 in a 4096-point periodic Hann window peaks at 1 but gives √1.5 ≈ 1.224745
 when its amplitude spectrum is reduced to one value. The adjacent bins each contribute 0.5².
 
-For physical power integrate PSD. Equivalently, before reduction, sum the squared RMS bins and multiply by
-`bin_width_hz / enbw_hz`. For peak amplitudes halve each squared interior term first, leaving DC and Nyquist
-unchanged. Reduced PSD uses the sum divided by `bin_factor` so its integral is preserved (#672).
+For physical power, sum the PSD bins and multiply by the returned `bin_width_hz`. This works after
+reduction too, since each reduced density is the sum divided by `bin_factor` (#672).
+
+For **unreduced** RMS bins, the same power is the sum of their squares times
+`(sample_rate_hz / segment_samples) / enbw_hz`. For peak amplitudes, halve each squared interior
+term first, leaving DC and Nyquist unchanged. Obtain `enbw_hz` from `morlet_spectrum` with the same
+segment length, rate and window. A spectrogram column reports the width of a displayed bin, which
+includes the reduction factor. For example, a 64-point periodic Hann window at 256 Hz has 4 Hz
+spacing and 6 Hz equivalent noise bandwidth, so the RMS sum of squares is multiplied by 4/6.
+
 `bin_factor` says how many bins each value covers, and `bin_width_hz` is the width of one value. The last value covers
 the bins that remain, which can be fewer than `bin_factor`; it ends at half the sample rate. Its density is still
 divided by the full `bin_factor`, so the sum stays exact, but it understates the density of those few bins. The work limits are 268,435,456 transformed samples per
