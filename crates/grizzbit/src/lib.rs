@@ -49,6 +49,8 @@ use std::fmt;
 mod f32k;
 mod g21;
 #[cfg(test)]
+mod rice_trial;
+#[cfg(test)]
 mod spike_f32;
 pub use f32k::layout as float32_layout;
 #[doc(hidden)]
@@ -1233,6 +1235,12 @@ fn write_partitions(w: &mut BitWriter, r: &[u64], porder: u32) {
         let chunk = &r[a..b];
         let (sum, max) = sum_and_max(chunk);
         let (k, _) = best_param(sum, max, chunk.len());
+        #[cfg(test)]
+        let k = if rice_trial::REFINE.get() {
+            rice_trial::refine(chunk, sum, max, k)
+        } else {
+            k
+        };
         w.put(k, 6);
         if k == ESCAPE {
             let width = 64 - max.leading_zeros();

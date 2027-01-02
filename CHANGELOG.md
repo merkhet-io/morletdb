@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+For existing databases, [update the extension](docs/compatibility.md#numerical-changes-sql-0323)
+after installing the new files. Fresh installations default to SQL 0.3.23.
+
+- New recordings can select [centered Morlet v2 features](docs/morlet-extractor.md) and new context
+  histories can select [centered segment values](docs/context-workflow.md) independently (#756, #757).
+  Defaults, old checkpoints, stored values, search envelopes and encoded chunks are unchanged.
+- [Exchange import](docs/exchange-format.md) keeps the stored extractor by default, including raw-only
+  recordings (#771). Both Python importers accept the v2 extractors.
+- [Spectral analysis](docs/spectral-analysis.md) preserves small deviations and tiny amplitudes, removes
+  constant offsets more accurately and rejects envelope bands with fewer than two usable FFT bins (#758–#762).
+  Constant intervals return NULL skewness and kurtosis. Capture indicators use a new cache version.
+- History ranking selects the middle values once per active column and skips unused work (#763–#765).
+  Experimental `morlet_compare_summary_detail` exposes the rank denominator alongside the existing fields.
+- [Development trials](evaluation/numerical_review/RESULTS.md) measure envelope boundaries, aliasing and
+  Rice parameter refinement (#766–#768). Lean checks the median deletion rule and the Rice candidate bound.
+
 ## 0.4.0-beta.12
 
 **The twelfth beta: a faster FFT with identical output, fewer embedded append stalls, and a side-by-side view in
