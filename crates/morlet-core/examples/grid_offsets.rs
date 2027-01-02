@@ -1,4 +1,7 @@
 //! Synthetic exact-search control. See evaluation/grid_offsets/PROTOCOL.md.
+#[path = "grid_offsets/refine.rs"]
+mod refine;
+
 use morlet_core::envelope::{decode, distance, encode, envelope};
 use std::f64::consts::PI;
 use std::hint::black_box;
@@ -198,6 +201,7 @@ fn costs() {
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--cost") => costs(),
+        Some("--refine") => refine::run(),
         Some("--sweep") => {
             println!("family,duration,stride,fraction,hits,grid_losses,other_misses,placements");
             for impact in [true, false] {
@@ -206,7 +210,7 @@ fn main() {
                 }
             }
         }
-        _ => panic!("choose --sweep or --cost"),
+        _ => panic!("choose --sweep, --refine or --cost"),
     }
 }
 
